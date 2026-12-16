@@ -1,0 +1,319 @@
+use aes::cipher::{block_padding::Pkcs7, BlockEncryptMut, KeyIvInit};
+use moment::*;
+use rusqlite::Connection;
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::{Duration, UNIX_EPOCH},
+};
+use tempfile::{tempdir, TempDir};
+
+fn atom(tag: &[u8; 4], body: Vec<u8>) -> Vec<u8> {
+    let mut v = Vec::from(((body.len() + 8) as u32).to_be_bytes());
+    v.extend(tag);
+    v.extend(body);
+    v
+}
+fn movie() -> Vec<u8> {
+    let mut mvhd = vec![0; 20];
+    mvhd[12..16].copy_from_slice(&1000u32.to_be_bytes());
+    mvhd[16..].copy_from_slice(&8000u32.to_be_bytes());
+    let mut hdlr = vec![0; 12];
+    hdlr[8..].copy_from_slice(b"vide");
+    let mut stsd = vec![0; 44];
+    stsd[40..42].copy_from_slice(&1280u16.to_be_bytes());
+    stsd[42..].copy_from_slice(&720u16.to_be_bytes());
+    let stbl = atom(b"stbl", atom(b"stsd", stsd));
+    let mdia = atom(b"mdia", [atom(b"hdlr", hdlr), atom(b"minf", stbl)].concat());
+    [
+        atom(b"ftyp", b"isom".to_vec()),
+        atom(b"moov", [atom(b"mvhd", mvhd), atom(b"trak", mdia)].concat()),
+        atom(b"mdat", vec![0; 100]),
+    ]
+    .concat()
+}
+fn video(dir: &Path, name: &str) -> PathBuf {
+    fs::create_dir_all(dir).unwrap();
+    let p = dir.join(name);
+    fs::write(&p, movie()).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&p)
+        .unwrap()
+        .set_modified(UNIX_EPOCH + Duration::from_secs(1700000000))
+        .unwrap();
+    p
+}
+struct Test {
+    _root: TempDir,
+    db: Connection,
+    env: Environment,
+}
+fn setup() -> Test {
+    let d = tempdir().unwrap();
+    let env = Environment {
+        profile: d.path().into(),
+        roaming: d.path().join("roam"),
+        videos: d.path().join("videos"),
+        drives: vec![],
+    };
+    let db = open(&d.path().join("index")).unwrap();
+    Test { _root: d, db, env }
+}
+const ACCOUNT: &str = "00000000-0000-4000-8000-000000000000";
+const NAME: &str = "0123456789abcdef0123456789abcdef.mp4";
+#[test]
+fn ignore_temps_and_reuse_after_rename() {
+    let mut t = setup();
+    let dir = t.env.videos.join("lolhighlight").join(ACCOUNT);
+    let p = video(&dir.join("123456789012"), NAME);
+    video(&dir.join("videoExportTmp/tmp"), NAME);
+    video(&dir.join("123456789012"), "temp-merge-4.mp4");
+    video(&dir.join("123456789012"), "T-1.rofl");
+    let s = scan(&mut t.db, &t.env).unwrap();
+    assert_eq!((s.total, s.lol, s.file_only), (1, 1, 1));
+    assert_eq!(scan(&mut t.db, &t.env).unwrap().reused, 1);
+    edit(&mut t.db, &[1], "star", "").unwrap();
+    edit(&mut t.db, &[1], "tag", "合集").unwrap();
+    let dst = p.with_file_name("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.mp4");
+    fs::rename(&p, &dst).unwrap();
+    assert!(verified(&t.db, 1).is_err());
+    assert_eq!(scan(&mut t.db, &t.env).unwrap().offline, 0);
+    let list = list_library(&t.db).unwrap();
+    let v = &list["items"][0];
+    assert_eq!(v["star"], true);
+    assert_eq!(v["tags"][0], "合集");
+    assert_eq!(v["duration"], 8000);
+    edit(&mut t.db, &[1], "hide", "").unwrap();
+    assert_eq!(scan(&mut t.db, &t.env).unwrap().total, 0);
+    assert!(dst.is_file());
+    edit(&mut t.db, &[1], "restore", "").unwrap();
+    assert_eq!(verified(&t.db, 1).unwrap(), dst);
+    let offline = t.env.profile.join("offline");
+    fs::rename(&dir, &offline).unwrap();
+    assert_eq!(scan(&mut t.db, &t.env).unwrap().offline, 1);
+    fs::rename(&offline, &dir).unwrap();
+    assert_eq!(scan(&mut t.db, &t.env).unwrap().reused, 1);
+}
+#[test]
+fn malformed_recording_does_not_enter_main_list() {
+    let mut t = setup();
+    let dir = t
+        .env
+        .videos
+        .join("lolhighlight")
+        .join(ACCOUNT)
+        .join("record");
+    let p = video(&dir, "record20260301-121212.mp4");
+    fs::write(&p, b"still recording").unwrap();
+    assert_eq!(scan(&mut t.db, &t.env).unwrap().pending, 1);
+    fs::File::options()
+        .write(true)
+        .open(&p)
+        .unwrap()
+        .set_modified(UNIX_EPOCH + Duration::from_secs(1710000000))
+        .unwrap();
+    assert_eq!(scan(&mut t.db, &t.env).unwrap().abnormal, 1);
+    video(&dir, "record20260301-121212.mp4");
+    assert_eq!(scan(&mut t.db, &t.env).unwrap().file_only, 1);
+}
+#[test]
+fn custom_directory_duplicates_and_copy_never_overwrite() {
+    let mut t = setup();
+    let dir = t.env.profile.join("历史录像");
+    let p = video(&dir, "first.mp4");
+    video(&dir, "other.mp4");
+    add_source(&t.db, "lol", &dir).unwrap();
+    assert_eq!(scan(&mut t.db, &t.env).unwrap().total, 2);
+    let hashes = find_duplicates(&mut t.db).unwrap();
+    assert_eq!(hashes["groups"], 1);
+    assert_eq!(hashes["files"], 2);
+    let target = t.env.profile.join("out");
+    fs::create_dir(&target).unwrap();
+    assert_eq!(copy_batch(&t.db, &[1, 2], &target, false).unwrap(), 2);
+    assert!(copy_batch(&t.db, &[1, 2], &target, false).is_err());
+    assert_eq!(copy_batch(&t.db, &[1, 2], &target, true).unwrap(), 2);
+    assert_eq!(fs::read(p).unwrap(), movie());
+    assert!(verified(&t.db, 999).is_err());
+}
+#[test]
+fn encrypted_fixture_roundtrip_and_transaction_rollback() {
+    let mut t = setup();
+    let dir = t.env.videos.join("wonderfulVideos12345").join(ACCOUNT);
+    let p = video(&dir, NAME);
+    let folder = t.env.roaming.join("ACLOS/WonderfulDb");
+    fs::create_dir_all(&folder).unwrap();
+    let db = folder.join("12345");
+    let doc = json!({"key_wonderful_list_12345":[{"matches_id":ACCOUNT,"stats":{"has_won":true},"videos":[{"video_src":p,"video_duration":8000,"video_type":"击杀集锦","video_size":movie().len()}]}]});
+    let digest = hex::encode(Sha256::digest(b"12345"));
+    let enc = cbc::Encryptor::<aes::Aes256>::new_from_slices(
+        &digest.as_bytes()[..32],
+        &digest.as_bytes()[..16],
+    )
+    .unwrap();
+    let data = hex::encode(enc.encrypt_padded_vec_mut::<Pkcs7>(doc.to_string().as_bytes()));
+    fs::write(&db, &data).unwrap();
+    assert_eq!(scan(&mut t.db, &t.env).unwrap().linked, 1);
+    assert_eq!(fs::read_to_string(&db).unwrap(), data);
+    fs::write(&db, "invalid").unwrap();
+    let s = scan(&mut t.db, &t.env).unwrap();
+    assert_eq!(s.linked, 1);
+    assert!(!s.warnings.is_empty());
+    assert_eq!(fs::read_to_string(&db).unwrap(), "invalid");
+    fs::remove_file(&db).unwrap();
+    assert_eq!(scan(&mut t.db, &t.env).unwrap().linked, 1);
+}
+
+#[test]
+fn disallow_export_into_client_and_manage_collections() {
+    let mut t = setup();
+    let folder = t.env.roaming.join("ACLOS");
+    fs::create_dir_all(&folder).unwrap();
+    assert!(!output_directory(&folder));
+    let dir = t.env.videos.clone();
+    video(&dir, "game.mp4");
+    add_source(&t.db, "val", &dir).unwrap();
+    scan(&mut t.db, &t.env).unwrap();
+    assert!(copy_batch(&t.db, &[1], &folder, false).is_err());
+    edit(&mut t.db, &[], "createCollection", "常看").unwrap();
+    edit(&mut t.db, &[1], "collection", "常看").unwrap();
+    assert_eq!(
+        list_library(&t.db).unwrap()["items"][0]["collection"],
+        "常看"
+    );
+    edit(&mut t.db, &[], "removeCollection", "常看").unwrap();
+    assert_eq!(list_library(&t.db).unwrap()["items"][0]["collection"], "");
+    assert!(verified(&t.db, 1).is_ok());
+    assert!(edit(&mut t.db, &[1], "setConfig", "on").is_err());
+}
+
+#[test]
+fn move_and_restore_keep_logical_keys_and_protect_sidecars() {
+    let mut t = setup();
+    let root = t
+        .env
+        .videos
+        .join("lolhighlight")
+        .join(ACCOUNT)
+        .join("123456789012");
+    let path = video(&root, NAME);
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    // Synthetic iCreate data for the same group. No client/database fixtures.
+    let doc = json!([{"gameInfo":{"matches_id":"123456789012","player_id":17,"map_name":"测试地图","stats":{"heroName":"测试角色","mode_name":"测试模式","battle_result":1,"has_won":false}},
+       "videos":[{"highLightName":"击杀集锦","videoSrc":path,"videoSize":movie().len(),"duration":8000,"fps":60,
+       "clips":[{"start":0,"duration":8000,"events":[{"name":"击杀","key":"event_123456789012_17_10014001_0_8000","beginTime":0,"endTime":8000,"anchors":[{"time":1000,"prefix":5}]}]}]}]}]);
+    let digest = hex::encode(Sha256::digest(ACCOUNT.as_bytes()));
+    let enc = cbc::Encryptor::<aes::Aes256>::new_from_slices(
+        &digest.as_bytes()[..32],
+        &digest.as_bytes()[..16],
+    )
+    .unwrap();
+    let data = format!(
+        "base64:{}",
+        STANDARD.encode(enc.encrypt_padded_vec_mut::<Pkcs7>(doc.to_string().as_bytes()))
+    );
+    let dbdir = t.env.roaming.join("icreate-pc-lol/wonderfulDb");
+    fs::create_dir_all(&dbdir).unwrap();
+    fs::write(dbdir.join(ACCOUNT), &data).unwrap();
+    let cover = root.join("x.jpeg");
+    fs::write(&cover, [255, 216, 1, 2]).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&cover)
+        .unwrap()
+        .set_modified(UNIX_EPOCH + Duration::from_secs(1700000000))
+        .unwrap();
+    let vol = std::env::var_os("MOMENT_TEST_VOLUME").map(|d| {
+        tempfile::Builder::new()
+            .prefix("mymoment-test-")
+            .tempdir_in(d)
+            .unwrap()
+    });
+    let dst = vol
+        .as_ref()
+        .map(|d| d.path())
+        .unwrap_or(&t.env.profile)
+        .join("target");
+    fs::create_dir(&dst).unwrap();
+    scan(&mut t.db, &t.env).unwrap();
+    edit(&mut t.db, &[1], "star", "").unwrap();
+    let extra = root.join("e_d_123456789012");
+    fs::write(&extra, "do not touch").unwrap();
+    assert!(relocate::plan(&t.db, 1, &dst).is_err());
+    fs::remove_file(&extra).unwrap();
+    let plan = relocate::plan(&t.db, 1, &dst).unwrap();
+    let result = relocate::execute(&t.db, plan).unwrap();
+    assert!(result.contains("验证通过"), "{result}");
+    assert!(is_reparse(&root));
+    assert_eq!(fs::read(&path).unwrap(), movie());
+    let moved = scan(&mut t.db, &t.env).unwrap();
+    assert_eq!(
+        (moved.total, moved.offline, moved.linked, moved.lol_events),
+        (1, 0, 1, 1)
+    );
+    let library = list_library(&t.db).unwrap();
+    assert_eq!(library["items"][0]["hero"], "测试角色");
+    assert_eq!(library["items"][0]["won"], serde_json::Value::Null);
+    assert_eq!(markers(&t.db, 1).unwrap()[0]["ms"], 1000);
+    let new_path = verified(&t.db, 1).unwrap();
+    assert!(new_path.starts_with(&dst));
+    assert_eq!(list_library(&t.db).unwrap()["items"][0]["star"], true);
+    assert!(relocate::restore(&t.db, 1).unwrap().contains("解除"));
+    assert!(!is_reparse(&root));
+    assert_eq!(fs::read(&path).unwrap(), movie());
+    assert!(!new_path.exists());
+    assert_eq!(fs::read_to_string(dbdir.join(ACCOUNT)).unwrap(), data);
+    assert_eq!(scan(&mut t.db, &t.env).unwrap().total, 1);
+    assert_eq!(verified(&t.db, 1).unwrap(), path);
+}
+
+#[test]
+fn native_temporary_recordings_never_become_unwanted_offline_ghosts() {
+    for (game,account,leaf) in [(
+        "val","wonderfulVideos001","20261215-024500.mp4"
+    ), (
+        "lol",ACCOUNT,"record20261215-024500.mp4"
+    )] {
+    let mut t = setup();
+    let source = t.env.videos.join("manual-val-folder");
+    let dir = source.join(account).join("record");
+    let p = video(&dir, leaf);
+    let set_time = |p: &Path, time| {
+        fs::File::options().write(true).open(p).unwrap().set_modified(time).unwrap()
+    };
+    let now = std::time::SystemTime::now();
+    set_time(&p, now - Duration::from_secs(30));
+    let ordinary = video(&source, leaf);
+    set_time(&ordinary, now - Duration::from_secs(30));
+    add_source(&t.db, game, &source).unwrap();
+    let report = scan(&mut t.db, &t.env).unwrap();
+    assert_eq!(report.total, 1);
+    assert_eq!(report.pending, 1);
+    set_time(&p, now - Duration::from_secs(181));
+    assert_eq!(scan(&mut t.db, &t.env).unwrap().total, 2);
+    let id: i64 = t.db.query_row("SELECT id FROM videos WHERE path=?1", [p.to_string_lossy().as_ref()], |r| r.get(0)).unwrap();
+    let archive = t.env.profile.join("parked");
+    fs::rename(&p, &archive).unwrap();
+    let report = scan(&mut t.db, &t.env).unwrap();
+    assert_eq!((report.total, report.offline), (1, 0));
+    let in_db: i64 = t.db.query_row("SELECT count(*) FROM videos WHERE id=?1 AND NOT online AND NOT hidden", [id], |r| r.get(0)).unwrap();
+    assert_eq!(in_db, 1);
+    assert_eq!(list_library(&t.db).unwrap()["items"].as_array().unwrap().len(), 1);
+    edit(&mut t.db, &[id], "star", "").unwrap();
+    assert_eq!(scan(&mut t.db, &t.env).unwrap().offline, 1);
+    assert!(list_library(&t.db).unwrap()["items"].as_array().unwrap().iter().any(|v| v["id"]==id && v["star"]==true));
+    edit(&mut t.db, &[id], "star", "").unwrap();
+    t.db.execute("INSERT INTO official SELECT key,'example','m','', '',size+1,'{}',0 FROM videos WHERE id=?1", [id]).unwrap();
+    assert_eq!(scan(&mut t.db, &t.env).unwrap().offline, 1);
+    t.db.execute("DELETE FROM official", []).unwrap();
+    let disconnected=t.env.profile.join("disconnected");
+    fs::rename(&dir,&disconnected).unwrap();
+    assert_eq!(scan(&mut t.db, &t.env).unwrap().offline, 1);
+    fs::rename(&disconnected,&dir).unwrap();
+    fs::rename(&archive,&p).unwrap();
+    assert_eq!(scan(&mut t.db, &t.env).unwrap().offline, 0);
+    assert!(list_library(&t.db).unwrap()["items"].as_array().unwrap().iter().any(|v|v["id"]==id && v["online"]==true));
+    }
+}

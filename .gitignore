@@ -1,0 +1,35 @@
+target/
+gen/
+dist/
+node_modules/
+*.db*
+*.sqlite*
+*.mp4
+*.webm
+*.jpeg
+*.log
+.env
+.DS_Store
+*.exe
+*.pdb
+
+# Local application data and distribution files
+.env.*
+!.env.example
+/outputs/
+/release/
+/releases/
+/tools/
+*.zip
+*.7z
+*.msi
+*.dll
+*.mkv
+*.mov
+*.avi
+*.m4v
+*.jpg
+
+# Keep optional local game art out of the public repository
+/public/game-art/
+/ui/*-art.json

@@ -1,0 +1,396 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#[cfg(windows)]
+mod explorer;
+
+use anyhow::{ensure, Context, Result};
+use moment::*;
+use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+use rusqlite::{Connection, OpenFlags};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::{
+    fs::File,
+    io::{Read, Seek, SeekFrom},
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+    time::Duration,
+};
+use tauri::{
+    http::{Request, Response},
+    Manager,
+};
+
+struct Runtime {
+    home: PathBuf,
+    gate: Mutex<()>,
+    watcher: Mutex<Option<RecommendedWatcher>>,
+    dirty: Arc<AtomicBool>,
+    thumbs: Mutex<()>,
+}
+impl Runtime {
+    fn reader(&self) -> Result<Connection> {
+        let db = Connection::open_with_flags(
+            self.home.join("library.db"),
+            OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )?;
+        db.busy_timeout(Duration::from_secs(10))?;
+        Ok(db)
+    }
+    fn watch(&self, db: &Connection) -> Result<usize> {
+        let dirty = self.dirty.clone();
+        let mut watch = notify::recommended_watcher(move |evt: notify::Result<notify::Event>| {
+            if let Ok(e) = evt {
+                if e.kind.is_access() {
+                    return;
+                }
+                if e.paths.iter().any(|p| {
+                    p.extension().is_none_or(|s| {
+                        s.eq_ignore_ascii_case("mp4")
+                            || s.eq_ignore_ascii_case("webm")
+                            || s.eq_ignore_ascii_case("jpeg")
+                    })
+                }) {
+                    dirty.store(true, Ordering::Release);
+                }
+            }
+        })?;
+        let mut failed = 0;
+        let mut q = db.prepare("SELECT path FROM sources")?;
+        for path in q.query_map([], |r| r.get::<_, String>(0))? {
+            let p = PathBuf::from(path?);
+            if safe_directory(&p) && watch.watch(&p, RecursiveMode::Recursive).is_err() {
+                failed += 1
+            }
+        }
+        let p = Environment::system()?.roaming.join("ACLOS/WonderfulDb");
+        let lol = Environment::system()?
+            .roaming
+            .join("icreate-pc-lol/wonderfulDb");
+        if safe_directory(&lol) && watch.watch(&lol, RecursiveMode::NonRecursive).is_err() {
+            failed += 1;
+        }
+        if safe_directory(&p) && watch.watch(&p, RecursiveMode::NonRecursive).is_err() {
+            failed += 1
+        }
+        for target in relocate::targets(db)? {
+            if watch.watch(&target, RecursiveMode::NonRecursive).is_err() {
+                failed += 1
+            }
+        }
+        *self.watcher.lock().unwrap() = Some(watch);
+        Ok(failed)
+    }
+    fn rescan(&self, db: &mut Connection) -> Result<Value> {
+        let mut r = scan(db, &Environment::system()?)?;
+        if r.pending > 0 {
+            self.dirty.store(true, Ordering::Release)
+        }
+        if !matches!(self.watch(db), Ok(0)) {
+            r.warnings.push("部分目录无法监控，仍可手动刷新".into())
+        }
+        Ok(serde_json::to_value(r)?)
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Payload {
+    op: String,
+    ids: Vec<i64>,
+    value: String,
+}
+fn invoke(rt: &Runtime, p: Payload) -> Result<Value> {
+    let id = p.ids.first().copied().unwrap_or(0);
+    let op = p.op.as_str();
+    match op {
+        "library" => return list_library(&rt.reader()?),
+        "recordSettings" => return settings::overview(&Environment::system()?, &rt.reader()?),
+        "dirty" => return Ok(json!(rt.dirty.swap(false, Ordering::AcqRel))),
+        "events" => return markers(&rt.reader()?, id),
+        "show" => {
+            #[cfg(windows)]
+            {
+                explorer::reveal(&verified(&rt.reader()?, id)?)?;
+                return Ok(Value::Null);
+            }
+            #[cfg(not(windows))]
+            anyhow::bail!("仅支持在 Windows 资源管理器中打开文件位置");
+        }
+        _ => (),
+    }
+    let _lock = rt.gate.lock().map_err(|_| anyhow::anyhow!("任务已中断"))?;
+    let mut db = open(&rt.home)?;
+    match op {
+        "scan" => return rt.rescan(&mut db),
+        "duplicates" => return find_duplicates(&mut db),
+        "relocate" | "undoMove" => {
+            ensure!(p.ids.len() == 1, "一次只处理一个目录");
+            let plan = if op == "relocate" {
+                let Some(target) = rfd::FileDialog::new()
+                    .set_title("选择存放录像的本地目标位置")
+                    .pick_folder()
+                else {
+                    return Ok(Value::Null);
+                };
+                Some(relocate::plan(&db, id, &target)?)
+            } else {
+                None
+            };
+            let message = match &plan {
+                Some(plan) => plan.describe(),
+                None => relocate::describe_restore(&db, id)?,
+            };
+            let yes = rfd::MessageDialog::new()
+                .set_title("确认整目录操作")
+                .set_level(rfd::MessageLevel::Warning)
+                .set_buttons(rfd::MessageButtons::YesNo)
+                .set_description(message)
+                .show();
+            if yes != rfd::MessageDialogResult::Yes {
+                return Ok(Value::Null);
+            }
+            let result = match plan {
+                Some(plan) => relocate::execute(&db, plan),
+                None => relocate::restore(&db, id),
+            };
+            rt.dirty.store(true, Ordering::Release);
+            let msg = result?;
+            let report = rt.rescan(&mut db)?;
+            return Ok(json!({"message":msg,"report":report}));
+        }
+        "source" | "archiveDir" | "export" => {
+            let Some(path) = rfd::FileDialog::new()
+                .set_title(match op {
+                    "source" => "选择本地录像目录",
+                    "archiveDir" => "设置副本归档目录",
+                    _ => "将所选录像复制到",
+                })
+                .pick_folder()
+            else {
+                return Ok(Value::Null);
+            };
+            ensure!(safe_directory(&path), "仅支持本地普通文件夹");
+            if op == "source" {
+                add_source(&db, &p.value, &path)?;
+                return rt.rescan(&mut db);
+            }
+            if op == "archiveDir" {
+                ensure!(
+                    output_directory(&path),
+                    "请使用游戏与配置目录以外的本地文件夹"
+                );
+                db.execute(
+                    "INSERT OR REPLACE INTO preferences VALUES('archive',?1)",
+                    [path.to_string_lossy()],
+                )?;
+            } else {
+                return Ok(json!(copy_batch(&db, &p.ids, &path, false)?));
+            }
+        }
+        "archive" => {
+            let path: String = db
+                .query_row(
+                    "SELECT value FROM preferences WHERE key='archive'",
+                    [],
+                    |r| r.get(0),
+                )
+                .context("请先在设置中心选择归档目录")?;
+            return Ok(json!(copy_batch(&db, &p.ids, Path::new(&path), true)?));
+        }
+        "removeSource" => {
+            db.execute("DELETE FROM sources WHERE path=?1 AND manual=1", [&p.value])?;
+            return rt.rescan(&mut db);
+        }
+        "trash" => {
+            ensure!(p.ids.len() == 1, "一次只能处理一个原文件");
+            let path = verified(&db, id)?;
+            ensure!(
+                !relocate::targets(&db)?.iter().any(|t| path.starts_with(t)),
+                "请先在存储管理中撤销迁移，再删除原件"
+            );
+            ensure!(
+                path.parent().is_some_and(output_directory),
+                "为保护游戏和客户端目录，此处仅允许移除索引"
+            );
+            let yes=rfd::MessageDialog::new().set_title("确认移除原始视频？")
+         .set_level(rfd::MessageLevel::Warning).set_buttons(rfd::MessageButtons::YesNo)
+         .set_description(format!("原文件将移到 Windows 回收站，官方录像列表可能失效。仅想隐藏录像请点“否”。\n\n{}",path.display())).show();
+            if yes != rfd::MessageDialogResult::Yes {
+                return Ok(Value::Null);
+            }
+            let again = verified(&db, id)?;
+            ensure!(again == path, "路径已变化");
+            trash::delete(&again)?;
+            db.execute("UPDATE videos SET online=0, hidden=1 WHERE id=?1", [id])?;
+        }
+        _ => edit(&mut db, &p.ids, op, &p.value)?,
+    }
+    Ok(json!(true))
+}
+#[tauri::command]
+async fn action(state: tauri::State<'_, Arc<Runtime>>, payload: Payload) -> Result<Value, String> {
+    let rt = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || invoke(&rt, payload).map_err(|e| format!("{e:#}")))
+        .await
+        .map_err(|e| e.to_string())?
+}
+fn cover(rt: &Runtime, db: &Connection, id: i64, p: &Path) -> Result<Vec<u8>> {
+    let (s,stamp):(String,i64)=db.query_row("SELECT coalesce(nullif(o.poster,''),v.cover),v.stamp FROM videos v LEFT JOIN official o ON v.key=o.key AND v.size=o.size WHERE id=?1",[id],|r|Ok((r.get(0)?,r.get(1)?)))?;
+    let img = PathBuf::from(s);
+    if img.parent() == p.parent()
+        && regular(&img)
+        && img
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("jpeg") || e.eq_ignore_ascii_case("jpg"))
+        && img.metadata()?.len() < 15_000_000
+    {
+        let bytes = std::fs::read(img)?;
+        if bytes.starts_with(&[255, 216]) {
+            return Ok(bytes);
+        }
+    }
+    let _lock = rt.thumbs.lock().unwrap();
+    let jpg = media::thumbnail(p, &rt.home.join("thumbnails"), id, stamp)?;
+    Ok(std::fs::read(jpg)?)
+}
+fn interval(range: &str, total: u64) -> Option<(u64, u64)> {
+    if total == 0 {
+        return None;
+    }
+    let (a, b) = range.strip_prefix("bytes=")?.split_once('-')?;
+    let start = if a.is_empty() {
+        total.saturating_sub(b.parse().ok()?)
+    } else {
+        a.parse().ok()?
+    };
+    let end = if b.is_empty() || a.is_empty() {
+        total - 1
+    } else {
+        b.parse::<u64>().ok()?.min(total - 1)
+    };
+    (start <= end).then_some((start, end.min(start.saturating_add(4 * 1024 * 1024 - 1))))
+}
+fn serve(rt: &Runtime, req: Request<Vec<u8>>) -> Result<Response<Vec<u8>>> {
+    ensure!(matches!(req.method().as_str(), "HEAD" | "GET"), "method");
+    let (kind, key) = req
+        .uri()
+        .path()
+        .trim_start_matches('/')
+        .split_once('/')
+        .context("route")?;
+    let id = key.parse::<i64>()?;
+    let db = rt.reader()?;
+    let p = verified(&db, id)?;
+    let mut b = Response::builder()
+        .header("Access-Control-Allow-Origin", "http://tauri.localhost")
+        .header("X-Content-Type-Options", "nosniff");
+    if kind == "cover" {
+        let data = cover(rt, &db, id, &p)?;
+        return Ok(b
+            .header("Content-Type", "image/jpeg")
+            .header("Cache-Control", "private, max-age=3600")
+            .body(data)?);
+    }
+    ensure!(kind == "video", "route");
+    drop(db);
+    let mut f = File::open(&p)?;
+    let total = f.metadata()?.len();
+    let mime = if p.extension().unwrap().eq_ignore_ascii_case("webm") {
+        "video/webm"
+    } else {
+        "video/mp4"
+    };
+    b = b
+        .header("Content-Type", mime)
+        .header("Accept-Ranges", "bytes")
+        .header("Cache-Control", "no-store");
+    if req.method() == "HEAD" {
+        return Ok(b.header("Content-Length", total).body(vec![])?);
+    }
+    let range = req
+        .headers()
+        .get("Range")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("bytes=0-");
+    let Some((a, z)) = interval(range, total) else {
+        return Ok(b
+            .status(416)
+            .header("Content-Range", format!("bytes */{total}"))
+            .body(vec![])?);
+    };
+    f.seek(SeekFrom::Start(a))?;
+    let mut chunk = vec![0; (z - a + 1) as usize];
+    f.read_exact(&mut chunk)?;
+    Ok(b.status(206)
+        .header("Content-Range", format!("bytes {a}-{z}/{total}"))
+        .header("Content-Length", chunk.len())
+        .body(chunk)?)
+}
+
+fn main() {
+    #[cfg(not(feature = "smoke"))]
+    let home = default_home().expect("无法获取用户目录");
+    #[cfg(feature = "smoke")]
+    let home = std::env::var_os("MOMENT_TEST_HOME")
+        .map(PathBuf::from)
+        .expect("MOMENT_TEST_HOME");
+    let state = Arc::new(Runtime {
+        home: home.clone(),
+        gate: Mutex::new(()),
+        watcher: Mutex::new(None),
+        dirty: Arc::new(AtomicBool::new(false)),
+        thumbs: Mutex::new(()),
+    });
+    let media_state = state.clone();
+    let builder = tauri::Builder::default()
+        .manage(state)
+        .register_asynchronous_uri_scheme_protocol("moment", move |_ctx, req, resp| {
+            let rt = media_state.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let out = serve(&rt, req)
+                    .unwrap_or_else(|_| Response::builder().status(404).body(Vec::new()).unwrap());
+                resp.respond(out);
+            });
+        })
+        .setup(move |app| {
+            open(&home)?;
+            let win = app.get_webview_window("main").unwrap();
+            #[cfg(not(feature = "smoke"))]
+            {
+                win.show()?;
+            }
+            #[cfg(feature = "smoke")]
+            {
+                let _ = win;
+            }
+            Ok(())
+        });
+    #[cfg(not(feature = "smoke"))]
+    let builder = builder.invoke_handler(tauri::generate_handler![action]);
+    #[cfg(feature = "smoke")]
+    let builder = builder.invoke_handler(tauri::generate_handler![action, finish_test]);
+    builder
+        .run(tauri::generate_context!())
+        .expect("无法启动 MyMoment");
+}
+#[cfg(feature = "smoke")]
+#[tauri::command]
+fn finish_test(app: tauri::AppHandle, state: tauri::State<'_, Arc<Runtime>>, results: Value) {
+    let _ = std::fs::write(state.home.join("smoke.json"), results.to_string());
+    app.exit(0);
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn byte_ranges() {
+        assert_eq!(interval("bytes=100-200", 200), Some((100, 199)));
+        assert_eq!(interval("bytes=-20", 200), Some((180, 199)));
+        assert_eq!(interval("bytes=0-", 10_000_000_000), Some((0, 4194303)));
+        assert_eq!(interval("bytes=42-25", 200), None);
+        assert_eq!(interval("bytes=200-", 200), None);
+    }
+}
