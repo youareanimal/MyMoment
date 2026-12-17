@@ -41,7 +41,11 @@ fn aligned(src: &Path, dst: &Path) -> bool {
     src.parent().is_some_and(output_directory)
         && output_directory(dst)
         && is_reparse(src)
-        && junction::get_target(src).is_ok_and(|v| file_key(&v) == file_key(dst))
+        && junction::get_target(src).is_ok_and(|v| {
+            let target = v.to_string_lossy();
+            let target = target.strip_prefix("Global\\").unwrap_or(&target);
+            file_key(Path::new(target)) == file_key(dst)
+        })
 }
 pub fn list(db: &Connection) -> Result<Value> {
     let a:Vec<_>=entries(db)?.into_iter().map(|e|json!({"id":e.id,"game":e.game,"src":e.src,"dst":e.dst,"phase":e.phase,"online":aligned(&e.src,&e.dst)})).collect();
