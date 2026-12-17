@@ -114,7 +114,7 @@ fn markers(g: &V, v: &V) -> BTreeSet<(i64, &'static str)> {
 }
 fn index_account(db: &mut Connection, p: &Path, account: &str) -> Result<()> {
     let token = fp(p)?;
-    let indexed_token = format!("map-mode2:{token}");
+    let indexed_token = format!("map-mode3:{token}");
     let source = p.to_string_lossy();
     let old: Option<String> = db
         .query_row(
@@ -329,6 +329,35 @@ fn history(p: &Path, account: &str, mid: &str, names: &HashMap<String, String>) 
     let cn = names.get(&code).unwrap_or(&code);
     Ok((json!({"hero":cn,"heroEn":code,"map":map,"mode":mode,"won":winner.zip(team).map(|(a,b)|a==b),"historical":true}), if display.len()==1 {display.into_iter().next()} else {None}))
 }
+
+fn merge_history_meta(db: &Connection, account: &str, mid: &str, info: &V) -> Result<()> {
+    let key = format!("lol:{account}");
+    let old: Option<String> = db
+        .query_row(
+            "SELECT meta FROM matches WHERE account=?1 AND mid=?2",
+            params![key, mid],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(old) = old else { return Ok(()) };
+    let mut meta: V = serde_json::from_str(&old)?;
+    let mut changed = false;
+    for field in ["mode", "map"] {
+        let new = text(info, field).to_owned();
+        if !new.is_empty() && text(&meta, field) != new {
+            meta[field] = json!(new);
+            changed = true;
+        }
+    }
+    if changed {
+        db.execute(
+            "UPDATE matches SET meta=?1 WHERE account=?2 AND mid=?3",
+            params![meta.to_string(), key, mid],
+        )?;
+    }
+    Ok(())
+}
+
 pub fn historical(
     db: &Connection,
     items: &BTreeMap<String, discover::Candidate>,
@@ -357,13 +386,13 @@ pub fn historical(
         }
         let p = c.path.with_file_name(format!("e_d_{}", c.mid));
         let Ok(token) = fp(&p) else { continue };
-        let token=format!("map-mode2:{token}");
+        let token=format!("map-mode3:{token}");
         let linked=links.contains_key(k);
         let identity_source=format!("lol-display:{}/{}",c.account,c.mid);
         if linked && db.query_row("SELECT EXISTS(SELECT 1 FROM scan_state WHERE source=?1 AND fingerprint=?2)",params![identity_source,token],|r|r.get::<_,bool>(0))?{continue;}
         if !linked && db.query_row("SELECT EXISTS(SELECT 1 FROM lol_history WHERE account=?1 AND mid=?2 AND fingerprint=?3)",params![c.account,c.mid,token],|r|r.get::<_,bool>(0))?{continue}
         match history(&p, &c.account, &c.mid, &names) {
-            Ok((info,name)) if fp(&p).ok().is_some_and(|f| format!("map-mode2:{f}")==token) => {
+            Ok((info,name)) if fp(&p).ok().is_some_and(|f| format!("map-mode3:{f}")==token) => {
                 if let (Some(name),Ok(meta))=(name,p.metadata()){
                     let seen: Option<i64> = db.query_row(
                         "SELECT json_extract(meta,'$.time') FROM matches WHERE account=?1 AND mid=?2",
@@ -373,6 +402,7 @@ pub fn historical(
                     aclos::save_display(db,"lol",&c.account,&name,seen,true)?;
                 }
                 if linked {
+                    merge_history_meta(db, &c.account, &c.mid, &info)?;
                     db.execute("INSERT OR REPLACE INTO scan_state VALUES(?1,?2,0)",params![identity_source,token])?;
                     continue;
                 }
@@ -382,7 +412,7 @@ pub fn historical(
                 )?;
             }
             _ if linked => {
-                if fp(&p).ok().is_some_and(|f| format!("map-mode2:{f}")==token) {
+                if fp(&p).ok().is_some_and(|f| format!("map-mode3:{f}")==token) {
                     db.execute("INSERT OR REPLACE INTO scan_state VALUES(?1,?2,0)",params![identity_source,token])?;
                 }
             }
@@ -438,4 +468,22 @@ fn aram_mode_and_map_use_independent_fields() {
     assert_eq!(lol_map("嚎哭深渊", "海克斯大乱斗"), "");
     assert_eq!(lol_map("屠夫之桥", "普通大乱斗"), "屠夫之桥");
     assert_eq!(lol_map("召唤师峡谷", "排位模式"), "召唤师峡谷");
+}
+
+#[test]
+fn linked_history_mode_replaces_generic_mode() {
+    let db = rusqlite::Connection::open_in_memory().unwrap();
+    db.execute_batch("CREATE TABLE matches(account TEXT, mid TEXT, meta TEXT)").unwrap();
+    db.execute(
+        "INSERT INTO matches VALUES(?1,?2,?3)",
+        params!["lol:acc", "123456789012", r#"{"mode":"大乱斗","map":""}"#],
+    )
+    .unwrap();
+    merge_history_meta(&db, "acc", "123456789012", &json!({"mode":"海克斯大乱斗","map":""})).unwrap();
+    let meta: String = db
+        .query_row("SELECT meta FROM matches", [], |r| r.get(0))
+        .unwrap();
+    let v: V = serde_json::from_str(&meta).unwrap();
+    assert_eq!(text(&v, "mode"), "海克斯大乱斗");
+    assert_eq!(text(&v, "map"), "");
 }

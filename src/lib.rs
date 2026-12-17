@@ -339,6 +339,46 @@ pub fn scan(db: &mut Connection, env: &Environment) -> Result<Report> {
             params![game, acc],
         )?;
     }
+    // 靶场、自定义游戏、无法识别的占位英雄名，以及缺少地图和模式的对局，
+    // 都归入「异常文件」而不是从列表隐藏。
+    tx.execute(
+        "UPDATE videos SET issue='靶场' WHERE issue='' AND EXISTS (
+            SELECT 1 FROM official o JOIN matches m ON m.account=o.account AND m.mid=o.mid
+            WHERE o.key=videos.key AND o.size=videos.size
+              AND (lower(coalesce(json_extract(m.meta,'$.mode'),''))='shootingrange'
+                OR lower(coalesce(json_extract(m.meta,'$.map'),''))='rangev2')
+        )",
+        [],
+    )?;
+    tx.execute(
+        "UPDATE videos SET issue='自定义游戏' WHERE issue='' AND EXISTS (
+            SELECT 1 FROM official o JOIN matches m ON m.account=o.account AND m.mid=o.mid
+            WHERE o.key=videos.key AND o.size=videos.size
+              AND lower(coalesce(json_extract(m.meta,'$.mode'),'')) IN ('customgame','custom game','自定义游戏')
+        )",
+        [],
+    )?;
+    tx.execute(
+        "UPDATE videos SET issue='无法识别名字' WHERE issue='' AND EXISTS (
+            SELECT 1 FROM official o JOIN matches m ON m.account=o.account AND m.mid=o.mid
+            WHERE o.key=videos.key AND o.size=videos.size
+              AND (coalesce(json_extract(m.meta,'$.hero'),'')=''
+                OR lower(coalesce(json_extract(m.meta,'$.hero'),''))='abilitydraftagent')
+              AND NOT (coalesce(json_extract(m.meta,'$.map'),'')=''
+                AND coalesce(json_extract(m.meta,'$.mode'),'')='')
+        )",
+        [],
+    )?;
+    // 官方对局缺少地图和模式时，把该对局的录像归入「异常文件」。
+    tx.execute(
+        "UPDATE videos SET issue='对局信息不完整' WHERE issue='' AND EXISTS (
+            SELECT 1 FROM official o JOIN matches m ON m.account=o.account AND m.mid=o.mid
+            WHERE o.key=videos.key AND o.size=videos.size
+              AND coalesce(json_extract(m.meta,'$.map'),'')=''
+              AND coalesce(json_extract(m.meta,'$.mode'),'')=''
+        )",
+        [],
+    )?;
     tx.commit()?;
     db.query_row("SELECT count(*),total(game='lol'),total(game='val'),total(o.key IS NOT NULL AND issue=''),total(o.key IS NULL AND issue=''),total(issue<>''),coalesce(sum(v.size),0),total(o.poster<>'') FROM videos v LEFT JOIN official o ON v.key=o.key AND v.size=o.size WHERE online AND NOT hidden",[],|r|{
     report.total=r.get(0)?;report.lol=r.get::<_,f64>(1)? as i64;report.val=r.get::<_,f64>(2)? as i64;report.linked=r.get::<_,f64>(3)? as i64;report.file_only=r.get::<_,f64>(4)? as i64;report.abnormal=r.get::<_,f64>(5)? as i64;report.bytes=r.get(6)?;report.posters=r.get::<_,f64>(7)? as i64;Ok(())

@@ -146,7 +146,7 @@ fn encrypted_fixture_roundtrip_and_transaction_rollback() {
     let folder = t.env.roaming.join("ACLOS/WonderfulDb");
     fs::create_dir_all(&folder).unwrap();
     let db = folder.join("12345");
-    let doc = json!({"key_wonderful_list_12345":[{"matches_id":ACCOUNT,"stats":{"has_won":true},"videos":[{"video_src":p,"video_duration":8000,"video_type":"击杀集锦","video_size":movie().len()}]}]});
+    let doc = json!({"key_wonderful_list_12345":[{"matches_id":ACCOUNT,"map":{"map_id":"/Game/Maps/Test"},"mode":"标准","agent":{"agent_name":"测试角色"},"stats":{"has_won":true},"videos":[{"video_src":p,"video_duration":8000,"video_type":"击杀集锦","video_size":movie().len()}]}]});
     let digest = hex::encode(Sha256::digest(b"12345"));
     let enc = cbc::Encryptor::<aes::Aes256>::new_from_slices(
         &digest.as_bytes()[..32],
@@ -164,6 +164,77 @@ fn encrypted_fixture_roundtrip_and_transaction_rollback() {
     assert_eq!(fs::read_to_string(&db).unwrap(), "invalid");
     fs::remove_file(&db).unwrap();
     assert_eq!(scan(&mut t.db, &t.env).unwrap().linked, 1);
+}
+
+#[test]
+fn incomplete_match_turns_videos_abnormal() {
+    let mut t = setup();
+    let dir = t.env.videos.join("wonderfulVideos12345").join(ACCOUNT);
+    let p = video(&dir, NAME);
+    let folder = t.env.roaming.join("ACLOS/WonderfulDb");
+    fs::create_dir_all(&folder).unwrap();
+    let db = folder.join("12345");
+    let doc = json!({"key_wonderful_list_12345":[{"matches_id":"","stats":{"has_won":true},"videos":[{"video_src":p,"video_duration":8000,"video_type":"击杀集锦","video_size":movie().len()}]}]});
+    let digest = hex::encode(Sha256::digest(b"12345"));
+    let enc = cbc::Encryptor::<aes::Aes256>::new_from_slices(
+        &digest.as_bytes()[..32],
+        &digest.as_bytes()[..16],
+    )
+    .unwrap();
+    fs::write(&db, hex::encode(enc.encrypt_padded_vec_mut::<Pkcs7>(doc.to_string().as_bytes()))).unwrap();
+    let s = scan(&mut t.db, &t.env).unwrap();
+    assert_eq!((s.total, s.abnormal), (1, 1));
+    assert_eq!(list_library(&t.db).unwrap()["items"][0]["issue"], "对局信息不完整");
+}
+
+#[test]
+fn placeholder_range_and_custom_matches_are_abnormal() {
+    let mut t = setup();
+    let dir = t.env.videos.join("wonderfulVideos12345").join(ACCOUNT);
+    let ability = video(&dir, "ability.mp4");
+    let range = video(&dir, "range.mp4");
+    let custom = video(&dir, "custom.mp4");
+    let unnamed = video(&dir, "unnamed.mp4");
+    let videos = |p: &Path| {
+        json!([{"video_src": p, "video_duration": 8000, "video_type": "击杀集锦", "video_size": movie().len()}])
+    };
+    let doc = json!({"key_wonderful_list_12345": [
+        {"matches_id": "ability", "agent": {"agent_name": "AbilityDraftAgent"}, "map": {"map_id": "/Game/Maps/AbilityDraft"}, "mode": "abilitydraftarena", "stats": {"has_won": false}, "videos": videos(&ability)},
+        {"matches_id": "range", "agent": {"agent_name": ""}, "map": {"map_id": "/Game/Maps/RangeV2"}, "mode": "shootingrange", "stats": {"has_won": false}, "videos": videos(&range)},
+        {"matches_id": "custom", "agent": {"agent_name": "Neon"}, "map": {"map_id": "/Game/Maps/SummonerRift"}, "mode": "customgame", "stats": {"has_won": false}, "videos": videos(&custom)},
+        {"matches_id": "unnamed", "agent": {"agent_name": ""}, "map": {"map_id": "/Game/Maps/Test"}, "mode": "竞技模式", "stats": {"has_won": false}, "videos": videos(&unnamed)}
+    ]});
+    let digest = hex::encode(Sha256::digest(b"12345"));
+    let enc = cbc::Encryptor::<aes::Aes256>::new_from_slices(
+        &digest.as_bytes()[..32],
+        &digest.as_bytes()[..16],
+    )
+    .unwrap();
+    let folder = t.env.roaming.join("ACLOS/WonderfulDb");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(
+        folder.join("12345"),
+        hex::encode(enc.encrypt_padded_vec_mut::<Pkcs7>(doc.to_string().as_bytes())),
+    )
+    .unwrap();
+    let s = scan(&mut t.db, &t.env).unwrap();
+    assert_eq!(s.abnormal, 4);
+    for (p, label) in [
+        (&ability, "无法识别名字"),
+        (&range, "靶场"),
+        (&custom, "自定义游戏"),
+        (&unnamed, "无法识别名字"),
+    ] {
+        let got: String = t
+            .db
+            .query_row(
+                "SELECT issue FROM videos WHERE path=?1",
+                [p.to_string_lossy().as_ref()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(got, label);
+    }
 }
 
 #[test]

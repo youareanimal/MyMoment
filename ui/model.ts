@@ -263,16 +263,6 @@ export function matchIdentity(v: Video) {
 export const matchGroup = (v: Video) =>
   matchIdentity(v)?.key || "video:" + v.id;
 
-/** Rows from game modes with placeholder metadata or the practice range should not be listed. */
-export function ignoredMatch(v: Video) {
-  return (
-    (v.mode ?? "").toLowerCase() === "abilitydraftarena" ||
-    (v.hero ?? "").toLowerCase() === "abilitydraftagent" ||
-    (v.mode ?? "").toLowerCase() === "shootingrange" ||
-    (v.map ?? "").toLowerCase() === "rangev2"
-  );
-}
-
 function matchTime(value: unknown) {
   if (typeof value !== "number" || !Number.isSafeInteger(value)) return;
   if (value >= 1_000_000_000 && value < 4_000_000_000) value *= 1000;
@@ -312,7 +302,8 @@ export function matchDetails(items: readonly Video[]) {
       if (v.game !== "val") return;
       const ours = matchStat(v.forScore);
       const theirs = matchStat(v.againstScore);
-      if (ours !== undefined && theirs !== undefined) return ours + " : " + theirs;
+      if (ours !== undefined && theirs !== undefined)
+        return ours + " : " + theirs;
     }),
     kda: kda.some((n) => n !== undefined)
       ? kda.map((n) => (n === undefined ? "—" : String(n))).join(" / ")
