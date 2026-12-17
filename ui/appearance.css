@@ -1,0 +1,275 @@
+/* MyMoment appearance: keep wallpaper, region scrims and inner surface paint separate. */
+:root:has(.shell[data-theme]) {
+  --accent: var(--mm-accent, #d2ae72);
+  --rgb: var(--mm-accent-rgb, 210 174 114);
+  --bg: var(--mm-bg, #07131d);
+  --ink: var(--mm-text, #f3e7d0);
+  --base: color-mix(in srgb, var(--bg) 96%, #526979);
+  --panel: color-mix(in srgb, var(--bg) 88%, #687787);
+  --panel2: color-mix(in srgb, var(--bg) 92%, #687787);
+  --stroke: color-mix(in srgb, var(--bg) 65%, #758590);
+  --line: color-mix(in srgb, var(--bg) 56%, var(--accent));
+  --sub: color-mix(in srgb, var(--ink) 74%, var(--bg));
+  --muted: color-mix(in srgb, var(--ink) 62%, var(--bg));
+  --soft: color-mix(in srgb, var(--accent) 64%, white);
+  --focus: color-mix(in srgb, var(--accent) 75%, white);
+  color: var(--ink);
+}
+:root:has(.shell[data-theme="lol"]) {
+  --radius: 7px;
+  --theme-line: color-mix(in srgb, #816a43 76%, var(--bg));
+  --theme-win: #6ccce1;
+  --theme-loss: #e98d88;
+}
+:root:has(.shell[data-theme="val"]) {
+  --radius: 5px;
+  --theme-line: color-mix(in srgb, #687581 69%, var(--bg));
+  --theme-win: #ff7990;
+  --theme-loss: #c6a8ad;
+}
+.shell[data-theme] {
+  position: relative;
+  isolation: isolate;
+  color: var(--ink);
+  background: var(--bg);
+}
+.mm-wallpaper {
+  pointer-events: none;
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: center 46% / cover no-repeat;
+  filter: saturate(.84) brightness(var(--mm-photo-light, .94));
+}
+.shell .flag, .shell .band { display: none; }
+.shell > aside {
+  border-right: 1px solid var(--theme-line);
+  background: var(--base);
+}
+.shell > .workspace > header {
+  border-bottom: 1px solid var(--theme-line);
+  background: linear-gradient(112deg, var(--base), var(--bg));
+}
+.shell .stage > main { background: linear-gradient(146deg, var(--base), var(--bg) 60%); }
+.shell .stage > .inspector {
+  border-left-color: var(--theme-line);
+  background: linear-gradient(154deg, var(--panel2), var(--bg));
+}
+html.mm-has-wallpaper .shell > .workspace { background: transparent; }
+html.mm-has-wallpaper .shell > aside {
+  background: rgb(var(--mm-base-rgb, 7 19 29) / var(--mm-side, .81));
+}
+html.mm-has-wallpaper .shell > .workspace > header {
+  background: rgb(var(--mm-base-rgb, 7 19 29) / var(--mm-top, .84));
+}
+html.mm-has-wallpaper .shell > .workspace > .stage {
+  background: rgb(var(--mm-base-rgb, 7 19 29) / var(--mm-space, .64));
+}
+html.mm-has-wallpaper .shell .stage > :is(main, .inspector) { background: transparent; }
+
+.shell .brand, .shell .nav, .shell :is(.pageTitle h1, .inspector > .titleLine h2) { color: var(--ink); }
+.shell .brand svg { filter: none; }
+.shell .nav.active {
+  box-shadow: inset 3px 0 var(--accent);
+  color: var(--ink);
+  background: linear-gradient(95deg,rgb(var(--rgb) / .20),transparent 93%);
+  border-color: var(--theme-line);
+}
+.shell > .workspace > header .gameTabs button {
+  color: var(--sub);
+  white-space: nowrap;
+}
+.shell > .workspace > header .gameTabs button::before {
+  border: 1px solid var(--theme-line);
+  background: color-mix(in srgb, var(--panel) 78%, transparent);
+}
+.shell > .workspace > header .gameTabs button[aria-pressed="true"]::before {
+  border-color: var(--accent);
+  background: linear-gradient(154deg, rgb(var(--rgb) / .22), var(--panel) 85%);
+}
+.shell > .workspace > header .gameTabs button[aria-pressed="true"] {
+  color: var(--ink);
+}
+.shell > .workspace > header .gameTabs button[aria-pressed="true"]::after {
+  inset: auto 0 0;
+  height: 2px;
+  border: none;
+  margin: 0;
+  transform: none;
+  background: var(--accent);
+  box-shadow: none;
+}
+.shell[data-theme="val"] > .workspace > header .gameTabs button[aria-pressed="true"]::before {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 69%, var(--panel));
+}
+.shell .search { background: var(--bg); border-color: var(--theme-line); }
+.shell .search input { color: var(--ink); }
+
+.shell .accounts button,
+.shell .accountMatch,
+.shell .accountMatch.unmatched,
+.shell .card,
+.shell .usage,
+.shell .inspector .infoHero,
+.shell .panelList > section {
+  background: color-mix(in srgb, var(--panel2) var(--mm-surface-fill, 100%), transparent);
+  border-color: var(--theme-line);
+}
+.shell .accounts button[aria-pressed="true"] {
+  background:
+    linear-gradient(112deg, color-mix(in srgb, rgb(var(--rgb) / .11) var(--mm-surface-fill, 100%), transparent), transparent 70%),
+    color-mix(in srgb, var(--panel) var(--mm-surface-fill, 100%), transparent);
+  border-color: var(--accent);
+  box-shadow: none;
+}
+.shell .accounts button:hover, .shell .usage:hover {
+  background-color: color-mix(in srgb, var(--panel) var(--mm-surface-fill, 100%), transparent);
+  border-color: var(--accent);
+}
+.shell .usage:focus-visible { outline-offset: 3px; }
+.shell .usage[aria-current="page"] { border-color: var(--accent); }
+html.mm-has-wallpaper .shell .accountMatch {
+  background: rgb(var(--mm-base-rgb, 7 19 29) / calc(.64 * var(--mm-surface-fill, 100%)));
+}
+html.mm-has-wallpaper .shell .accounts button:not([aria-pressed="true"]) {
+  background: rgb(var(--mm-base-rgb, 7 19 29) / calc(.89 * var(--mm-surface-fill, 100%)));
+}
+.shell .accountMatch .stripe {
+  background: linear-gradient(111deg,
+    color-mix(in srgb, var(--panel) var(--mm-surface-fill, 100%), transparent),
+    color-mix(in srgb, var(--panel2) var(--mm-surface-fill, 100%), transparent) 72%);
+}
+html.mm-has-wallpaper .shell .accountMatch .stripe {
+  background: linear-gradient(100deg,
+    rgb(var(--mm-base-rgb, 7 19 29) / calc(.86 * var(--mm-surface-fill, 100%))),
+    rgb(var(--mm-base-rgb, 7 19 29) / calc(.81 * var(--mm-surface-fill, 100%))),
+    rgb(var(--mm-base-rgb, 7 19 29) / calc(.9 * var(--mm-surface-fill, 100%))));
+}
+.shell .accountMatch .cards { background: transparent; }
+.shell .accountMatch[data-expanded="true"]:has(.card.selected),
+.shell .card:is(:hover, .selected) { border-color: var(--accent); }
+
+.shell .stripe .matchHeroBackdrop {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 26%;
+  pointer-events: none;
+  overflow: hidden;
+  mask-image: linear-gradient(90deg, #000 35%, transparent 100%);
+}
+.shell .stripe .matchHeroBackdrop img {
+  display: block;
+  visibility: hidden;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 42% 47%;
+}
+.shell .stripe .matchHeroBackdrop img[data-wide="true"] { visibility: visible; }
+.shell .stripe .heroImage {
+  z-index: 1;
+  width: 26%;
+  position: relative;
+  display: grid;
+  place-items: center;
+  mask-image: none;
+  background: linear-gradient(106deg, rgb(var(--rgb) / .15), transparent 88%);
+}
+.shell .stripe .heroImage .face {
+  width: clamp(37px, 6.3vh, 68px);
+  min-width: 0;
+  aspect-ratio: 1;
+  border-radius: 4px;
+  justify-self: start;
+  margin-left: clamp(8px, 1.3vw, 18px);
+  overflow: hidden;
+}
+.shell .stripe .heroImage:has(img) .face { width: clamp(37px, 6.3vh, 68px); }
+.shell .stripe .heroImage .face img { object-fit: cover; transform: scale(1.13); }
+.shell .stripe .heroInfo { border-right: 1px solid var(--theme-line); padding-right: 8px; }
+.shell .stripe .statline strong { color: var(--ink); }
+.shell .stripe .statline span { color: var(--sub); }
+.shell .stripe .statline .positive, .shell .inspector .positive { color: var(--theme-win); }
+.shell .stripe .statline .negative, .shell .inspector .negative { color: var(--theme-loss); }
+.shell .stripe .mapStripe:not(:has(img)) {
+  background: linear-gradient(128deg, transparent 15%, rgb(var(--rgb) / .18));
+}
+.shell .stripe .mapStripe b { text-shadow: 0 1px 2px #000; }
+.shell .inspector :is(.eventList, .infoGrid) { border-color: var(--theme-line); }
+.shell[data-theme="lol"] .accountMatch::after,
+.shell[data-theme="val"] .accountMatch::after {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 10px;
+  height: 10px;
+  opacity: .45;
+  background: linear-gradient(135deg, transparent 45%, var(--accent) 46% 57%, transparent 58%);
+}
+.shell[data-theme="val"] .accountMatch::after { width: 15px; height: 15px; opacity: .65; }
+
+html[data-appearance-typography="official"][data-appearance-game="lol"] {
+  --mm-font-display: "Beaufort for LOL", "BeaufortForLOL", Georgia, "Microsoft YaHei", "Noto Sans SC", serif;
+  --mm-font-body: Spiegel, Tahoma, "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif;
+}
+html[data-appearance-typography="official"][data-appearance-game="val"] {
+  --mm-font-display: "Tungsten-Bold", "Tungsten Bold", Tungsten, "Bahnschrift SemiCondensed", Bahnschrift, "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  --mm-font-body: "DINNextW1G", "DIN Next W1G", Bahnschrift, "Noto Sans SC", "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+html[data-appearance-typography="official"] .shell,
+html[data-appearance-typography="official"] .shell :is(button, input, select, textarea) {
+  font-family: var(--mm-font-body);
+}
+html[data-appearance-typography="official"] .shell :is(.brand, h1, h2, h3, h4, .gameTabs button, .heroInfo strong) {
+  font-family: var(--mm-font-display);
+}
+.shell .nav { font-size: calc(14px * var(--mm-font, 1)); }
+.shell .pageTitle h1 { font-size: calc(21px * var(--mm-font, 1)); }
+.shell .accounts button b { font-size: calc(15px * var(--mm-font, 1)); }
+.shell .heroInfo strong { font-size: calc(17px * var(--mm-font, 1)); }
+.shell .inspector > .titleLine h2 { font-size: calc(20px * var(--mm-font, 1)); }
+.shell .accounts { gap: calc(12px * var(--mm-spacing, 1)); }
+.shell .accountMatch { margin-bottom: calc(12px * var(--mm-spacing, 1)); }
+.shell .accountMatch .stripe { min-height: calc(75px * var(--mm-spacing, 1)); }
+.shell .accountMatch .cards {
+  gap: calc(11px * var(--mm-spacing, 1));
+  padding: calc(12px * var(--mm-spacing, 1));
+}
+@media (max-width: 1120px) {
+  .shell .nav { font-size: calc(12px * var(--mm-font, 1)); }
+  .shell .heroInfo strong { font-size: calc(14px * var(--mm-font, 1)); }
+}
+.mm-appearance-editor > .sourceHead h2 { color: var(--ink); }
+.mm-appearance-editor .mm-appearance-actions {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 8px 0 0;
+}
+.mm-appearance-actions button[aria-pressed="true"],
+.mm-appearance-range button[aria-pressed="true"] {
+  color: var(--soft);
+  border-color: var(--accent);
+}
+.mm-appearance-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr));
+  gap: 10px; margin: 12px 0;
+}
+.mm-appearance-grid fieldset {
+  min-width: 0; margin: 0; padding: 10px; border: 1px solid var(--theme-line); border-radius: 5px;
+  display: flex; flex-direction: column; gap: 7px;
+}
+.mm-appearance-grid legend { padding: 0 4px; font-weight: 650; color: var(--ink); }
+.mm-appearance-grid :is(label, small) { color: var(--sub); font-size: 12px; }
+.mm-appearance-grid select { color: var(--ink); min-width: 0; width: 100%; }
+.mm-appearance-colors { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 5px; }
+.mm-appearance-colors label { display: grid; gap: 5px; }
+.mm-appearance-colors input { min-width: 0; width: 100%; background: transparent; }
+.mm-appearance-row label { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+.mm-appearance-row output { color: var(--soft); flex-shrink: 0; }
+.mm-appearance-range {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: center;
+}
+.mm-appearance-range input[type="range"] { min-width: 0; width: 100%; accent-color: var(--accent); }
+.mm-appearance-range button { white-space: nowrap; min-width: 0; padding-inline: 6px; font-size: 11px; }
+.mm-appearance-status { margin-bottom: 0; }

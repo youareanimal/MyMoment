@@ -337,6 +337,40 @@ fn serve(rt: &Runtime, req: Request<Vec<u8>>) -> Result<Response<Vec<u8>>> {
         .body(chunk)?)
 }
 
+// Only a bounded, ordinary optional file next to the portable executable.
+#[tauri::command]
+fn appearance_config() -> std::result::Result<Option<String>, String> {
+    const MAX: u64 = 2_000_000;
+    let path = std::env::current_exe()
+        .map_err(|_| "无法定位程序。")?
+        .with_file_name("MyMoment-appearance.json");
+    let metadata = match std::fs::symlink_metadata(&path) {
+        Ok(metadata) => metadata,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err("无法读取随程序保存的外观配置。".into()),
+    };
+    if !metadata.is_file() || metadata.len() > MAX {
+        return Err("外观配置不是普通文件，或超过 2 MB。".into());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if metadata.file_attributes() & 0x400 != 0 {
+            return Err("不读取配置的重解析文件。".into());
+        }
+    }
+    let mut data = Vec::with_capacity(metadata.len() as usize);
+    File::open(&path)
+        .map_err(|_| "无法打开外观配置。")?
+        .take(MAX + 1)
+        .read_to_end(&mut data)
+        .map_err(|_| "无法读取外观配置。")?;
+    if data.len() as u64 > MAX {
+        return Err("外观配置超过 2 MB。".into());
+    }
+    String::from_utf8(data).map(Some).map_err(|_| "外观配置不是 UTF-8。".into())
+}
+
 fn main() {
     #[cfg(not(feature = "smoke"))]
     let home = default_home().expect("无法获取用户目录");
@@ -376,12 +410,13 @@ fn main() {
             Ok(())
         });
     #[cfg(not(feature = "smoke"))]
-    let builder = builder.invoke_handler(tauri::generate_handler![action, quit_for_update]);
+    let builder = builder.invoke_handler(tauri::generate_handler![action, quit_for_update, appearance_config]);
     #[cfg(feature = "smoke")]
     let builder = builder.invoke_handler(tauri::generate_handler![
         action,
         finish_test,
-        quit_for_update
+        quit_for_update,
+        appearance_config
     ]);
     builder
         .run(tauri::generate_context!())
