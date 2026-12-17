@@ -155,7 +155,7 @@ pub fn thumbnail(path: &Path, cache: &Path, id: i64, stamp: i64) -> Result<PathB
     let dest = cache.join(format!("{id}-{stamp}.jpg"));
     if !dest.is_file() {
         let res = tool("ffmpeg.exe")?
-            .args(["-nostdin", "-ss", "0.35", "-threads", "2", "-i"])
+            .args(["-nostdin", "-ss", "0", "-threads", "2", "-i"])
             .arg(path)
             .args([
                 "-an",
