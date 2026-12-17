@@ -55,6 +55,7 @@ import {
   matchDetails,
   matchGroup,
   matchIdentity,
+  ignoredMatch,
   takeWholeGroups,
   newestMatchGroups,
   type FacetKey,
@@ -73,6 +74,7 @@ import {
 } from "./components";
 import { matchArtwork } from "./game-art";
 import { RecordingSettings } from "./recording-settings";
+import { UpdatePanel } from "./update-panel";
 import "./style.css";
 import "./crimson.css";
 const sections: Record<string, [string, LucideIcon]> = {
@@ -429,7 +431,10 @@ function App() {
     sourcesHeading = useRef<HTMLHeadingElement>(null),
     requestedSources = useRef(false);
   const selected = useMemo(() => new Set(selection), [selection]);
-  const all = lib.items;
+  const all = useMemo(
+    () => lib.items.filter((v) => !ignoredMatch(v)),
+    [lib.items],
+  );
   const visible = useMemo(
     () => all.filter((v) => !v.hidden && v.online),
     [all],
@@ -1194,6 +1199,7 @@ function App() {
                   ))}
                 </section>
                 <RecordingSettings records={records} />
+                <UpdatePanel />
                 <section>
                   <h2>副本归档</h2>
                   <p>

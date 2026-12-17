@@ -108,6 +108,13 @@ fn invoke(rt: &Runtime, p: Payload) -> Result<Value> {
     match op {
         "library" => return list_library(&rt.reader()?),
         "recordSettings" => return settings::overview(&Environment::system()?, &rt.reader()?),
+        "updateCheck" => return Ok(json!(upgrade::check()?)),
+        "updateInstall" => {
+            let info = upgrade::check()?;
+            ensure!(info.available, "已经是最新版本");
+            let message = upgrade::install(&rt.home, &info)?;
+            return Ok(json!({"message": message, "latest": info.latest}));
+        }
         "dirty" => return Ok(json!(rt.dirty.swap(false, Ordering::AcqRel))),
         "events" => return markers(&rt.reader()?, id),
         "show" => {
@@ -369,12 +376,20 @@ fn main() {
             Ok(())
         });
     #[cfg(not(feature = "smoke"))]
-    let builder = builder.invoke_handler(tauri::generate_handler![action]);
+    let builder = builder.invoke_handler(tauri::generate_handler![action, quit_for_update]);
     #[cfg(feature = "smoke")]
-    let builder = builder.invoke_handler(tauri::generate_handler![action, finish_test]);
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        action,
+        finish_test,
+        quit_for_update
+    ]);
     builder
         .run(tauri::generate_context!())
         .expect("无法启动 MyMoment");
+}
+#[tauri::command]
+fn quit_for_update(app: tauri::AppHandle) {
+    app.exit(0);
 }
 #[cfg(feature = "smoke")]
 #[tauri::command]

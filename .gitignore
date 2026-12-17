@@ -29,7 +29,3 @@ node_modules/
 *.avi
 *.m4v
 *.jpg
-
-# Keep optional local game art out of the public repository
-/public/game-art/
-/ui/*-art.json
