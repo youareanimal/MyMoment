@@ -10,6 +10,7 @@ const manifests = import.meta.glob<Index>("./*-art.json", {
   eager: true,
   import: "default",
 });
+export const hasLocalArtwork = Object.keys(manifests).length > 0;
 const keyFor = (value: string) =>
   value
     .normalize("NFKC")
@@ -50,9 +51,8 @@ export function matchArtwork(
 ) {
   const table = tables.find((entry) => entry.game === game);
   // iCreate can send a localized epithet plus name; the champion code is stable.
-  const byCode = game === "lol" && heroEn
-    ? table?.portraits.get(keyFor(heroEn))
-    : undefined;
+  const byCode =
+    game === "lol" && heroEn ? table?.portraits.get(keyFor(heroEn)) : undefined;
   return {
     portrait: byCode ?? (hero ? table?.portraits.get(keyFor(hero)) : undefined),
     backdrop: map ? table?.maps.get(keyFor(map)) : undefined,

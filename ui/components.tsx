@@ -1,6 +1,6 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { markNames } from "./model";
-import { matchArtwork } from "./game-art";
+import { hasLocalArtwork, matchArtwork } from "./game-art";
 import { cva, type VariantProps } from "class-variance-authority";
 import { twMerge } from "tailwind-merge";
 import { Slot } from "@radix-ui/react-slot";
@@ -109,22 +109,68 @@ export function Modal({
     </Dialog.Root>
   );
 }
+export function Art({ src, onError }: { src?: string; onError?: () => void }) {
+  return src ? (
+    <img
+      key={src}
+      className="art illustration"
+      alt=""
+      aria-hidden="true"
+      loading="lazy"
+      decoding="async"
+      draggable={false}
+      src={src}
+      onError={(e) => {
+        e.currentTarget.hidden = true;
+        onError?.();
+      }}
+    />
+  ) : null;
+}
+export function Face({ game, src }: { game: Game; src?: string }) {
+  const [broken, setBroken] = useState<string>();
+  return (
+    <span className="face" aria-hidden="true">
+      {src && src !== broken ? (
+        <Art src={src} onError={() => setBroken(src)} />
+      ) : (
+        <Glyph game={game} />
+      )}
+    </span>
+  );
+}
 export function Logo() {
   return (
     <div className="brand flex items-center">
       <svg viewBox="0 0 32 30" width="31" height="30" fill="currentColor">
         <path d="M1 26V4h5l7.8 10.6-3.6 5L6 13.8V26zm7.5 0L25 4h5v22h-5V13L15 26z" />
       </svg>
-      MyMoment
+      <div>
+        MyMoment<small>我的时刻</small>
+      </div>
     </div>
   );
 }
 export function Glyph({ game }: { game: Game }) {
+  const [brokenFor, setBrokenFor] = useState<Game>();
   return (
     <span className={"glyph " + game} role="img" aria-label={games[game]}>
-      <span className="gameIconFallback" aria-hidden="true">
-        {game === "lol" ? "英" : "瓦"}
-      </span>
+      {!hasLocalArtwork || brokenFor === game ? (
+        <span className="gameStamp" aria-hidden="true">
+          {game === "lol" ? "L" : "V"}
+        </span>
+      ) : (
+        <img
+          className="gameClientIcon"
+          src={import.meta.env.BASE_URL + "game-art/icons/" + game + ".webp"}
+          alt=""
+          width={20}
+          height={20}
+          decoding="async"
+          draggable={false}
+          onError={() => setBrokenFor(game)}
+        />
+      )}
     </span>
   );
 }
@@ -146,19 +192,30 @@ export function Card({
   star: () => void;
 }) {
   const [bad, setBad] = useState(false);
-  const portrait = v.game === "lol"
-    ? matchArtwork(v.game, v.hero, undefined, v.heroEn).portrait
-    : undefined;
+  const portrait =
+    v.game === "lol"
+      ? matchArtwork(v.game, v.hero, undefined, v.heroEn).portrait
+      : undefined;
   return (
     <article
-      className={"card " + (selected ? "selected " : "") + (grouped ? "matchClip" : "")}
+      className={
+        "card " + (selected ? "selected " : "") + (grouped ? "matchClip" : "")
+      }
       data-game={v.game}
       data-linked={v.linked}
       onClick={batch ? toggle : open}
       tabIndex={0}
+      aria-label={
+        (batch ? (selected ? "取消选择 " : "选择 ") : "查看 ") + title(v)
+      }
       onKeyDown={(e) => {
-        if (e.key === "Enter" && e.target === e.currentTarget)
+        if (
+          (e.key === "Enter" || e.key === " ") &&
+          e.target === e.currentTarget
+        ) {
+          e.preventDefault();
           (batch ? toggle : open)();
+        }
       }}
     >
       <div className="frame">
@@ -188,7 +245,9 @@ export function Card({
               height={24}
               loading="lazy"
               decoding="async"
-              onError={(event) => { event.currentTarget.hidden = true; }}
+              onError={(event) => {
+                event.currentTarget.hidden = true;
+              }}
             />
           )}
         </span>
@@ -224,8 +283,14 @@ export function Card({
       </div>
       <div className="caption">
         <div className="flex items-center justify-between gap-2">
-          <h3 className="truncate">{grouped ? v.kind || "对局片段" : title(v)}</h3>
-          {grouped && <span className="clipResolution">{v.h ? v.h + "p" : size(v.size)}</span>}
+          <h3 className="truncate">
+            {grouped ? v.kind || "对局片段" : title(v)}
+          </h3>
+          {grouped && (
+            <span className="clipResolution">
+              {v.h ? v.h + "p" : size(v.size)}
+            </span>
+          )}
           {v.award ? (
             <em>{v.award.toUpperCase()}</em>
           ) : (
@@ -264,8 +329,10 @@ export function Player({
   close,
   manage,
   recycle,
+  blocked,
 }: {
   v: Video;
+  blocked: boolean;
   run: (op: string, ids: number[], value?: string) => void;
   close: () => void;
   manage: () => void;
@@ -275,6 +342,8 @@ export function Player({
     box = useRef<HTMLDivElement>(null);
   const [marks, setMarks] = useState<Marker[]>([]),
     [ms, setMs] = useState(0),
+    [mediaDuration, setMediaDuration] = useState(0),
+    [playerMessage, setPlayerMessage] = useState(""),
     [paused, setPaused] = useState(true),
     [rate, setRate] = useState(1),
     [full, setFull] = useState(false),
@@ -282,6 +351,13 @@ export function Player({
     [volume, setVolume] = useState(readPlaybackVolume),
     [error, setError] = useState("");
   const playable = v.online && !v.issue && !error;
+  const duration =
+    mediaDuration ||
+    (Number.isFinite(v.duration) ? Math.max(0, v.duration) : 0);
+  const pos = duration > 0 ? Math.min(ms, duration) : 0;
+  const validMarks = marks.filter(
+    (m) => duration > 0 && m.ms >= 0 && m.ms <= duration && m.type in markNames,
+  );
   const silent = muted || volume === 0;
   const volumePercent = silent ? 0 : Math.round(volume * 100);
   const muteLabel = silent ? "取消静音" : "静音";
@@ -312,34 +388,77 @@ export function Player({
     else setMuted(!muted);
   };
   useEffect(() => {
-    if (v.linked)
+    let live = true;
+    setMarks([]);
+    if (v.linked && v.online && !v.issue) {
       call<Marker[]>("events", [v.id])
-        .then(setMarks)
-        .catch(() => setMarks([]));
-    const change = () => setFull(!!document.fullscreenElement);
+        .then((items) => {
+          if (live) setMarks(items.slice().sort((a, b) => a.ms - b.ms));
+        })
+        .catch(() => {
+          /* Markers are optional; the video still plays. */
+        });
+    }
+    return () => {
+      live = false;
+    };
+  }, [v.id, v.linked, v.online, v.issue]);
+  useEffect(() => {
+    const change = () => setFull(document.fullscreenElement === box.current);
     document.addEventListener("fullscreenchange", change);
     return () => document.removeEventListener("fullscreenchange", change);
-  }, [v.id]);
+  }, []);
+  useEffect(() => {
+    if (blocked) ref.current?.pause();
+  }, [blocked]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (
+        e.key === "Escape" &&
+        !blocked &&
+        !e.defaultPrevented &&
+        !document.fullscreenElement
+      )
+        close();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [blocked, close]);
   const toggle = () => {
     const x = ref.current;
-    if (x)
-      x.paused ? x.play().catch(() => setError("无法播放此文件")) : x.pause();
+    if (!x || blocked) return;
+    if (x.paused) {
+      void x.play().catch((e: DOMException) => {
+        if (e.name !== "AbortError")
+          setPlayerMessage("未能开始播放，请重试或检查视频编码。");
+      });
+    } else x.pause();
   };
   const seek = (t: number) => {
-    if (ref.current) {
-      ref.current.currentTime = Math.max(0, Math.min(t, v.duration)) / 1000;
-      setMs(ref.current.currentTime * 1000);
+    const el = ref.current;
+    if (el && duration && Number.isFinite(t)) {
+      el.currentTime = Math.max(0, Math.min(t, duration)) / 1000;
+      setMs(el.currentTime * 1000);
     }
   };
   const fullscreen = () => {
-    if (!document.fullscreenElement)
-      box.current
-        ?.requestFullscreen()
-        .catch(() => setError("全屏请求未获允许"));
-    else document.exitFullscreen();
+    const attempt = document.fullscreenElement
+      ? document.exitFullscreen()
+      : box.current?.requestFullscreen();
+    if (attempt)
+      void attempt.catch(() =>
+        setPlayerMessage("未能进入全屏，仍可在侧栏播放。"),
+      );
   };
+  const portrait = matchArtwork(v.game, v.hero, undefined, v.heroEn).portrait;
   return (
-    <Modal wide close={close} name={title(v)}>
+    <section className="inspector" aria-label="录像详情">
+      <div className="titleLine">
+        <h2>录像详情</h2>
+        <Button variant="icon" aria-label="关闭录像详情" onClick={close}>
+          <X />
+        </Button>
+      </div>
       <div
         className="viewer"
         ref={box}
@@ -354,12 +473,23 @@ export function Player({
           <video
             ref={attachVideo}
             src={source(v, "video")}
-            autoPlay
+            autoPlay={!blocked}
+            playsInline
+            preload="metadata"
             controlsList="nodownload"
             onClick={toggle}
             onDoubleClick={fullscreen}
+            onDurationChange={(e) => {
+              const d = e.currentTarget.duration;
+              setMediaDuration(
+                Number.isFinite(d) && d > 0 ? Math.round(d * 1000) : 0,
+              );
+            }}
             onTimeUpdate={(e) => setMs(e.currentTarget.currentTime * 1000)}
-            onPlay={() => setPaused(false)}
+            onPlay={() => {
+              setPaused(false);
+              setPlayerMessage("");
+            }}
             onPause={() => setPaused(true)}
             onError={() =>
               setError("WebView2 无法播放该视频，请检查文件或编码。")
@@ -378,22 +508,23 @@ export function Player({
                 type="range"
                 aria-label="播放进度"
                 min={0}
-                max={v.duration}
-                step={5}
-                value={Math.min(ms, v.duration)}
+                max={duration || 1}
+                step={1}
+                value={pos}
+                disabled={!duration}
                 style={{
                   background:
                     "linear-gradient(90deg,var(--accent) " +
-                    (ms / v.duration) * 100 +
+                    (duration ? (pos / duration) * 100 : 0) +
                     "%,#42474e 0)",
                 }}
                 onChange={(e) => seek(+e.target.value)}
               />
-              {marks.map((m) => (
+              {validMarks.map((m) => (
                 <button
                   key={m.type + m.ms}
                   className={"marker " + m.type}
-                  style={{ left: (m.ms / v.duration) * 100 + "%" }}
+                  style={{ left: (m.ms / duration) * 100 + "%" }}
                   title={markNames[m.type] + " " + clock(m.ms)}
                   onClick={() => seek(m.ms - 1500)}
                 />
@@ -418,7 +549,7 @@ export function Player({
                 <SkipForward />
               </Button>
               <span>
-                {clock(ms)} / {clock(v.duration)}
+                {clock(pos)} / {duration ? clock(duration) : "—"}
               </span>
               <div className="flex-1" />
               <div className="playerVolume">
@@ -458,59 +589,43 @@ export function Player({
                   </option>
                 ))}
               </select>
-              <Button variant="icon" title="全屏" onClick={fullscreen}>
+              <Button
+                variant="icon"
+                title={full ? "退出全屏" : "全屏"}
+                onClick={fullscreen}
+              >
                 {full ? <Minimize /> : <Maximize />}
               </Button>
             </div>
           </div>
         )}
       </div>
-      <div className="detail">
-        <div className="flex items-center gap-2 flex-wrap">
-          <Glyph game={v.game} />
-          <b>{games[v.game]}</b>
-          <span>{account(v)}</span>
-          <span>{date(v)}</span>
-          <span>
-            {v.w ? v.w + " × " + v.h : ""} {v.fps ? v.fps + " FPS" : ""}
-          </span>
-          <span>{size(v.size)}</span>
-          <span>{status(v)}</span>
-        </div>
-        <div className="flex gap-2 items-center flex-wrap">
-          <span>
-            {[
-              v.hero,
-              v.map,
-              v.mode,
-              v.won == null
-                ? v.game === "lol" && v.hero
-                  ? "胜负未确认"
-                  : ""
-                : v.won
-                  ? "胜利"
-                  : "失败",
-              v.kills != null
-                ? "KDA " + [v.kills, v.deaths, v.assists].join("/")
-                : "",
-              v.collection,
-              ...v.tags,
-            ]
-              .filter(Boolean)
-              .join("  ·  ")}
-          </span>
-          {marks.length > 0 && (
-            <span className="accent">
-              {marks.length} 个候选事件 · 跳转提前 1.5 秒
-            </span>
-          )}
-        </div>
-        <p title={v.path}>{v.path}</p>
-        <div className="flex gap-2">
-          <Button onClick={() => run(v.star ? "unstar" : "star", [v.id])}>
+      {playerMessage && (
+        <p className="playerMessage" role="status">
+          {playerMessage}
+        </p>
+      )}
+      <div className="inspectBody">
+        <div className="titleLine">
+          <strong>{title(v)}</strong>
+          <Button
+            variant="icon"
+            className={v.star ? "hearted" : ""}
+            aria-label={v.star ? "取消收藏" : "收藏"}
+            title={v.star ? "取消收藏" : "收藏"}
+            onClick={() => run(v.star ? "unstar" : "star", [v.id])}
+          >
             <Heart fill={v.star ? "currentColor" : "none"} />
-            {v.star ? "已收藏" : "收藏"}
           </Button>
+        </div>
+        <div className="subline">
+          {date(v)}
+          <i />
+          {v.h ? v.h + "p" : ""} {v.fps ? v.fps + " FPS" : ""}
+          <i />
+          {size(v.size)}
+        </div>
+        <div className="selectedActions">
           {recycle && (
             <Button onClick={recycle} title="移到 Windows 回收站">
               <Trash2 />
@@ -521,7 +636,7 @@ export function Player({
             <Tags />
             管理
           </Button>
-          <div className="flex-1" />
+
           <Button disabled={!v.online} onClick={() => run("show", [v.id])}>
             <FolderOpen />
             文件位置
@@ -531,7 +646,86 @@ export function Player({
             导出
           </Button>
         </div>
+        <div className="eventList">
+          <div className="titleLine">
+            <h3>对局信息</h3>
+            <span>{games[v.game]}</span>
+          </div>
+          <div className="infoHero">
+            <div className="insPortrait">
+              <Face game={v.game} src={portrait} />
+            </div>
+            <div className="metaTitle">
+              <b>{v.hero || "未记录英雄"}</b>
+              <span>
+                {v.kills == null
+                  ? "未记录战绩"
+                  : [v.kills, v.deaths, v.assists]
+                      .map((x) => x ?? "—")
+                      .join(" / ")}
+              </span>
+            </div>
+            <span
+              className={
+                v.won == null ? "unknown" : v.won ? "positive" : "negative"
+              }
+            >
+              {v.won == null ? "胜负未确认" : v.won ? "胜利" : "失败"}
+              {v.game === "val" && v.forScore != null && v.againstScore != null
+                ? "  " + v.forScore + " : " + v.againstScore
+                : ""}
+            </span>
+          </div>
+          <dl className="infoGrid">
+            <dt>账号</dt>
+            <dd>{account(v)}</dd>
+            <dt>地图</dt>
+            <dd>{v.map || "未识别"}</dd>
+            <dt>模式</dt>
+            <dd>{v.mode || "未记录"}</dd>
+          </dl>
+        </div>
+        {validMarks.length > 0 && playable && (
+          <div className="eventList">
+            <div className="titleLine">
+              <h3>候选事件</h3>
+              <span>提前 1.5 秒定位</span>
+            </div>
+            <div className="events">
+              {validMarks.map((m, i) => (
+                <button
+                  key={m.type + m.ms}
+                  onClick={() => seek(m.ms - 1500)}
+                  className={
+                    pos >= Math.max(0, m.ms - 1500) &&
+                    (i === validMarks.length - 1 ||
+                      pos < validMarks[i + 1].ms - 1500)
+                      ? "at"
+                      : ""
+                  }
+                  title={"跳转到 " + clock(Math.max(0, m.ms - 1500))}
+                >
+                  <span>{clock(m.ms)}</span>
+                  <i />
+                  <b>{markNames[m.type]}</b>
+                  <Play />
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        <div className="eventList clipDetails">
+          <div className="titleLine">
+            <h3>文件信息</h3>
+            <span>{status(v)}</span>
+          </div>
+          <span>
+            {v.w ? v.w + " × " + v.h + "　" : ""}
+            {[v.collection, ...v.tags].filter(Boolean).join(" · ")}
+          </span>
+          <p title={v.path}>{v.path}</p>
+        </div>
       </div>
-    </Modal>
+    </section>
   );
 }

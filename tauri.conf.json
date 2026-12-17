@@ -1,7 +1,7 @@
 {
   "productName": "MyMoment",
   "identifier": "cn.mymoment.library",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "build": { "frontendDist": "dist" },
   "app": {
     "windows": [
