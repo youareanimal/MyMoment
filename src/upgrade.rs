@@ -19,6 +19,12 @@ pub const LATEST_RELEASE_API: &str =
     "https://api.github.com/repos/youareanimal/MyMoment-source/releases/latest";
 pub const RELEASES_PAGE: &str = "https://github.com/youareanimal/MyMoment-source/releases";
 
+// CI stamps the running executable with the same version as its Release tag.
+const BUILD_VERSION: &str = match option_env!("MYMOMENT_BUILD_VERSION") {
+    Some(version) => version,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateInfo {
@@ -137,7 +143,7 @@ pub fn check() -> Result<UpdateInfo> {
     let body = response
         .into_string()
         .context("读取 GitHub Release 返回失败")?;
-    parse_release(&body, env!("CARGO_PKG_VERSION"))
+    parse_release(&body, BUILD_VERSION)
 }
 
 pub fn parse_checksum(text: &str) -> Option<String> {
@@ -339,6 +345,15 @@ mod tests {
         assert!(version_tuple("nope").is_none());
     }
 
+    #[test]
+    fn release_build_does_not_offer_its_own_tag() {
+        assert!(version_tuple(BUILD_VERSION).is_some());
+        assert!(!is_newer(&format!("v{BUILD_VERSION}"), BUILD_VERSION));
+        assert!(!is_newer("v0.2.7.2", "0.2.7.2"));
+        assert!(is_newer("v0.2.7.3", "0.2.7.2"));
+        assert!(!is_newer("v0.2.7.2", "0.2.7.3"));
+        assert!(is_newer("v0.2.7.3", "0.2.7"));
+    }
     #[test]
     fn release_payload() {
         let body = serde_json::json!({

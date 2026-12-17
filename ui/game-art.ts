@@ -4,9 +4,10 @@ import type { Game } from "./model";
 type Index = {
   portrait: Record<string, string>;
   backdrop: Record<string, string>;
+  splash?: Record<string, string>;
 };
 
-const manifests = import.meta.glob<Index>("./*-art.json", {
+const manifests: Record<string, Index> = import.meta.env.MODE === "public-release" ? {} : import.meta.glob<Index>("./*-art.json", {
   eager: true,
   import: "default",
 });
@@ -40,6 +41,11 @@ const tables = (["lol", "val"] as const).map((game) => {
     game,
     portraits: table(data?.portrait),
     maps: table(data?.backdrop),
+    splashes: table(Object.fromEntries(Object.entries(data?.splash ?? {}).filter(([, path]) =>
+      path.startsWith("/game-art/" + game + "/match-splash/") &&
+      /^[a-z0-9_-]+\.(?:webp|png|jpe?g)$/i.test(path.split("/").at(-1) ?? "") &&
+      !path.includes("..")
+    ))),
   };
 });
 
@@ -56,5 +62,7 @@ export function matchArtwork(
   return {
     portrait: byCode ?? (hero ? table?.portraits.get(keyFor(hero)) : undefined),
     backdrop: map ? table?.maps.get(keyFor(map)) : undefined,
+    splash: (heroEn ? table?.splashes.get(keyFor(heroEn)) : undefined) ??
+      (hero ? table?.splashes.get(keyFor(hero)) : undefined),
   };
 }

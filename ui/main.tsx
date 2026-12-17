@@ -77,6 +77,9 @@ import { RecordingSettings } from "./recording-settings";
 import { UpdatePanel } from "./update-panel";
 import "./style.css";
 import "./crimson.css";
+import "./appearance.css";
+import { AppearancePanel, useAppearance } from "./appearance-panel";
+const DISPLAY_BUILD_VERSION = import.meta.env.VITE_MYMOMENT_BUILD_VERSION || "0.2.7";
 const sections: Record<string, [string, LucideIcon]> = {
   all: ["全部录像", LayoutGrid],
   star: ["我的收藏", Heart],
@@ -159,7 +162,7 @@ function MatchSection({
   const details = identity ? matchDetails(items) : undefined;
   const time = details?.time === undefined ? undefined : new Date(details.time);
   const game = items[0].game;
-  const { portrait, backdrop } = matchArtwork(
+  const { portrait, backdrop, splash } = matchArtwork(
     game,
     details?.hero,
     details?.map,
@@ -184,6 +187,14 @@ function MatchSection({
       data-expanded={showClips}
     >
       <div className="stripe">
+        {splash && <div className="matchHeroBackdrop" aria-hidden="true">
+          <img key={splash} src={splash} alt="" loading="lazy" decoding="async"
+            onLoad={(e) => {
+              const image = e.currentTarget;
+              if (image.naturalHeight && image.naturalWidth / image.naturalHeight >= 1.4)
+                image.dataset.wide = "true";
+            }} />
+        </div>}
         <div className="heroImage">
           <Face src={portrait} game={game} />
         </div>
@@ -956,6 +967,7 @@ function App() {
       ))}
     </div>
   );
+  const appearance = useAppearance(theme);
   const filterButton = (
     <Button
       ref={filterToggle}
@@ -971,6 +983,8 @@ function App() {
   );
   return (
     <div className="shell" data-theme={theme}>
+      {appearance.image && <div className="mm-wallpaper" aria-hidden="true"
+        style={{ backgroundImage: 'url("' + appearance.image + '")' }} />}
       <aside>
         <div className="flag" aria-hidden="true">
           <Art src={themeArt.backdrop} />
@@ -996,9 +1010,8 @@ function App() {
           )}
         </div>
         <div className="asideFoot">
-          {nav("storage")}
           {nav("settings")}
-          <button className="usage" onClick={() => go("storage")}>
+          <button type="button" className="usage" aria-label="本地录像：打开存储管理" aria-current={page === "storage" ? "page" : undefined} onClick={() => go("storage")}>
             <div className="flex items-center justify-between">
               <span>本地录像</span>
               <b>{size(total)}</b>
@@ -1198,6 +1211,8 @@ function App() {
                     </div>
                   ))}
                 </section>
+                <AppearancePanel game={theme} appearance={appearance}
+                  chooseGame={changeTheme} goToLibrary={() => go("all", theme)} />
                 <RecordingSettings records={records} />
                 <UpdatePanel />
                 <section>
@@ -1233,7 +1248,7 @@ function App() {
                   ))}
                 </section>
                 <footer>
-                  MyMoment 0.2.7　·　Your games. Your moments. One place.
+                  MyMoment {DISPLAY_BUILD_VERSION}　·　Your games. Your moments. One place.
                 </footer>
               </div>
             ) : page === "storage" ? (

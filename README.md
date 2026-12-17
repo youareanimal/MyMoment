@@ -46,7 +46,7 @@ MyMoment 是一个 **Windows x64 国服录像库**。它只读取英雄联盟和
 - 昵称可从能核实的本地录像记录补齐，手动别名仍优先。
 - 两款游戏原生录制目录中的新长录像会延迟收录；已确认临时消失的未整理条目不会堆进离线列表，程序不删除原片。
 - 手动添加历史目录的入口在「设置中心 → 录像目录 → 添加目录」。
-- 仓库附带本地游戏美术素材与索引（见 [ARTWORK-NOTICES.md](./ARTWORK-NOTICES.md)）；没有素材时采用内置色彩和图形，软件不从外部下载图片。
+- Public Release builds include only the two built-in abstract wallpapers. The source credits in [ARTWORK-NOTICES.md](./ARTWORK-NOTICES.md) still apply to the legacy art in the source tree, which is not embedded in the public binaries.
 - 「设置中心 → 在线升级」可检查本仓库 GitHub Release 的最新版本；下载后先校验 SHA-256，再解压并重启完成安装。
 - 每次合并到 main 会自动构建，并以 `v<版本>.<run_number>` 的 tag 新建 GitHub Release。
 
@@ -186,3 +186,9 @@ MyMoment 是独立的本地录像管理工具，与腾讯、Riot Games、WeGame�
 </p>
 
 [back-to-top]: https://img.shields.io/badge/-BACK_TO_TOP-151515?style=flat-square
+
+### 外观与配置
+
+在「设置中心 → 外观配置」可分别调整英雄联盟和无畏契约的底图、颜色、左侧栏/顶部栏/工作区遮罩、面板底色不透明度、字体及卡片间距。字体预设使用系统已有字体，不安装或下载字体。
+
+这里可导入浏览器外观编辑器导出的 JSON，也支持导入同目录的 \`MyMoment-appearance.json\`。自定义图片及两款游戏的偏好仅保存在本机，不进入发行包。若导入引用旧版 A/B/C 地图预设的配置，程序改用本版内置底图并提示；在配置中直接保存的本地图不受影响。
