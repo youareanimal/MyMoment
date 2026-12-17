@@ -48,6 +48,7 @@ MyMoment 是一个 **Windows x64 国服录像库**。它只读取英雄联盟和
 - 手动添加历史目录的入口在「设置中心 → 录像目录 → 添加目录」。
 - 仓库附带本地游戏美术素材与索引（见 [ARTWORK-NOTICES.md](./ARTWORK-NOTICES.md)）；没有素材时采用内置色彩和图形，软件不从外部下载图片。
 - 「设置中心 → 在线升级」可检查本仓库 GitHub Release 的最新版本；下载后先校验 SHA-256，再解压并重启完成安装。
+- 每次合并到 main 会自动构建，并以 `v<版本>.<run_number>` 的 tag 新建 GitHub Release。
 
 [![][back-to-top]](#readme-top)
 

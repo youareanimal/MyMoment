@@ -39,11 +39,12 @@ fn clean_tag(tag: &str) -> &str {
     tag.trim().trim_start_matches(|c| c == 'v' || c == 'V')
 }
 
-fn version_tuple(version: &str) -> Option<(u64, u64, u64)> {
+fn version_tuple(version: &str) -> Option<(u64, u64, u64, u64)> {
     let core = clean_tag(version).split(['-', '+']).next()?;
     let mut parts = core.split('.');
     Some((
         parts.next()?.parse().ok()?,
+        parts.next().unwrap_or("0").parse().ok()?,
         parts.next().unwrap_or("0").parse().ok()?,
         parts.next().unwrap_or("0").parse().ok()?,
     ))
@@ -329,9 +330,12 @@ mod tests {
     fn version_compare() {
         assert!(is_newer("v0.3.0", "0.2.7"));
         assert!(is_newer("0.2.10", "0.2.7"));
+        assert!(is_newer("0.2.7.1", "0.2.7"));
+        assert!(is_newer("0.2.7.12", "0.2.7.2"));
+        assert!(!is_newer("0.2.7.0", "0.2.7"));
         assert!(!is_newer("v0.2.7", "0.2.7"));
         assert!(!is_newer("v0.2.6", "0.2.7"));
-        assert!(version_tuple("v1.2.3-beta.1") == Some((1, 2, 3)));
+        assert!(version_tuple("v1.2.3-beta.1") == Some((1, 2, 3, 0)));
         assert!(version_tuple("nope").is_none());
     }
 
