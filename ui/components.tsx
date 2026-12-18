@@ -1,6 +1,6 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { markNames } from "./model";
-import { hasLocalArtwork, matchArtwork } from "./game-art";
+import { artworkFailed, hasLocalArtwork, matchArtwork } from "./game-art";
 import { cva, type VariantProps } from "class-variance-authority";
 import { twMerge } from "tailwind-merge";
 import { Slot } from "@radix-ui/react-slot";
@@ -109,7 +109,9 @@ export function Modal({
     </Dialog.Root>
   );
 }
-export function Art({ src, onError }: { src?: string; onError?: () => void }) {
+export function Art({ src, onError, onLoad, pending }: {
+  src?: string; onError?: () => void; onLoad?: () => void; pending?: boolean;
+}) {
   return src ? (
     <img
       key={src}
@@ -120,7 +122,10 @@ export function Art({ src, onError }: { src?: string; onError?: () => void }) {
       decoding="async"
       draggable={false}
       src={src}
+      style={pending ? { visibility: "hidden" } : undefined}
+      onLoad={onLoad}
       onError={(e) => {
+        artworkFailed(src);
         e.currentTarget.hidden = true;
         onError?.();
       }}
@@ -129,12 +134,13 @@ export function Art({ src, onError }: { src?: string; onError?: () => void }) {
 }
 export function Face({ game, src }: { game: Game; src?: string }) {
   const [broken, setBroken] = useState<string>();
+  const [loaded, setLoaded] = useState<string>();
   return (
     <span className="face" aria-hidden="true">
-      {src && src !== broken ? (
-        <Art src={src} onError={() => setBroken(src)} />
-      ) : (
-        <Glyph game={game} />
+      {(!src || src !== loaded || broken === src) && <Glyph game={game} />}
+      {src && src !== broken && (
+        <Art src={src} pending={loaded !== src} onLoad={() => setLoaded(src)}
+          onError={() => setBroken(src)} />
       )}
     </span>
   );
@@ -247,6 +253,7 @@ export function Card({
               decoding="async"
               onError={(event) => {
                 event.currentTarget.hidden = true;
+                artworkFailed(portrait);
               }}
             />
           )}

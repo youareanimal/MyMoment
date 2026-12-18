@@ -167,6 +167,12 @@ html.mm-has-wallpaper .shell .accountMatch .stripe {
   object-position: 42% 47%;
 }
 .shell .stripe .matchHeroBackdrop img[data-wide="true"] { visibility: visible; }
+.shell .stripe .matchHeroBackdrop img[data-full-pose="true"] {
+  visibility: visible;
+  object-fit: contain;
+  object-position: right center;
+  opacity: .72;
+}
 .shell .stripe .heroImage {
   z-index: 1;
   width: 26%;

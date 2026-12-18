@@ -14,13 +14,14 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
+        mpsc::{self, SyncSender, TrySendError},
         Arc, Mutex,
     },
     time::Duration,
 };
 use tauri::{
     http::{Request, Response},
-    Manager,
+    Manager, UriSchemeResponder,
 };
 
 struct Runtime {
@@ -29,6 +30,7 @@ struct Runtime {
     watcher: Mutex<Option<RecommendedWatcher>>,
     dirty: Arc<AtomicBool>,
     thumbs: Mutex<()>,
+    artwork: artwork::ArtworkCache,
 }
 impl Runtime {
     fn reader(&self) -> Result<Connection> {
@@ -288,6 +290,31 @@ fn serve(rt: &Runtime, req: Request<Vec<u8>>) -> Result<Response<Vec<u8>>> {
         .trim_start_matches('/')
         .split_once('/')
         .context("route")?;
+    if kind == "art" {
+        let local_only = req
+            .uri()
+            .query()
+            .is_some_and(|query| query.split('&').any(|pair| pair == "local=1"));
+        let bytes = rt
+            .artwork
+            .get(
+                key,
+                req.method().as_str() == "GET" && !local_only && !cfg!(feature = "smoke"),
+            )
+            .context("artwork unavailable")?;
+        let mime = artwork::image_mime(&bytes).context("not an artwork image")?;
+        let len = bytes.len();
+        return Ok(Response::builder()
+            .header("Content-Type", mime)
+            .header("Content-Length", len)
+            .header("Cache-Control", "private, max-age=3600")
+            .header("X-Content-Type-Options", "nosniff")
+            .body(if req.method().as_str() == "HEAD" {
+                Vec::new()
+            } else {
+                bytes
+            })?);
+    }
     let id = key.parse::<i64>()?;
     let db = rt.reader()?;
     let p = verified(&db, id)?;
@@ -368,7 +395,35 @@ fn appearance_config() -> std::result::Result<Option<String>, String> {
     if data.len() as u64 > MAX {
         return Err("外观配置超过 2 MB。".into());
     }
-    String::from_utf8(data).map(Some).map_err(|_| "外观配置不是 UTF-8。".into())
+    String::from_utf8(data)
+        .map(Some)
+        .map_err(|_| "外观配置不是 UTF-8。".into())
+}
+
+type ArtJob = (Request<Vec<u8>>, UriSchemeResponder);
+
+fn request_status(status: u16) -> Response<Vec<u8>> {
+    Response::builder()
+        .status(status)
+        .header("Cache-Control", "no-store")
+        .body(Vec::new())
+        .expect("fixed HTTP response")
+}
+
+// Keep slow artwork traffic out of the shared video/IPC blocking pool. Two
+// independent bounded queues allow either game to load while the other is offline.
+fn art_queue(state: Arc<Runtime>, name: &str) -> SyncSender<ArtJob> {
+    let (sender, receiver) = mpsc::sync_channel::<ArtJob>(64);
+    std::thread::Builder::new()
+        .name(format!("artwork-{name}"))
+        .spawn(move || {
+            for (request, responder) in receiver {
+                let response = serve(&state, request).unwrap_or_else(|_| request_status(404));
+                responder.respond(response);
+            }
+        })
+        .expect("start artwork worker");
+    sender
 }
 
 fn main() {
@@ -384,15 +439,37 @@ fn main() {
         watcher: Mutex::new(None),
         dirty: Arc::new(AtomicBool::new(false)),
         thumbs: Mutex::new(()),
+        artwork: artwork::ArtworkCache::new(&home),
     });
     let media_state = state.clone();
+    let lol_art = art_queue(state.clone(), "lol");
+    let val_art = art_queue(state.clone(), "val");
     let builder = tauri::Builder::default()
         .manage(state)
         .register_asynchronous_uri_scheme_protocol("moment", move |_ctx, req, resp| {
+            if let Some(key) = req
+                .uri()
+                .path()
+                .trim_start_matches('/')
+                .strip_prefix("art/")
+            {
+                let queue = if key.starts_with("val-") {
+                    &val_art
+                } else {
+                    &lol_art
+                };
+                match queue.try_send((req, resp)) {
+                    Ok(()) => (),
+                    Err(TrySendError::Full((_, response)))
+                    | Err(TrySendError::Disconnected((_, response))) => {
+                        response.respond(request_status(503))
+                    }
+                }
+                return;
+            }
             let rt = media_state.clone();
             tauri::async_runtime::spawn_blocking(move || {
-                let out = serve(&rt, req)
-                    .unwrap_or_else(|_| Response::builder().status(404).body(Vec::new()).unwrap());
+                let out = serve(&rt, req).unwrap_or_else(|_| request_status(404));
                 resp.respond(out);
             });
         })
@@ -410,7 +487,11 @@ fn main() {
             Ok(())
         });
     #[cfg(not(feature = "smoke"))]
-    let builder = builder.invoke_handler(tauri::generate_handler![action, quit_for_update, appearance_config]);
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        action,
+        quit_for_update,
+        appearance_config
+    ]);
     #[cfg(feature = "smoke")]
     let builder = builder.invoke_handler(tauri::generate_handler![
         action,

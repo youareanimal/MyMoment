@@ -1,0 +1,34 @@
+export const artKey = (value: string) =>
+  value.normalize("NFKC").toLowerCase().replace(/[\p{P}\p{Z}\s]/gu, "");
+
+export function uniqueArtAliases(
+  entries: Record<string, string>,
+  convert: (value: string) => string | undefined,
+) {
+  const aliases = new Map<string, string>();
+  const conflicted = new Set<string>();
+  for (const [label, source] of Object.entries(entries)) {
+    const value = convert(source);
+    const key = artKey(label);
+    if (!value || !key || conflicted.has(key)) continue;
+    if (aliases.has(key) && aliases.get(key) !== value) {
+      aliases.delete(key);
+      conflicted.add(key);
+    } else aliases.set(key, value);
+  }
+  return aliases;
+}
+
+export function lolPortraitCode(path: string) {
+  return /^\/game-art\/lol\/portraits\/([a-z0-9]+)\.webp$/i.exec(path)?.[1];
+}
+
+export function lolMapId(path: string) {
+  if (path === "/game-art/lol/maps/summoners-rift.webp") return "11";
+  if (path === "/game-art/lol/maps/howling-abyss.webp") return "12";
+}
+
+export function artworkUrl(key: string | undefined, epoch: number, localOnly: boolean) {
+  if (!key || !/^(?:lol-(?:(?:portrait|splash)-[A-Za-z0-9]{1,40}|map-(?:11|12))|val-(?:portrait|splash|map)-[A-F0-9]{8}(?:-[A-F0-9]{4}){3}-[A-F0-9]{12})$/.test(key)) return;
+  return "http://moment.localhost/art/" + key + "?v=" + epoch + (localOnly ? "&local=1" : "");
+}

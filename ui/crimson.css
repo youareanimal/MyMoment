@@ -1872,7 +1872,7 @@ header .gameTabs {
   outline: none;
 }
 
-/* Native UI uses only the project's existing local artwork and video covers. */
+/* Match artwork and local video covers. */
 .heroImage .face {
   display: grid;
   place-items: center;

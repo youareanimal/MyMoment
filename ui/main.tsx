@@ -72,7 +72,7 @@ import {
   Modal,
   Player,
 } from "./components";
-import { matchArtwork } from "./game-art";
+import { artworkFailed, localOnlyArtwork, matchArtwork, setLocalOnlyArtwork, useArtworkEpoch } from "./game-art";
 import { RecordingSettings } from "./recording-settings";
 import { UpdatePanel } from "./update-panel";
 import "./style.css";
@@ -189,9 +189,13 @@ function MatchSection({
       <div className="stripe">
         {splash && <div className="matchHeroBackdrop" aria-hidden="true">
           <img key={splash} src={splash} alt="" loading="lazy" decoding="async"
+            onError={() => artworkFailed(splash)}
             onLoad={(e) => {
               const image = e.currentTarget;
-              if (image.naturalHeight && image.naturalWidth / image.naturalHeight >= 1.4)
+              // Official VAL full-body poses are transparent, not wide splash crops.
+              if (splash.startsWith("http://moment.localhost/art/val-splash-"))
+                image.dataset.fullPose = "true";
+              else if (image.naturalHeight && image.naturalWidth / image.naturalHeight >= 1.4)
                 image.dataset.wide = "true";
             }} />
         </div>}
@@ -412,6 +416,7 @@ function FacetChips({
 }
 
 function App() {
+  const artworkEpoch = useArtworkEpoch();
   const [lib, setLib] = useState<Library>(initials),
     [busy, setBusy] = useState(""),
     [toast, setToast] = useState(""),
@@ -525,7 +530,7 @@ function App() {
       if (sample.portrait && sample.backdrop) break;
     }
     return sample;
-  }, [theme, pages]);
+  }, [theme, pages, artworkEpoch]);
   const duplicatePage = duplicated
     ? takeWholeGroups(grouped, limit)
     : undefined;
@@ -1213,6 +1218,15 @@ function App() {
                 </section>
                 <AppearancePanel game={theme} appearance={appearance}
                   chooseGame={changeTheme} goToLibrary={() => go("all", theme)} />
+                <section>
+                  <h2>游戏素材</h2>
+                  <p>优先使用本地缓存，缺少的头像、原画和地图会在后台从 Riot 下载。</p>
+                  <label className="settingRow">
+                    <span className="flex-1">仅使用本地素材和缓存</span>
+                    <input type="checkbox" checked={localOnlyArtwork()}
+                      onChange={(event) => setLocalOnlyArtwork(event.currentTarget.checked)} />
+                  </label>
+                </section>
                 <RecordingSettings records={records} />
                 <UpdatePanel />
                 <section>
