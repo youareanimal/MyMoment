@@ -387,6 +387,11 @@ pub fn historical(
         .filter(|(k, _)| links.contains_key(*k))
         .map(|(_, c)| (c.account.clone(), c.mid.clone()))
         .collect();
+    let unlinked_groups: BTreeSet<(String, String)> = items
+        .iter()
+        .filter(|(k, c)| c.game == "lol" && !links.contains_key(*k))
+        .map(|(_, c)| (c.account.clone(), c.mid.clone()))
+        .collect();
     let mut seen = BTreeSet::new();
     let mut errors = 0;
     for (_, c) in items {
@@ -401,8 +406,11 @@ pub fn historical(
         let Ok(token) = fp(&p) else { continue };
         let token=format!("map-mode3:{token}");
         let linked = linked_groups.contains(&(c.account.clone(), c.mid.clone()));
+        let has_unlinked = unlinked_groups.contains(&(c.account.clone(), c.mid.clone()));
         let identity_source=format!("lol-display:{}/{}",c.account,c.mid);
-        if linked && db.query_row("SELECT EXISTS(SELECT 1 FROM scan_state WHERE source=?1 AND fingerprint=?2)",params![identity_source,token],|r|r.get::<_,bool>(0))?{continue;}
+        let linked_done = linked && db.query_row("SELECT EXISTS(SELECT 1 FROM scan_state WHERE source=?1 AND fingerprint=?2)",params![identity_source,token],|r|r.get::<_,bool>(0))?;
+        let missing_history = linked && has_unlinked && !db.query_row("SELECT EXISTS(SELECT 1 FROM lol_history WHERE account=?1 AND mid=?2 AND fingerprint=?3)",params![c.account,c.mid,token],|r|r.get::<_,bool>(0))?;
+        if linked_done && !missing_history {continue;}
         if !linked && db.query_row("SELECT EXISTS(SELECT 1 FROM lol_history WHERE account=?1 AND mid=?2 AND fingerprint=?3)",params![c.account,c.mid,token],|r|r.get::<_,bool>(0))?{continue}
         match history(&p, &c.account, &c.mid, &names) {
             Ok((info,name)) if fp(&p).ok().is_some_and(|f| format!("map-mode3:{f}")==token) => {
@@ -416,10 +424,12 @@ pub fn historical(
                 }
                 if linked {
                     merge_history_meta(db, &c.account, &c.mid, &info)?;
-                    db.execute(
-                        "DELETE FROM lol_history WHERE account=?1 AND mid=?2",
-                        params![c.account, c.mid],
-                    )?;
+                    if has_unlinked {
+                        db.execute(
+                            "INSERT OR REPLACE INTO lol_history VALUES(?1,?2,?3,?4)",
+                            params![c.account, c.mid, token, info.to_string()],
+                        )?;
+                    }
                     db.execute("INSERT OR REPLACE INTO scan_state VALUES(?1,?2,0)",params![identity_source,token])?;
                     continue;
                 }

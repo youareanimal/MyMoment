@@ -487,6 +487,8 @@ fn history_patch_reapplies_after_official_index_rebuild() {
     let p1 = video(&root.join("123456789012"), NAME);
     assert!(file_key(&a) < file_key(&p1));
     let p2 = video(&root.join("123456789013"), NAME);
+    let a2 = video(&root.join("123456789013"), "00000000000000000000000000000000.mp4");
+    assert!(file_key(&a2) < file_key(&p2));
     let one = |p: &Path| json!([{"highLightName":"击杀集锦","videoSrc":p,"videoSize":movie().len(),"duration":8000,"fps":60}]);
     let mut doc = json!([
         {"gameInfo":{"matches_id":"123456789012","player_id":17,"map_name":"嚎哭深渊",
@@ -518,6 +520,23 @@ fn history_patch_reapplies_after_official_index_rebuild() {
             .unwrap();
         serde_json::from_str(&s).unwrap()
     };
+    let view = |t: &Test, p: &Path| -> serde_json::Value {
+        list_library(&t.db).unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["path"].as_str() == p.to_str())
+            .cloned()
+            .unwrap()
+    };
+    for p in [&a, &p1] {
+        assert_eq!(view(&t, p)["mode"], "海克斯大乱斗");
+        assert_eq!(view(&t, p)["map"], "");
+    }
+    for p in [&a2, &p2] {
+        assert_eq!(view(&t, p)["mode"], "排位模式");
+        assert_eq!(view(&t, p)["map"], "召唤师峡谷");
+    }
     assert_eq!(meta(&t, "123456789012")["mode"], "海克斯大乱斗");
     assert_eq!(meta(&t, "123456789013")["map"], "召唤师峡谷");
     assert_eq!(meta(&t, "123456789013")["mode"], "排位模式");
@@ -535,6 +554,14 @@ fn history_patch_reapplies_after_official_index_rebuild() {
         .set_modified(UNIX_EPOCH + Duration::from_secs(1700000003))
         .unwrap();
     scan(&mut t.db, &t.env).unwrap();
+    for p in [&a, &p1] {
+        assert_eq!(view(&t, p)["mode"], "海克斯大乱斗");
+        assert_eq!(view(&t, p)["map"], "");
+    }
+    for p in [&a2, &p2] {
+        assert_eq!(view(&t, p)["mode"], "排位模式");
+        assert_eq!(view(&t, p)["map"], "召唤师峡谷");
+    }
     assert_eq!(meta(&t, "123456789012")["mode"], "海克斯大乱斗");
     assert_eq!(meta(&t, "123456789013")["map"], "召唤师峡谷");
     assert_eq!(meta(&t, "123456789013")["mode"], "排位模式");
