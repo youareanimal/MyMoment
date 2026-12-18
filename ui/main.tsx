@@ -55,7 +55,6 @@ import {
   matchDetails,
   matchGroup,
   matchIdentity,
-  ignoredMatch,
   takeWholeGroups,
   newestMatchGroups,
   type FacetKey,
@@ -243,9 +242,7 @@ function MatchSection({
         </div>
         <div className="mapStripe">
           <Art src={backdrop} />
-          <b title={details?.map}>
-            {details?.map || (identity ? "地图未确认" : "")}
-          </b>
+          <b title={details?.map}>{details?.map || ""}</b>
         </div>
         {compact && (
           <button
@@ -447,10 +444,7 @@ function App() {
     sourcesHeading = useRef<HTMLHeadingElement>(null),
     requestedSources = useRef(false);
   const selected = useMemo(() => new Set(selection), [selection]);
-  const all = useMemo(
-    () => lib.items.filter((v) => !ignoredMatch(v)),
-    [lib.items],
-  );
+  const all = useMemo(() => lib.items, [lib.items]);
   const visible = useMemo(
     () => all.filter((v) => !v.hidden && v.online),
     [all],
