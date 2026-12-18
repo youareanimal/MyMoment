@@ -482,7 +482,10 @@ fn lol_sidecar(params: serde_json::Value) -> String {
 fn history_patch_reapplies_after_official_index_rebuild() {
     let mut t = setup();
     let root = t.env.videos.join("lolhighlight").join(ACCOUNT);
+    // 同局两段录像：A 未被官方索引收录，且路径排在已关联的 B 前面。
+    let a = video(&root.join("123456789012"), "00000000000000000000000000000000.mp4");
     let p1 = video(&root.join("123456789012"), NAME);
+    assert!(file_key(&a) < file_key(&p1));
     let p2 = video(&root.join("123456789013"), NAME);
     let one = |p: &Path| json!([{"highLightName":"击杀集锦","videoSrc":p,"videoSize":movie().len(),"duration":8000,"fps":60}]);
     let mut doc = json!([

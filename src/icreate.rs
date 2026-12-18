@@ -380,9 +380,16 @@ pub fn historical(
             names.insert(text(&v, "heroEn").to_owned(), text(&v, "hero").to_owned());
         }
     }
+    // 同一对局可能有多段录像：只要该局有任何一段已关联官方记录，就按
+    // 已关联对局处理，不能让先扫到的未关联片段决定整局的回填路径。
+    let linked_groups: BTreeSet<(String, String)> = items
+        .iter()
+        .filter(|(k, _)| links.contains_key(*k))
+        .map(|(_, c)| (c.account.clone(), c.mid.clone()))
+        .collect();
     let mut seen = BTreeSet::new();
     let mut errors = 0;
-    for (k, c) in items {
+    for (_, c) in items {
         if c.game != "lol"
             || !account_name(&c.account)
             || c.mid.len() != 12
@@ -393,7 +400,7 @@ pub fn historical(
         let p = c.path.with_file_name(format!("e_d_{}", c.mid));
         let Ok(token) = fp(&p) else { continue };
         let token=format!("map-mode3:{token}");
-        let linked=links.contains_key(k);
+        let linked = linked_groups.contains(&(c.account.clone(), c.mid.clone()));
         let identity_source=format!("lol-display:{}/{}",c.account,c.mid);
         if linked && db.query_row("SELECT EXISTS(SELECT 1 FROM scan_state WHERE source=?1 AND fingerprint=?2)",params![identity_source,token],|r|r.get::<_,bool>(0))?{continue;}
         if !linked && db.query_row("SELECT EXISTS(SELECT 1 FROM lol_history WHERE account=?1 AND mid=?2 AND fingerprint=?3)",params![c.account,c.mid,token],|r|r.get::<_,bool>(0))?{continue}
@@ -409,6 +416,10 @@ pub fn historical(
                 }
                 if linked {
                     merge_history_meta(db, &c.account, &c.mid, &info)?;
+                    db.execute(
+                        "DELETE FROM lol_history WHERE account=?1 AND mid=?2",
+                        params![c.account, c.mid],
+                    )?;
                     db.execute("INSERT OR REPLACE INTO scan_state VALUES(?1,?2,0)",params![identity_source,token])?;
                     continue;
                 }
