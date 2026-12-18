@@ -132,6 +132,12 @@ fn index_account(db: &mut Connection, p: &Path, account: &str) -> Result<()> {
     for table in ["official", "matches", "events"] {
         tx.execute(&format!("DELETE FROM {table} WHERE account=?1"), [&id])?;
     }
+    // 索引重建会重写 matches 里的通用 meta；清掉历史补丁的完成标记，
+    // 让后续 historical 步骤用未变的历史文件把模式/地图重新补回来。
+    tx.execute(
+        "DELETE FROM scan_state WHERE source LIKE ?1",
+        [format!("lol-display:{account}/%")],
+    )?;
     for item in &games {
         let g = &item["gameInfo"];
         let mid = text(g, "matches_id");

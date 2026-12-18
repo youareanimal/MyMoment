@@ -62,6 +62,28 @@ fn setup() -> Test {
     let db = open(&d.path().join("index")).unwrap();
     Test { _root: d, db, env }
 }
+fn seal(raw: &[u8], account: &str) -> String {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let digest = hex::encode(Sha256::digest(account.as_bytes()));
+    let enc = cbc::Encryptor::<aes::Aes256>::new_from_slices(
+        &digest.as_bytes()[..32],
+        &digest.as_bytes()[..16],
+    )
+    .unwrap();
+    format!(
+        "base64:{}",
+        STANDARD.encode(enc.encrypt_padded_vec_mut::<Pkcs7>(raw))
+    )
+}
+fn seal_hex(raw: &[u8], account: &str) -> String {
+    let digest = hex::encode(Sha256::digest(account.as_bytes()));
+    let enc = cbc::Encryptor::<aes::Aes256>::new_from_slices(
+        &digest.as_bytes()[..32],
+        &digest.as_bytes()[..16],
+    )
+    .unwrap();
+    hex::encode(enc.encrypt_padded_vec_mut::<Pkcs7>(raw))
+}
 const ACCOUNT: &str = "00000000-0000-4000-8000-000000000000";
 const NAME: &str = "0123456789abcdef0123456789abcdef.mp4";
 #[test]
@@ -387,4 +409,130 @@ fn native_temporary_recordings_never_become_unwanted_offline_ghosts() {
     assert_eq!(scan(&mut t.db, &t.env).unwrap().offline, 0);
     assert!(list_library(&t.db).unwrap()["items"].as_array().unwrap().iter().any(|v|v["id"]==id && v["online"]==true));
     }
+}
+
+#[test]
+fn rescan_reclassifies_after_match_info_becomes_available() {
+    let mut t = setup();
+    let dir = t.env.videos.join("wonderfulVideos12345").join(ACCOUNT);
+    let p = video(&dir, NAME);
+    let folder = t.env.roaming.join("ACLOS/WonderfulDb");
+    fs::create_dir_all(&folder).unwrap();
+    let index = folder.join("12345");
+    let missing = json!({"key_wonderful_list_12345":[{"matches_id":"","stats":{"has_won":true},"videos":[{"video_src":p,"video_duration":8000,"video_type":"击杀集锦","video_size":movie().len()}]}]});
+    fs::write(&index, seal_hex(missing.to_string().as_bytes(), "12345")).unwrap();
+    let first = scan(&mut t.db, &t.env).unwrap();
+    assert_eq!(first.abnormal, 1);
+    let issue: String = t
+        .db
+        .query_row("SELECT issue FROM videos WHERE path=?1", [p.to_string_lossy().as_ref()], |r| r.get(0))
+        .unwrap();
+    assert_eq!(issue, "对局信息不完整");
+
+    let fixed = json!({"key_wonderful_list_12345":[{"matches_id":"","agent":{"agent_name":"暮蝶"},"map":{"map_id":"/Game/Maps/Ascent"},"mode":"竞技模式","stats":{"has_won":true},"videos":[{"video_src":p,"video_duration":8000,"video_type":"击杀集锦","video_size":movie().len()}]}]});
+    fs::write(&index, seal_hex(fixed.to_string().as_bytes(), "12345")).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&index)
+        .unwrap()
+        .set_modified(UNIX_EPOCH + Duration::from_secs(1700000001))
+        .unwrap();
+    let second = scan(&mut t.db, &t.env).unwrap();
+    assert!(second.reused > 0);
+    assert_eq!(second.abnormal, 0);
+    let issue: String = t
+        .db
+        .query_row("SELECT issue FROM videos WHERE path=?1", [p.to_string_lossy().as_ref()], |r| r.get(0))
+        .unwrap();
+    assert_eq!(issue, "");
+
+    // 真正的读取错误不是派生标签，重扫不能把它清掉。
+    fs::write(&p, b"not a video").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&p)
+        .unwrap()
+        .set_modified(UNIX_EPOCH + Duration::from_secs(1700000002))
+        .unwrap();
+    assert_eq!(scan(&mut t.db, &t.env).unwrap().abnormal, 1);
+    let broken: String = t
+        .db
+        .query_row("SELECT issue FROM videos WHERE path=?1", [p.to_string_lossy().as_ref()], |r| r.get(0))
+        .unwrap();
+    assert!(!broken.is_empty());
+    assert_ne!(broken, "对局信息不完整");
+    assert_eq!(scan(&mut t.db, &t.env).unwrap().reused, 1);
+    let again: String = t
+        .db
+        .query_row("SELECT issue FROM videos WHERE path=?1", [p.to_string_lossy().as_ref()], |r| r.get(0))
+        .unwrap();
+    assert_eq!(again, broken);
+}
+
+fn lol_sidecar(params: serde_json::Value) -> String {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use std::io::Write;
+    let rows = vec![json!({"data": json!({"params": params}).to_string()})];
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    gz.write_all(&serde_json::to_vec(&rows).unwrap()).unwrap();
+    seal(STANDARD.encode(gz.finish().unwrap()).as_bytes(), ACCOUNT)
+}
+
+#[test]
+fn history_patch_reapplies_after_official_index_rebuild() {
+    let mut t = setup();
+    let root = t.env.videos.join("lolhighlight").join(ACCOUNT);
+    let p1 = video(&root.join("123456789012"), NAME);
+    let p2 = video(&root.join("123456789013"), NAME);
+    let one = |p: &Path| json!([{"highLightName":"击杀集锦","videoSrc":p,"videoSize":movie().len(),"duration":8000,"fps":60}]);
+    let mut doc = json!([
+        {"gameInfo":{"matches_id":"123456789012","player_id":17,"map_name":"嚎哭深渊",
+            "stats":{"heroName":"测试角色","heroEnName":"Neon","mode_name":"大乱斗","battle_result":1,"has_won":false}},
+         "videos":one(&p1)},
+        {"gameInfo":{"matches_id":"123456789013","player_id":17,"map_name":"",
+            "stats":{"heroName":"测试角色","heroEnName":"Neon","mode_name":"CLASSIC","battle_result":1,"has_won":false}},
+         "videos":one(&p2)}
+    ]);
+    let dbdir = t.env.roaming.join("icreate-pc-lol/wonderfulDb");
+    fs::create_dir_all(&dbdir).unwrap();
+    let index = dbdir.join(ACCOUNT);
+    fs::write(&index, seal(doc.to_string().as_bytes(), ACCOUNT)).unwrap();
+    let params1 = json!({"ullGameID":"123456789012","dwWinningTeamID":100,"dwMapID":12,"dwQueueId":2400,"szGameMode":"KIWI","bIsRanked":0,
+        "astPlayerList":[{"szPlayerPuuid":ACCOUNT,"szHeroName":"Neon","dwTeamID":100}]});
+    let params2 = json!({"ullGameID":"123456789013","dwWinningTeamID":100,"dwMapID":11,"dwQueueId":null,"szGameMode":"CLASSIC","bIsRanked":1,
+        "astPlayerList":[{"szPlayerPuuid":ACCOUNT,"szHeroName":"Neon","dwTeamID":100}]});
+    fs::write(root.join("123456789012").join("e_d_123456789012"), lol_sidecar(params1)).unwrap();
+    fs::write(root.join("123456789013").join("e_d_123456789013"), lol_sidecar(params2)).unwrap();
+    scan(&mut t.db, &t.env).unwrap();
+    let meta = |t: &Test, mid: &str| -> serde_json::Value {
+        let s: String = t
+            .db
+            .query_row(
+                "SELECT meta FROM matches WHERE account=?1 AND mid=?2",
+                rusqlite::params![format!("lol:{ACCOUNT}"), mid],
+                |r| r.get(0),
+            )
+            .unwrap();
+        serde_json::from_str(&s).unwrap()
+    };
+    assert_eq!(meta(&t, "123456789012")["mode"], "海克斯大乱斗");
+    assert_eq!(meta(&t, "123456789013")["map"], "召唤师峡谷");
+    assert_eq!(meta(&t, "123456789013")["mode"], "排位模式");
+
+    // 刷新官方索引（文件内容变化触发重建），历史文件保持不变。
+    doc.as_array_mut().unwrap().push(json!({
+        "gameInfo":{"matches_id":"123456789014","player_id":17,"map_name":"测试","stats":{"heroName":"测试角色","heroEnName":"Neon","mode_name":"大乱斗","battle_result":1,"has_won":false}},
+        "videos":[]
+    }));
+    fs::write(&index, seal(doc.to_string().as_bytes(), ACCOUNT)).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&index)
+        .unwrap()
+        .set_modified(UNIX_EPOCH + Duration::from_secs(1700000003))
+        .unwrap();
+    scan(&mut t.db, &t.env).unwrap();
+    assert_eq!(meta(&t, "123456789012")["mode"], "海克斯大乱斗");
+    assert_eq!(meta(&t, "123456789013")["map"], "召唤师峡谷");
+    assert_eq!(meta(&t, "123456789013")["mode"], "排位模式");
 }

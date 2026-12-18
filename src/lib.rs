@@ -339,6 +339,12 @@ pub fn scan(db: &mut Connection, env: &Environment) -> Result<Report> {
             params![game, acc],
         )?;
     }
+    // 这些标签由当次对局数据推导，先清掉旧值，让走快速路径的录像也能被
+    // 重新判断；media::probe 产生的真实读取错误不在此列，保持原样。
+    tx.execute(
+        "UPDATE videos SET issue='' WHERE issue IN ('靶场','自定义游戏','无法识别名字','对局信息不完整')",
+        [],
+    )?;
     // 靶场、自定义游戏、无法识别的占位英雄名，以及缺少地图和模式的对局，
     // 都归入「异常文件」而不是从列表隐藏。
     tx.execute(
