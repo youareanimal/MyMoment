@@ -32,8 +32,8 @@ jobs:
       - name: Install npm dependencies
         run: npm ci
 
-      - name: Test appearance configuration
-        run: node --experimental-strip-types --test tests/appearance.test.mjs
+      - name: Test appearance and artwork configuration
+        run: node --experimental-strip-types --test tests/appearance.test.mjs tests/online-art.test.mjs
 
       - name: Build frontend
         run: npm run build -- --mode public-release

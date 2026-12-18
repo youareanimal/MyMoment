@@ -1,5 +1,6 @@
 //! Only this application's SQLite index is writable by the scanner.
 mod aclos;
+pub mod artwork;
 mod discover;
 mod icreate;
 mod library;

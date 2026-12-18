@@ -1,5 +1,10 @@
 /// <reference types="vite/client" />
+import { useSyncExternalStore } from "react";
 import type { Game } from "./model";
+import lolIndex from "./lol-art.json";
+import valIndex from "./val-art.json";
+import { aliases as catalogAliases } from "./valorant-online.json";
+import { artKey as keyFor, artworkUrl, uniqueArtAliases, lolMapId, lolPortraitCode } from "./online-art";
 
 type Index = {
   portrait: Record<string, string>;
@@ -12,11 +17,6 @@ const manifests: Record<string, Index> = import.meta.env.MODE === "public-releas
   import: "default",
 });
 export const hasLocalArtwork = Object.keys(manifests).length > 0;
-const keyFor = (value: string) =>
-  value
-    .normalize("NFKC")
-    .toLowerCase()
-    .replace(/[\p{P}\p{Z}\s]/gu, "");
 const tables = (["lol", "val"] as const).map((game) => {
   const data = manifests["./" + game + "-art.json"];
   const table = (values: Record<string, string> = {}) => {
@@ -59,10 +59,103 @@ export function matchArtwork(
   // iCreate can send a localized epithet plus name; the champion code is stable.
   const byCode =
     game === "lol" && heroEn ? table?.portraits.get(keyFor(heroEn)) : undefined;
+  const online = fetchArtwork(game, hero, map, heroEn);
   return {
-    portrait: byCode ?? (hero ? table?.portraits.get(keyFor(hero)) : undefined),
-    backdrop: map ? table?.maps.get(keyFor(map)) : undefined,
+    portrait: byCode ?? (hero ? table?.portraits.get(keyFor(hero)) : undefined) ?? online.portrait,
+    backdrop: (map ? table?.maps.get(keyFor(map)) : undefined) ?? online.backdrop,
     splash: (heroEn ? table?.splashes.get(keyFor(heroEn)) : undefined) ??
-      (hero ? table?.splashes.get(keyFor(hero)) : undefined),
+      (hero ? table?.splashes.get(keyFor(hero)) : undefined) ?? online.splash,
+  };
+}
+
+const usingDesktop = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+const localOnlyPref = "mymoment.artwork-local-only";
+const readLocalOnly = () => {
+  try { return localStorage.getItem(localOnlyPref) === "1"; }
+  catch { return false; }
+};
+let localOnly = readLocalOnly();
+let artworkEpoch = 0;
+let retryBudget = 2;
+let retryTimer: ReturnType<typeof setTimeout> | undefined;
+let failed = false;
+const listeners = new Set<() => void>();
+const changed = () => {
+  artworkEpoch++;
+  for (const listener of listeners) listener();
+};
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+};
+export function useArtworkEpoch() {
+  return useSyncExternalStore(subscribe, () => artworkEpoch, () => 0);
+}
+export function setLocalOnlyArtwork(enabled: boolean) {
+  localOnly = enabled;
+  try { localStorage.setItem(localOnlyPref, enabled ? "1" : "0"); } catch {}
+  retryBudget = 2;
+  resetRetryTimer();
+  changed();
+}
+export const localOnlyArtwork = () => localOnly;
+
+function resetRetryTimer() {
+  if (retryTimer !== undefined) clearTimeout(retryTimer);
+  retryTimer = undefined;
+  failed = false;
+}
+if (typeof window !== "undefined") {
+  window.addEventListener("online", () => {
+    if (failed && !localOnly) {
+      retryBudget = 2;
+      resetRetryTimer();
+      changed();
+    }
+  });
+}
+export function artworkFailed(src: string) {
+  if (localOnly || !src.startsWith("http://moment.localhost/art/")) return;
+  failed = true;
+  if (retryBudget <= 0 || retryTimer !== undefined || navigator.onLine === false) return;
+  // The native cache handles provider cooldown; retry all visible errors at once.
+  retryTimer = setTimeout(() => {
+    retryTimer = undefined;
+    if (!failed || localOnly || navigator.onLine === false) return;
+    retryBudget--;
+    failed = false;
+    changed();
+  }, 75_000);
+}
+
+const lolCodes = uniqueArtAliases(lolIndex.portrait, lolPortraitCode);
+const lolMaps = uniqueArtAliases(lolIndex.backdrop, lolMapId);
+const valLookup = (local: Record<string, string>, catalog: Record<string, string>, kind: "agent" | "map") => {
+  const byName = uniqueArtAliases(catalog, (val) => val);
+  const byLocalPath = uniqueArtAliases(Object.fromEntries(Object.entries(local).flatMap(([label, path]) => {
+    const canonical = path.split("/").at(-1)?.match(new RegExp("^" + kind + "-([a-z0-9-]+)\\.webp$"))?.[1];
+    // Also retain the existing localized labels when the official catalog supports the same asset.
+    const key = canonical ? byName.get(keyFor(canonical)) : undefined;
+    return key ? [[label, key]] : [];
+  })), (val) => val);
+  return (name?: string) => name ? byName.get(keyFor(name)) ?? byLocalPath.get(keyFor(name)) : undefined;
+};
+const valPortrait = valLookup(valIndex.portrait, catalogAliases.portrait, "agent");
+const valSplash = valLookup(valIndex.portrait, catalogAliases.splash, "agent");
+const valMap = valLookup(valIndex.backdrop, catalogAliases.map, "map");
+function fetchArtwork(game: Game, hero?: string, map?: string, heroEn?: string) {
+  if (!usingDesktop()) return {};
+  const url = (key?: string) => artworkUrl(key, artworkEpoch, localOnly);
+  if (game === "val") return {
+    portrait: url(valPortrait(hero) ?? valPortrait(heroEn)),
+    backdrop: url(valMap(map)),
+    splash: url(valSplash(hero) ?? valSplash(heroEn)),
+  };
+  const code = (heroEn && lolCodes.get(keyFor(heroEn))) || (hero && lolCodes.get(keyFor(hero)));
+  const mapId = map && lolMaps.get(keyFor(map));
+  return {
+    portrait: url(code ? "lol-portrait-" + code : undefined),
+    backdrop: url(mapId ? "lol-map-" + mapId : undefined),
+    splash: url(code ? "lol-splash-" + code : undefined),
   };
 }

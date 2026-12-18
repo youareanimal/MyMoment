@@ -1,0 +1,417 @@
+//! Cache only predefined public artwork keys, independently of recordings and accounts.
+use anyhow::{ensure, Context, Result};
+use flate2::read::DeflateDecoder;
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeSet, HashMap},
+    fs::{self, File, OpenOptions},
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        LazyLock, Mutex,
+    },
+    time::{Duration, Instant},
+};
+
+const MAX_IMAGE: usize = 12_000_000;
+const DDRAGON: &str = "https://ddragon.leagueoflegends.com";
+const VAL_CATALOG: &str =
+    "https://valorant.dyn.riotcdn.net/x/content-catalog/PublicContentCatalog-release-08.09.zip";
+const RETRY: Duration = Duration::from_secs(60);
+const MISSING: Duration = Duration::from_secs(30 * 60);
+
+#[derive(Deserialize)]
+struct ValCatalog {
+    version: String,
+    size: u64,
+    // ZIP entry's payload offset, compressed bytes, plain bytes, method, plain SHA-256.
+    assets: HashMap<String, (u64, usize, usize, u16, String)>,
+}
+static VAL: LazyLock<ValCatalog> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../ui/valorant-online.json"))
+        .expect("checked Riot catalog index")
+});
+static CHAMPIONS: LazyLock<BTreeSet<String>> = LazyLock::new(|| {
+    let metadata: serde_json::Value =
+        serde_json::from_str(include_str!("../ui/lol-art.json")).expect("checked LoL alias index");
+    metadata["portrait"]
+        .as_object()
+        .expect("LoL portrait map")
+        .values()
+        .filter_map(|v| {
+            let name = v
+                .as_str()?
+                .strip_prefix("/game-art/lol/portraits/")?
+                .strip_suffix(".webp")?;
+            (!name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric()))
+                .then(|| name.to_owned())
+        })
+        .collect()
+});
+
+fn accepted(key: &str) -> bool {
+    key.len() < 80
+        && (VAL.assets.contains_key(key)
+            || matches!(key, "lol-map-11" | "lol-map-12")
+            || key
+                .strip_prefix("lol-portrait-")
+                .or_else(|| key.strip_prefix("lol-splash-"))
+                .is_some_and(|hero| CHAMPIONS.contains(hero)))
+}
+
+pub fn image_mime(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        let width = u32::from_be_bytes(bytes.get(16..20)?.try_into().ok()?);
+        let height = u32::from_be_bytes(bytes.get(20..24)?.try_into().ok()?);
+        (bytes.get(12..16)? == b"IHDR"
+            && (1..=8192).contains(&width)
+            && (1..=8192).contains(&height))
+        .then_some("image/png")
+    } else if bytes.starts_with(b"\xff\xd8\xff") && bytes.ends_with(b"\xff\xd9") {
+        Some("image/jpeg")
+    } else {
+        None
+    }
+}
+
+fn capped<R: Read>(input: R, limit: usize) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    input.take((limit + 1) as u64).read_to_end(&mut bytes)?;
+    ensure!(bytes.len() <= limit, "artwork exceeds size limit");
+    Ok(bytes)
+}
+
+fn image_file(path: &Path) -> Option<Vec<u8>> {
+    if !crate::regular(path) || path.metadata().ok()?.len() > MAX_IMAGE as u64 {
+        return None;
+    }
+    let bytes = capped(File::open(path).ok()?, MAX_IMAGE).ok()?;
+    image_mime(&bytes)?;
+    Some(bytes)
+}
+
+fn write_image(path: &Path, bytes: &[u8]) -> Result<()> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let folder = path.parent().context("art cache directory")?;
+    let ancestor = folder
+        .ancestors()
+        .find(|p| p.symlink_metadata().is_ok())
+        .context("art cache has no existing ancestor")?;
+    ensure!(
+        crate::safe_directory(ancestor),
+        "art cache parent is not a regular local directory"
+    );
+    fs::create_dir_all(folder)?;
+    ensure!(
+        crate::safe_directory(folder),
+        "art cache is not a regular local directory"
+    );
+    let temp = folder.join(format!(
+        ".part-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let mut output = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp)?;
+    let write = output.write_all(bytes);
+    drop(output);
+    let moved = write.and_then(|_| fs::rename(&temp, path));
+    if moved.is_err() {
+        let _ = fs::remove_file(temp);
+        // On Windows the destination can already exist if another instance won the race.
+        if image_file(path).is_none() {
+            moved?;
+        }
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+struct Provider {
+    cooldown: Option<Instant>,
+    missing: HashMap<String, Instant>,
+    lol_version: Option<String>,
+}
+
+pub struct ArtworkCache {
+    root: PathBuf,
+    client: ureq::Agent,
+    lol: Mutex<Provider>,
+    val: Mutex<Provider>,
+}
+
+impl ArtworkCache {
+    pub fn new(home: &Path) -> Self {
+        Self {
+            root: home.join("artwork-cache"),
+            client: ureq::AgentBuilder::new()
+                .redirects(0)
+                .try_proxy_from_env(true)
+                .timeout_connect(Duration::from_secs(5))
+                .timeout_read(Duration::from_secs(10))
+                .timeout(Duration::from_secs(16))
+                .build(),
+            lol: Mutex::new(Provider::default()),
+            val: Mutex::new(Provider::default()),
+        }
+    }
+
+    pub fn get(&self, key: &str, online: bool) -> Option<Vec<u8>> {
+        self.get_with(key, online, |key, provider| self.download(key, provider))
+    }
+
+    fn get_with(
+        &self,
+        key: &str,
+        online: bool,
+        fetch: impl FnOnce(&str, &mut Provider) -> Result<Option<Vec<u8>>>,
+    ) -> Option<Vec<u8>> {
+        if !accepted(key) {
+            return None;
+        }
+        let val = key.starts_with("val-");
+        let folder = self.root.join(if val { &VAL.version } else { "lol" });
+        let path = folder.join(format!("{key}.img"));
+        let cached = || {
+            crate::safe_directory(&folder)
+                .then(|| image_file(&path))
+                .flatten()
+        };
+        if let Some(bytes) = cached() {
+            return Some(bytes);
+        }
+        if !online {
+            return None;
+        }
+        // One request per provider at a time, so duplicate misses collapse to one.
+        let mut provider = if val { &self.val } else { &self.lol }.lock().ok()?;
+        if let Some(bytes) = cached() {
+            return Some(bytes);
+        }
+        let now = Instant::now();
+        if provider.cooldown.is_some_and(|until| now < until)
+            || provider.missing.get(key).is_some_and(|until| now < *until)
+        {
+            return None;
+        }
+        match fetch(key, &mut provider) {
+            Ok(Some(bytes)) if bytes.len() <= MAX_IMAGE && image_mime(&bytes).is_some() => {
+                provider.missing.remove(key);
+                let _ = write_image(&path, &bytes);
+                Some(bytes)
+            }
+            Ok(_) => {
+                provider
+                    .missing
+                    .insert(key.to_owned(), Instant::now() + MISSING);
+                None
+            }
+            Err(_) => {
+                provider.cooldown = Some(Instant::now() + RETRY);
+                None
+            }
+        }
+    }
+
+    fn download(&self, key: &str, provider: &mut Provider) -> Result<Option<Vec<u8>>> {
+        if let Some(entry) = VAL.assets.get(key) {
+            let (start, packed, _, _, _) = *entry;
+            ensure!((1..=MAX_IMAGE).contains(&packed), "catalog compressed size");
+            let end = start
+                .checked_add(packed as u64 - 1)
+                .context("invalid catalog offset")?;
+            ensure!(end < VAL.size, "catalog range outside file");
+            let part = self
+                .client
+                .get(VAL_CATALOG)
+                .set("Range", &format!("bytes={start}-{end}"))
+                .set("Accept-Encoding", "identity")
+                .call()?;
+            let expected = format!("bytes {start}-{end}/{}", VAL.size);
+            ensure!(
+                part.status() == 206
+                    && part.header("Content-Range") == Some(expected.as_str())
+                    && part
+                        .header("Content-Encoding")
+                        .is_none_or(|v| v.eq_ignore_ascii_case("identity")),
+                "Riot CDN did not return the exact catalog slice"
+            );
+            let data = capped(part.into_reader(), packed)?;
+            return Ok(Some(decode_entry(entry, &data)?));
+        }
+
+        let url = if let Some(hero) = key.strip_prefix("lol-splash-") {
+            format!("{DDRAGON}/cdn/img/champion/splash/{hero}_0.jpg")
+        } else {
+            if provider.lol_version.is_none() {
+                let list = self
+                    .client
+                    .get(&format!("{DDRAGON}/api/versions.json"))
+                    .call()?;
+                ensure!(list.status() == 200, "Data Dragon versions response");
+                let versions: Vec<String> =
+                    serde_json::from_slice(&capped(list.into_reader(), 64_000)?)?;
+                provider.lol_version = Some(
+                    versions
+                        .into_iter()
+                        .find(|s| version(s))
+                        .context("invalid Data Dragon version")?,
+                );
+            }
+            let version = provider.lol_version.as_deref().unwrap();
+            if let Some(hero) = key.strip_prefix("lol-portrait-") {
+                format!("{DDRAGON}/cdn/{version}/img/champion/{hero}.png")
+            } else {
+                let map = key.strip_prefix("lol-map-").context("unknown key")?;
+                format!("{DDRAGON}/cdn/{version}/img/map/map{map}.png")
+            }
+        };
+        match self.client.get(&url).call() {
+            Ok(r) if r.status() == 200 => Ok(Some(capped(r.into_reader(), MAX_IMAGE)?)),
+            Err(ureq::Error::Status(403 | 404 | 410, _)) => Ok(None),
+            Err(e) => Err(e.into()),
+            Ok(_) => anyhow::bail!("unexpected Data Dragon response"),
+        }
+    }
+}
+
+fn version(value: &str) -> bool {
+    value.len() <= 18
+        && value.split('.').count() == 3
+        && value
+            .split('.')
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn decode_entry(entry: &(u64, usize, usize, u16, String), data: &[u8]) -> Result<Vec<u8>> {
+    let (_, packed, plain, method, digest) = entry;
+    ensure!(
+        data.len() == *packed && (1..=MAX_IMAGE).contains(plain),
+        "invalid catalog entry size"
+    );
+    let bytes = match method {
+        0 => data.to_vec(),
+        8 => capped(DeflateDecoder::new(data), *plain)?,
+        _ => anyhow::bail!("unsupported catalog entry compression"),
+    };
+    ensure!(
+        bytes.len() == *plain && image_mime(&bytes) == Some("image/png"),
+        "invalid catalog PNG"
+    );
+    ensure!(
+        hex::encode(Sha256::digest(&bytes)) == *digest,
+        "catalog artwork hash mismatch"
+    );
+    Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const JPEG: &[u8] = b"\xff\xd8\xffdummy\xff\xd9";
+    const JETT: &str = "val-portrait-ADD6443A-41BD-E414-F6AD-E58D267F4E95";
+
+    #[test]
+    fn only_known_public_asset_keys() {
+        assert!(accepted("lol-portrait-Syndra"));
+        assert!(accepted(JETT));
+        for invalid in [
+            "lol-portrait-AnimalPC",
+            "lol-map-03",
+            "val-map-../../foo",
+            "lol-portrait-../Syndra",
+            "https://example.com/picture",
+            "lol-portrait-Syndra.png",
+        ] {
+            assert!(!accepted(invalid), "{invalid}");
+        }
+        assert!(!version("1.2./3"));
+        assert!(version("16.23.1"));
+    }
+
+    #[test]
+    fn persistent_cache_and_offline_miss() {
+        let home = tempfile::tempdir().unwrap();
+        let cache = ArtworkCache::new(home.path());
+        let key = "lol-portrait-Syndra";
+        assert!(cache
+            .get_with(key, false, |_, _| panic!("offline invoked network"))
+            .is_none());
+        assert_eq!(
+            cache
+                .get_with(key, true, |_, _| Ok(Some(JPEG.to_vec())))
+                .unwrap(),
+            JPEG
+        );
+        let next_launch = ArtworkCache::new(home.path());
+        assert_eq!(
+            next_launch
+                .get_with(key, false, |_, _| panic!("cached request used network"))
+                .unwrap(),
+            JPEG
+        );
+    }
+
+    #[test]
+    fn misses_are_deduplicated_and_network_errors_back_off() {
+        let home = tempfile::tempdir().unwrap();
+        let cache = ArtworkCache::new(home.path());
+        let key = "lol-portrait-Syndra";
+        assert!(cache.get_with(key, true, |_, _| Ok(None)).is_none());
+        assert!(cache
+            .get_with(key, true, |_, _| panic!("404 retried immediately"))
+            .is_none());
+        assert!(cache
+            .get_with("lol-splash-Syndra", true, |_, _| anyhow::bail!("offline"))
+            .is_none());
+        assert!(cache
+            .get_with("lol-portrait-Annie", true, |_, _| panic!(
+                "provider not in cooldown"
+            ))
+            .is_none());
+    }
+
+    #[test]
+    fn catalog_payload_must_match_size_type_and_hash() {
+        let mut fake = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR".to_vec();
+        fake.extend_from_slice(b"\0\0\0\x02\0\0\0\x02");
+        let size = fake.len();
+        let entry = (0, size, size, 0, hex::encode(Sha256::digest(&fake)));
+        assert!(decode_entry(&entry, &fake).is_ok());
+        fake[19] = 3;
+        assert!(decode_entry(&entry, &fake).is_err());
+        assert!(decode_entry(&entry, &fake[..size - 1]).is_err());
+    }
+
+    #[test]
+    #[ignore = "makes requests to two official Riot CDNs"]
+    fn live_sources_and_offline_restart() {
+        let home = tempfile::tempdir().unwrap();
+        let cache = ArtworkCache::new(home.path());
+        for (key, mime) in [
+            ("lol-portrait-Syndra", "image/png"),
+            ("lol-splash-Syndra", "image/jpeg"),
+            (JETT, "image/png"),
+            ("val-map-7EAECC1B-4337-BBF6-6AB9-04B8F06B3319", "image/png"),
+        ] {
+            assert_eq!(
+                cache.get(key, true).as_deref().and_then(image_mime),
+                Some(mime),
+                "{key}"
+            );
+            assert_eq!(
+                ArtworkCache::new(home.path())
+                    .get(key, false)
+                    .as_deref()
+                    .and_then(image_mime),
+                Some(mime),
+                "{key} after restart"
+            );
+        }
+    }
+}
