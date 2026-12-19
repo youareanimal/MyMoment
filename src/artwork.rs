@@ -17,6 +17,7 @@ use std::{
 
 const MAX_IMAGE: usize = 12_000_000;
 const DDRAGON: &str = "https://ddragon.leagueoflegends.com";
+const CDRAGON: &str = "https://raw.communitydragon.org/latest";
 const VAL_CATALOG: &str =
     "https://valorant.dyn.riotcdn.net/x/content-catalog/PublicContentCatalog-release-08.09.zip";
 const RETRY: Duration = Duration::from_secs(60);
@@ -50,6 +51,32 @@ static CHAMPIONS: LazyLock<BTreeSet<String>> = LazyLock::new(|| {
         })
         .collect()
 });
+static CHAMPION_BASES: LazyLock<HashMap<i64, String>> = LazyLock::new(|| {
+    let metadata: serde_json::Value =
+        serde_json::from_str(include_str!("../ui/lol-client-centered.json"))
+            .expect("checked LoL champion IDs");
+    metadata
+        .as_object()
+        .expect("LoL champion ID map")
+        .iter()
+        .filter_map(|(code, value)| {
+            let base = value
+                .as_str()
+                .and_then(|text| text.parse::<i64>().ok())
+                .or_else(|| value.as_i64())?;
+            (base >= 1000 && base % 1000 == 0).then(|| (base / 1000, code.clone()))
+        })
+        .collect()
+});
+
+fn skin_id(key: &str) -> Option<i64> {
+    let value = key.strip_prefix("lol-skin-")?;
+    let id = value.parse::<i64>().ok()?;
+    (value == id.to_string()
+        && (1000..1_000_000_000).contains(&id)
+        && CHAMPION_BASES.contains_key(&(id / 1000)))
+    .then_some(id)
+}
 
 fn accepted(key: &str) -> bool {
     key.len() < 80
@@ -58,7 +85,8 @@ fn accepted(key: &str) -> bool {
             || key
                 .strip_prefix("lol-portrait-")
                 .or_else(|| key.strip_prefix("lol-splash-"))
-                .is_some_and(|hero| CHAMPIONS.contains(hero)))
+                .is_some_and(|hero| CHAMPIONS.contains(hero))
+            || skin_id(key).is_some())
 }
 
 pub fn image_mime(bytes: &[u8]) -> Option<&'static str> {
@@ -135,6 +163,7 @@ struct Provider {
     cooldown: Option<Instant>,
     missing: HashMap<String, Instant>,
     lol_version: Option<String>,
+    skin_bases: HashMap<i64, Option<i64>>,
 }
 
 pub struct ArtworkCache {
@@ -254,6 +283,28 @@ impl ArtworkCache {
             format!("https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/content/src/leagueclient/gamemodeassets/{mode}/img/game-select-icon-active.png")
         } else if let Some(hero) = key.strip_prefix("lol-splash-") {
             format!("{DDRAGON}/cdn/img/champion/splash/{hero}_0.jpg")
+        } else if let Some(skin_id) = skin_id(key) {
+            let champion = skin_id / 1000;
+            let code = CHAMPION_BASES
+                .get(&champion)
+                .context("unknown LoL skin champion")?;
+            let number = skin_id - champion * 1000;
+            let direct =
+                format!("{DDRAGON}/cdn/img/champion/splash/{code}_{number}.jpg");
+            if let Some(bytes) = self.fetch_image(&direct)? {
+                return Ok(Some(bytes));
+            }
+            let Some(base) = self.skin_base(provider, champion, skin_id)? else {
+                return Ok(None);
+            };
+            if base == skin_id {
+                return Ok(None);
+            }
+            let number = base - champion * 1000;
+            if !(0..1000).contains(&number) {
+                return Ok(None);
+            }
+            format!("{DDRAGON}/cdn/img/champion/splash/{code}_{number}.jpg")
         } else {
             if provider.lol_version.is_none() {
                 let list = self
@@ -278,12 +329,62 @@ impl ArtworkCache {
                 format!("{DDRAGON}/cdn/{version}/img/map/map{map}.png")
             }
         };
-        match self.client.get(&url).call() {
-            Ok(r) if r.status() == 200 => Ok(Some(capped(r.into_reader(), MAX_IMAGE)?)),
+        self.fetch_image(&url)
+    }
+
+    fn fetch_image(&self, url: &str) -> Result<Option<Vec<u8>>> {
+        match self.client.get(url).call() {
+            Ok(response) if response.status() == 200 => {
+                Ok(Some(capped(response.into_reader(), MAX_IMAGE)?))
+            }
             Err(ureq::Error::Status(403 | 404 | 410, _)) => Ok(None),
-            Err(e) => Err(e.into()),
-            Ok(_) => anyhow::bail!("unexpected Data Dragon response"),
+            Err(error) => Err(error.into()),
+            Ok(_) => anyhow::bail!("unexpected public artwork response"),
         }
+    }
+
+    fn skin_base(
+        &self,
+        provider: &mut Provider,
+        champion: i64,
+        skin_id: i64,
+    ) -> Result<Option<i64>> {
+        if let Some(value) = provider.skin_bases.get(&skin_id) {
+            return Ok(*value);
+        }
+        let url = format!(
+            "{CDRAGON}/plugins/rcp-be-lol-game-data/global/default/v1/champions/{champion}.json"
+        );
+        let response = match self.client.get(&url).call() {
+            Ok(response) if response.status() == 200 => response,
+            Err(ureq::Error::Status(403 | 404 | 410, _)) => {
+                provider.skin_bases.insert(skin_id, None);
+                return Ok(None);
+            }
+            Err(error) => return Err(error.into()),
+            Ok(_) => anyhow::bail!("unexpected CommunityDragon response"),
+        };
+        let metadata: serde_json::Value =
+            serde_json::from_slice(&capped(response.into_reader(), 1_000_000)?)?;
+        let skins = metadata["skins"].as_array().context("missing LoL skins")?;
+        for skin in skins {
+            let Some(base) = skin["id"].as_i64() else {
+                continue;
+            };
+            provider.skin_bases.insert(base, Some(base));
+            if let Some(chromas) = skin["chromas"].as_array() {
+                for chroma in chromas {
+                    if let Some(id) = chroma["id"].as_i64() {
+                        provider.skin_bases.insert(id, Some(base));
+                    }
+                }
+            }
+        }
+        let resolved = provider.skin_bases.get(&skin_id).copied().flatten();
+        if resolved.is_none() {
+            provider.skin_bases.insert(skin_id, None);
+        }
+        Ok(resolved)
     }
 }
 
@@ -327,6 +428,8 @@ mod tests {
     #[test]
     fn only_known_public_asset_keys() {
         assert!(accepted("lol-portrait-Syndra"));
+        assert!(accepted("lol-skin-134006"));
+        assert!(accepted("lol-skin-777044"));
         assert!(accepted(JETT));
         assert!(accepted("lol-badge-rift"));
         assert!(accepted("lol-badge-aram"));
@@ -338,9 +441,15 @@ mod tests {
             "lol-portrait-../Syndra",
             "https://example.com/picture",
             "lol-portrait-Syndra.png",
+            "lol-skin-0",
+            "lol-skin-0134006",
+            "lol-skin-135006",
+            "lol-skin-../../Syndra",
         ] {
             assert!(!accepted(invalid), "{invalid}");
         }
+        assert_eq!(skin_id("lol-skin-134006"), Some(134006));
+        assert_eq!(skin_id("lol-skin-777044"), Some(777044));
         assert!(!version("1.2./3"));
         assert!(version("16.23.1"));
     }
