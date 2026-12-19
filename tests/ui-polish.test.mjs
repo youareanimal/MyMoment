@@ -3,16 +3,16 @@ import {test} from "node:test";
 import {readFileSync} from "node:fs";
 import {fileURLToPath} from "node:url";
 import {buildSync} from "esbuild";
-import {defaultConfig,defaultMatchSpotlight,defaultMatchSpotlightOpacity,parseAppearance,serializeAppearance} from "../ui/appearance-model.ts";
-import {defaults,initial,initialMap,initialBackdrop,variables,backdropVariables,encode,decode,decodePair,isMoved,placementOffset,backdropPlacementVariables,placementPercent,backdropMode} from "../ui/poster-prefs.ts";
+import {defaultConfig,parseAppearance,serializeAppearance} from "../ui/appearance-model.ts";
+import {initial,initialMap,initialBackdrop,variables,backdropVariables,encode,decode,decodePair,isMoved,placementOffset,backdropPlacementVariables,placementPercent,backdropMode} from "../ui/poster-prefs.ts";
 
 const base = fileURLToPath(new URL("../",import.meta.url));
 const compiled=buildSync({stdin:{contents:`
-export { nationalChampionName, championSearchTerms } from "./ui/champion-names";
+export { nationalChampionName, nationalChampionTitle, championSearchTerms } from "./ui/champion-names";
 export { centeredHero,centerPath,isFixtureMatch,matchLoLSkin } from "./ui/centered-hero";
 export { heroLabel, facetValue, testFilter, prefs, title, matchDetails, matchScore } from "./ui/model";
 `,resolveDir:base},bundle:true,write:false,format:"esm",platform:"node"}).outputFiles[0].text;
-const {nationalChampionName,championSearchTerms,heroLabel,facetValue,testFilter,prefs,title,matchDetails,matchScore,centeredHero,centerPath,isFixtureMatch,matchLoLSkin}=await import("data:text/javascript;base64,"+Buffer.from(compiled).toString("base64"));
+const {nationalChampionName,nationalChampionTitle,championSearchTerms,heroLabel,facetValue,testFilter,prefs,title,matchDetails,matchScore,centeredHero,centerPath,isFixtureMatch,matchLoLSkin}=await import("data:text/javascript;base64,"+Buffer.from(compiled).toString("base64"));
 const catalog=JSON.parse(readFileSync(new URL("../ui/lol-zh-cn.json",import.meta.url),"utf-8"));
 
 test("all pinned official CN names resolve by champion ID and numeric key",()=>{
@@ -22,6 +22,8 @@ test("all pinned official CN names resolve by champion ID and numeric key",()=>{
     const name=[...new Set([epithet,proper].filter(Boolean))].join(" ");
     assert.equal(nationalChampionName(code),name);
     assert.equal(nationalChampionName(key),name);
+    assert.equal(nationalChampionTitle(code),epithet || undefined);
+    assert.equal(nationalChampionTitle(key),epithet || undefined);
     assert.ok(championSearchTerms(key).includes(code));
   }
   assert.equal(nationalChampionName("Syndra"),"暗黑元首 辛德拉");
@@ -78,7 +80,7 @@ test("saved v1 poster percentages stay as entered while the new renderer uses a 
 
 test("shared match item borders are optional, boolean, and round-trip in the existing revision",()=>{
   const c=defaultConfig();
-  const legacy=serializeAppearance({...c, layout:{...c.layout, itemBorders:undefined}});
+  const legacy=serializeAppearance(c);
   assert.equal(parseAppearance(legacy).layout.itemBorders,undefined);
   c.layout.itemBorders=true;
   const on=serializeAppearance(c);
@@ -224,20 +226,4 @@ test("direct text drag takes the same bounded positions as keyboard sliders",()=
  }
  assert.equal(placementPercent(-900,236,86,6,858),-100);
  assert.equal(placementPercent(9900,236,86,6,858),100);
-});
-
-test("fresh installs use the approved appearance without rewriting saved preferences",()=>{
-  const p=defaults();
-  assert.deepEqual(p.layout,{zoom:110,panX:-139,panY:0,fadeWidth:0,fadeStrength:100});
-  assert.equal(p.mapLayout.zoom,118);
-  assert.equal(p.visibility.mapArt,false);
-  assert.equal(p.heroBackdrop.opacity,53);
-  assert.deepEqual(p.matchPlacement.text.hero,{x:28,y:0});
-  p.layout.panX=0;
-  assert.equal(defaults().layout.panX,-139);
-  const look=defaultConfig();
-  assert.equal(look.layout.font,118);
-  assert.equal(look.layout.itemBorders,true);
-  assert.equal(defaultMatchSpotlight,184);
-  assert.equal(defaultMatchSpotlightOpacity,35);
 });

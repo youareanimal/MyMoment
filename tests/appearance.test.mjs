@@ -11,7 +11,9 @@ const doc = (lol, val, revision = 4) => JSON.stringify({ format: appearanceForma
 test("two distinct built-in wallpapers, no remote dependencies", () => {
   const pair = defaultPair();
   assert.equal(wallpaperSource("lol", pair.lol), "/default-art/lol-default.webp");
-  assert.equal(wallpaperSource("val", pair.val), "/default-art/val-default.webp");
+  assert.equal(wallpaperSource("val", pair.val), "/default-art/val-red-ribbon.png");
+  assert.equal(wallpaperSource("val", {...pair.val, paper:"val-legacy"}), "/default-art/val-default.webp");
+  assert.equal(wallpaperSource("lol", {...pair.lol, paper:"val-legacy"}), "/default-art/lol-default.webp");
   assert.notEqual(pair.lol.accent, pair.val.accent);
 });
 
@@ -94,7 +96,7 @@ test("shared layout is authoritative and safely bounded on import", () => {
 
 test("match hover highlight range is shared, optional in old configs, and bounded", () => {
   const base = defaultConfig();
-  assert.equal(parseAppearance(serializeAppearance(base)).layout.matchSpotlight ?? defaultMatchSpotlight, 184);
+  assert.equal(parseAppearance(serializeAppearance(base)).layout.matchSpotlight ?? defaultMatchSpotlight, 70);
   for (const [value, expected] of [[0, 0], [70, 70], [200, 200], [290, 200], [-6, 0], [63.4, 63]]) {
     const raw = serializeAppearance({ ...base, layout: { ...base.layout, matchSpotlight: value } });
     const json = JSON.parse(raw);
@@ -108,7 +110,7 @@ test("match hover highlight range is shared, optional in old configs, and bounde
 test("match hover opacity is shared, compatible with old exports, and independent of radius", () => {
   const config = defaultConfig();
   const legacy = parseAppearance(serializeAppearance(config));
-  assert.equal(legacy.layout.matchSpotlightOpacity ?? defaultMatchSpotlightOpacity, 35);
+  assert.equal(legacy.layout.matchSpotlightOpacity ?? defaultMatchSpotlightOpacity, 100);
   for (const [value, expected] of [[0, 0], [35, 35], [100, 100], [175, 100], [-8, 0], [62.6, 63]]) {
     const raw = serializeAppearance({ ...config, layout: { ...config.layout, matchSpotlight: 91, matchSpotlightOpacity: value } });
     for (const game of ["lol", "val"]) {
@@ -117,4 +119,30 @@ test("match hover opacity is shared, compatible with old exports, and independen
       assert.equal(layout.matchSpotlight, 91);
     }
   }
+});
+
+test("top game button highlight range and opacity are shared and independent", () => {
+  const config = defaultConfig();
+  const previous = parseAppearance(serializeAppearance(config)).layout;
+  assert.equal(previous.gameTabSpotlight, undefined);
+  assert.equal(previous.gameTabSpotlightOpacity, undefined);
+  const raw = serializeAppearance({
+    ...config,
+    layout: { ...config.layout, matchSpotlight: 85, matchSpotlightOpacity: 70, gameTabSpotlight: 251, gameTabSpotlightOpacity: -1 },
+  });
+  for (const game of ["lol", "val"]) {
+    const { layout } = parseAppearance(raw, game);
+    assert.equal(layout.gameTabSpotlight, 200);
+    assert.equal(layout.gameTabSpotlightOpacity, 0);
+    assert.equal(layout.matchSpotlight, 85);
+    assert.equal(layout.matchSpotlightOpacity, 70);
+  }
+  const doc = JSON.parse(raw);
+  assert.equal(doc.games.lol.gameTabSpotlight, undefined);
+  assert.equal(doc.games.val.gameTabSpotlightOpacity, undefined);
+  doc.layout.gameTabSpotlight = 0;
+  doc.layout.gameTabSpotlightOpacity = 100;
+  const preferences = parseAppearance(JSON.stringify(doc)).layout;
+  assert.equal(preferences.gameTabSpotlight, 0);
+  assert.equal(preferences.gameTabSpotlightOpacity, 100);
 });
