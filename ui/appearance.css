@@ -255,8 +255,9 @@ html[data-appearance-typography="official"] .shell :is(.brand, h1, h2, h3, h4, .
 .shell .brandVaultWordmark > span {
   display: block;
   max-width: 100%;
-  white-space: nowrap;
-  font-size: clamp(12px, min(1.35vw, 16cqi), 24px);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: clamp(12px, min(1.35vw, 14cqi), 24px);
   line-height: 1.08;
   letter-spacing: -.035em;
 }

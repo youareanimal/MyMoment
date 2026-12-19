@@ -1,3 +1,4 @@
+import vaultMark from "./assets/mymoment-vault-c-192.png?inline";
 import * as Dialog from "@radix-ui/react-dialog";
 import { markNames } from "./model";
 import { artworkFailed, hasLocalArtwork, matchArtwork } from "./game-art";
@@ -153,7 +154,7 @@ export function Face({ game, src, fallback }: { game: Game; src?: string; fallba
 export function Logo() {
   return (
     <div className="brand brandVault flex items-center" role="img" aria-label="MyMoment Vault" title="MyMoment Vault">
-      <img className="brandVaultMark" src={import.meta.env.BASE_URL + "brand/mymoment-vault-c-192.png"}
+      <img className="brandVaultMark" src={vaultMark}
         width={192} height={192} alt="" draggable={false} />
       <div className="brandVaultWordmark">
         <span>MyMoment Vault</span>
