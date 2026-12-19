@@ -85,3 +85,4 @@ export function centeredHero(items:readonly Video[], code?:string,skipSkin=false
   return focal(file);
 }
 export const centerPath=(p:CenteredArt)=>p.src??"/game-art/lol/centered/"+p.file+".jpg";
+

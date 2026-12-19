@@ -2,10 +2,16 @@ import {PosterSettings} from "./poster-desktop";
 import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Button } from "./components";
+import { TopGameGlowEditor } from "./top-game-glow-editor";
+import { TypographySettings } from "./typography-settings";
+import { applyTypography } from "./typography-styles";
 import {
   appearanceKey, legacyAppearanceKey, appearanceRanges, layoutRanges, panelBlurRange, defaultAppearance,
   defaultConfig, defaultLayout, defaultMatchSpotlight, defaultMatchSpotlightOpacity, games, isRasterData,
   maxAppearanceBytes, matchSpotlightRange, matchSpotlightOpacityRange, parseAppearance,
+  defaultGameTabSpotlight, defaultGameTabSpotlightOpacity, gameTabSpotlightRange, gameTabSpotlightOpacityRange,
+  gameTabBottomGlow, gameTabBottomGlowKeys, gameTabBottomGlowRange, migrateLiveBottomGlow,
+  gameTabPressBoosts, gameTabPressBoostBounds,
   serializeAppearance, wallpaperSource, type AppearanceConfig, type AppearanceGame,
   type AppearanceLayout, type AppearanceProfile,
 } from "./appearance-model";
@@ -14,30 +20,45 @@ const cssKeys = [
   "--mm-accent", "--mm-accent-rgb", "--mm-bg", "--mm-base-rgb", "--mm-text",
   "--mm-side", "--mm-top", "--mm-space", "--mm-photo-light",
   "--mm-font", "--mm-spacing", "--mm-panel-frost", "--mm-match-spotlight-width", "--mm-match-spotlight-alpha",
+  "--mm-lol-tab-rgb", "--mm-val-tab-rgb", "--mm-game-tab-glow-width", "--mm-game-tab-glow-alpha",
+  "--mm-tab-bottom-width", "--mm-tab-bottom-height", "--mm-tab-bottom-alpha",
+  "--mm-tab-press-width-multiplier", "--mm-tab-press-opacity-multiplier",
 ] as const;
 const labels = { lol: "英雄联盟", val: "无畏契约" };
 function rgb(hex: string) {
   return [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16)).join(" ");
 }
-function applyLook(game: AppearanceGame, c: AppearanceProfile, layout: AppearanceLayout, panelBlur: number) {
+function applyLook(game: AppearanceGame, profiles: AppearanceConfig["profiles"], layout: AppearanceLayout, panelBlur: number) {
   const h = document.documentElement;
+  const c = profiles[game];
   const matchSpotlight = layout.matchSpotlight ?? defaultMatchSpotlight;
   const matchSpotlightOpacity = layout.matchSpotlightOpacity ?? defaultMatchSpotlightOpacity;
+  const tabRange = layout.gameTabSpotlight ?? defaultGameTabSpotlight;
+  const tabOpacity = layout.gameTabSpotlightOpacity ?? defaultGameTabSpotlightOpacity;
+  const { gameTabBottomGlowWidth: width, gameTabBottomGlowHeight: height, gameTabBottomGlowOpacity: alpha } = gameTabBottomGlow(layout);
+  const pressBoosts = gameTabPressBoosts(layout);
   const vars = [
     c.accent, rgb(c.accent), c.base, rgb(c.base), c.ink,
     String(c.sidebarScrim / 100), String(c.headerScrim / 100), String(c.workspaceScrim / 100),
     String(c.brightness / 100), String(layout.font / 100), String(layout.spacing / 100),
     panelBlur ? "blur(" + panelBlur + "px)" : "none", matchSpotlight + "%", String(matchSpotlightOpacity / 100),
+    rgb(profiles.lol.accent), rgb(profiles.val.accent), tabRange + "%", String(tabRange ? tabOpacity / 100 : 0),
+    width + "%", height + "%", String(width && height ? alpha / 100 : 0),
+    String(1 + pressBoosts.gameTabPressRangeBoost / 100),
+    String(1 + pressBoosts.gameTabPressOpacityBoost / 100),
   ];
   h.dataset.appearanceGame = game;
   h.dataset.appearanceTypography = layout.typography;
+  h.dataset.appearanceChineseTypography = layout.chineseTypography ?? "original";
   h.dataset.appearanceItemBorders = layout.itemBorders ? "on" : "off";
   h.dataset.appearanceMatchSpotlight = matchSpotlight > 0 && matchSpotlightOpacity > 0 ? "on" : "off";
   h.classList.toggle("mm-has-wallpaper", c.paper !== "off");
   cssKeys.forEach((key, i) => h.style.setProperty(key, vars[i]));
+  applyTypography(h, layout, layout.fontSettings);
 }
-type SavedLook = { config: AppearanceConfig; needsSave: boolean };
-function readSaved(game: AppearanceGame): SavedLook | null {
+type SavedLook = { config: AppearanceConfig; needsSave: boolean; migrationNote?: string };
+const bottomGlowMigrationNote = "已把旧的底部高光设置合为两款游戏共用。";
+function readSaved(game: AppearanceGame, editorGame: AppearanceGame): SavedLook | null {
   for (const key of [appearanceKey, legacyAppearanceKey]) {
     try {
       const raw = localStorage.getItem(key);
@@ -48,8 +69,9 @@ function readSaved(game: AppearanceGame): SavedLook | null {
         return { config, needsSave: true };
       }
       if (raw) {
-        const { profiles, layout, panelBlur, migratedLayout } = parseAppearance(raw, game);
-        return { config: { profiles, layout, panelBlur }, needsSave: key !== appearanceKey || migratedLayout };
+        const { profiles, layout, panelBlur, migratedLayout, migratedBottomGlow } = parseAppearance(raw, game, editorGame);
+        return { config: { profiles, layout, panelBlur }, needsSave: key !== appearanceKey || migratedLayout || migratedBottomGlow,
+          migrationNote: (migratedLayout ? "已将旧字号与间距合为共用。" : "") + (migratedBottomGlow ? bottomGlowMigrationNote : "") };
       }
     } catch { /* Try the prior revision if current settings cannot be read. */ }
   }
@@ -96,9 +118,9 @@ async function readPicture(file: File) {
   throw new Error("压缩后的图片仍过大，请换一张。");
 }
 
-export function useAppearance(game: AppearanceGame) {
+export function useAppearance(game: AppearanceGame, editorGame: AppearanceGame = game) {
   const saved = useRef<SavedLook | null | undefined>(undefined);
-  if (saved.current === undefined) saved.current = readSaved(game);
+  if (saved.current === undefined) saved.current = readSaved(game, editorGame);
   const [config, setConfig] = useState<AppearanceConfig>(() => saved.current?.config ?? defaultConfig());
   const [message, setMessage] = useState("");
   const model = useRef(config);
@@ -149,7 +171,7 @@ export function useAppearance(game: AppearanceGame) {
         if (explicit && seq === operation.current) setMessage("程序旁没有 MyMoment-appearance.json，可直接导入浏览器 JSON。");
         return;
       }
-      const { profiles, layout, panelBlur, migratedLayout, replacedLegacyWallpaper } = parseAppearance(data, game);
+      const { profiles, layout, panelBlur, migratedLayout, migratedBottomGlow, replacedLegacyWallpaper } = parseAppearance(data, game, editorGame);
       await Promise.all(games.filter((g) => profiles[g].paper === "personal").map((g) => validatePicture(profiles[g].custom)));
       if (seq !== operation.current) return;
       flush();
@@ -157,8 +179,9 @@ export function useAppearance(game: AppearanceGame) {
       replace(next);
       const status = (replacedLegacyWallpaper
         ? "已读取同目录配置；旧地图预设已换为内置底图。"
-        : "已读取随程序保存的外观配置。") + (migratedLayout ? migrationNotice() : "");
-      if (explicit || migratedLayout) storeConfig(next, status);
+        : "已读取随程序保存的外观配置。") + (migratedLayout ? migrationNotice() : "") +
+        (migratedBottomGlow ? bottomGlowMigrationNote : "");
+      if (explicit || migratedLayout || migratedBottomGlow) storeConfig(next, status);
       else setMessage(status);
     } catch {
       if (seq === operation.current && explicit) setMessage("未能读取随程序的外观配置，当前外观没有改动。");
@@ -166,7 +189,7 @@ export function useAppearance(game: AppearanceGame) {
   }
   useEffect(() => {
     if (!saved.current) void openPortable();
-    else if (saved.current.needsSave && storeConfig(model.current, migrationNotice()))
+    else if (saved.current.needsSave && storeConfig(model.current, saved.current.migrationNote))
       saved.current.needsSave = false;
     const savePending = () => flush();
     addEventListener("pagehide", savePending);
@@ -177,14 +200,21 @@ export function useAppearance(game: AppearanceGame) {
     };
   }, []);
 
-  const { layout } = config;
-  const profile = config.profiles[game];
-  useLayoutEffect(() => { applyLook(game, profile, layout, config.panelBlur); }, [game, profile, layout, config.panelBlur]);
+  const { layout, profiles } = config;
+  const profile = profiles[editorGame];
+  const liveGlow = migrateLiveBottomGlow(config, editorGame);
+  useLayoutEffect(() => {
+    if (liveGlow.migrated) {
+      replace(liveGlow.config);
+      storeConfig(liveGlow.config, bottomGlowMigrationNote);
+    }
+    applyLook(game, liveGlow.config.profiles, liveGlow.config.layout, config.panelBlur);
+  }, [game, profiles, layout, config.panelBlur, editorGame]);
   async function importFile(file: File) {
     const seq = ++operation.current;
     try {
       if (file.size > maxAppearanceBytes) throw new Error("配置文件超过 2 MB。");
-      const { profiles, layout, panelBlur, migratedLayout, replacedLegacyWallpaper } = parseAppearance(await file.text(), game);
+      const { profiles, layout, panelBlur, migratedLayout, migratedBottomGlow, replacedLegacyWallpaper } = parseAppearance(await file.text(), game, editorGame);
       await Promise.all(games.filter((g) => profiles[g].paper === "personal").map((g) => validatePicture(profiles[g].custom)));
       if (seq !== operation.current) return;
       flush();
@@ -192,7 +222,8 @@ export function useAppearance(game: AppearanceGame) {
       replace(next);
       storeConfig(next, (replacedLegacyWallpaper
         ? "已导入两款游戏的外观；旧官方地图预设不随公开包分发，已改用内置底图。"
-        : "已导入并保存两款游戏的外观配置。") + (migratedLayout ? migrationNotice() : ""));
+        : "已导入并保存两款游戏的外观配置。") + (migratedLayout ? migrationNotice() : "") +
+        (migratedBottomGlow ? bottomGlowMigrationNote : ""));
     } catch (e) {
       if (seq === operation.current)
         setMessage(e instanceof SyntaxError ? "JSON 无法读取，请选择编辑器导出的配置。" : e instanceof Error ? e.message : "未能导入配置。");
@@ -239,7 +270,7 @@ export function useAppearance(game: AppearanceGame) {
     setTimeout(() => URL.revokeObjectURL(url), 1500);
   }
   return {
-    profile, layout, panelBlur: config.panelBlur, image: wallpaperSource(game, profile), message, tune, tuneLayout, tunePanelBlur, openPortable,
+    profile, layout: liveGlow.config.layout, panelBlur: config.panelBlur, image: wallpaperSource(game, profiles[game]), message, tune, tuneLayout, tunePanelBlur, openPortable,
     importFile, chooseImage, reset, resetLayout, exportProfiles,
   };
 }
@@ -272,11 +303,35 @@ const regionSliders = [
   ["sidebarScrim", "左侧栏遮罩"], ["headerScrim", "顶部栏遮罩"], ["workspaceScrim", "工作区遮罩"],
 ] as const;
 const colorFields = [["accent", "强调色"], ["ink", "主文字"]] as const;
+const bottomGlowLabels = {
+  gameTabBottomGlowOpacity: "底部高光不透明度",
+  gameTabBottomGlowWidth: "底部高光宽度",
+  gameTabBottomGlowHeight: "底部高光高度",
+} as const;
 
-export function AppearancePanel({ game, appearance, chooseGame, goToLibrary, openPosterWorkspace }: {
+function GameTabBottomGlowControls({ idPrefix, layout, tuneLayout }: {
+  idPrefix: string;
+  layout: AppearanceLayout;
+  tuneLayout: (patch: Partial<AppearanceLayout>) => void;
+}) {
+  const values = gameTabBottomGlow(layout);
+  return <>{gameTabBottomGlowKeys.map(key => (
+    <AppearanceSlider key={key} id={idPrefix + "-" + key} name={bottomGlowLabels[key]}
+      value={values[key]} range={gameTabBottomGlowRange} zeroLabel="关闭底部高光"
+      onChange={value => tuneLayout({ [key]: value })} />
+  ))}</>;
+}
+
+export function AppearancePanel({ game, appearance, chooseGame, themeBinding, goToLibrary, openPosterWorkspace }: {
   game: AppearanceGame;
   appearance: ReturnType<typeof useAppearance>;
   chooseGame: (game: AppearanceGame) => void;
+  themeBinding: {
+    followsGame: boolean;
+    activeTheme: AppearanceGame;
+    setFollow: (follow: boolean, trigger: HTMLElement) => void;
+    chooseTheme: (game: AppearanceGame, trigger: HTMLElement) => void;
+  };
   goToLibrary: () => void;
   openPosterWorkspace?: () => void;
 }) {
@@ -301,7 +356,25 @@ export function AppearancePanel({ game, appearance, chooseGame, goToLibrary, ope
       <h2 id="native-appearance">外观配置</h2>
       <Button onClick={goToLibrary}>查看录像页效果</Button>
     </div>
-    <p>配色、底图和遮罩按游戏保存，面板模糊和条目外观两款游戏共用。修改即时生效，只保存在这台电脑。</p>
+    <p>配色、底图、遮罩和英雄海报按游戏保存；地图、文字、面板模糊和条目布局两款共用。修改即时生效，只保存在这台电脑。</p>
+    <div className="mm-appearance-actions">
+      <label className="settingRow mm-item-border-toggle" htmlFor="appearance-theme-follows-game">
+        <span>主题跟随游戏<small>开启后，切换录像游戏时自动切换界面主题。</small></span>
+        <input type="checkbox" id="appearance-theme-follows-game" aria-label="主题跟随游戏"
+          checked={themeBinding.followsGame}
+          onChange={event => themeBinding.setFollow(event.currentTarget.checked, event.currentTarget)} />
+      </label>
+    </div>
+    {!themeBinding.followsGame && (
+      <div className="mm-appearance-actions" role="group" aria-labelledby="appearance-manual-theme-label">
+        <span id="appearance-manual-theme-label">手动选择主题</span>
+        {games.map(g => (
+          <Button key={g} aria-pressed={themeBinding.activeTheme === g}
+            onClick={event => themeBinding.chooseTheme(g, event.currentTarget)}>{labels[g]}</Button>
+        ))}
+      </div>
+    )}
+    <small>下面选择要编辑的游戏。单独设置的配色和海报只影响所选游戏，不会切换录像页或主题。</small>
     <div className="mm-appearance-actions" role="group" aria-label="选择编辑游戏">
       {games.map((g) => <Button key={g} aria-pressed={game === g} onClick={() => chooseGame(g)}>
         {labels[g]}
@@ -319,10 +392,11 @@ export function AppearancePanel({ game, appearance, chooseGame, goToLibrary, ope
         <label htmlFor="appearance-wallpaper">窗口底图</label>
         <select id="appearance-wallpaper" value={profile.paper} onChange={(e) => {
           const paper = e.currentTarget.value;
-          if (paper === "off" || paper === "builtin" || (paper === "personal" && profile.custom))
+          if (paper === "off" || paper === "builtin" || (game === "val" && paper === "val-legacy") || (paper === "personal" && profile.custom))
             appearance.tune(game, { paper });
         }}>
           <option value="builtin">内置底图</option><option value="off">无底图</option>
+          {game === "val" && <option value="val-legacy">原版内置底图</option>}
           {profile.custom && <option value="personal">本地图</option>}
         </select>
         <Button onClick={() => imageInput.current?.click()}>选择本地图片</Button>
@@ -338,16 +412,9 @@ export function AppearancePanel({ game, appearance, chooseGame, goToLibrary, ope
           range={panelBlurRange} value={appearance.panelBlur} onChange={appearance.tunePanelBlur} />
         <small>面板不再叠底色。模糊两款共用，0px 时直接透出清晰背景。文字、图片和录像不受影响。</small>
       </fieldset>
+      <TypographySettings layout={layout} change={fontSettings => appearance.tuneLayout({ fontSettings })} />
       <fieldset>
-        <legend>字体、间距与条目（共用）</legend>
-        <small>两款游戏共用无畏契约字体、字号与间距；配色和底图仍可分别设置。</small>
-        <label htmlFor="appearance-font-style">字体预设</label>
-        <select id="appearance-font-style" value={layout.typography} onChange={(e) =>
-          appearance.tuneLayout({ typography: e.currentTarget.value === "original" ? "original" : "official" })}>
-          <option value="official">无畏契约字体（两款共用）</option>
-          <option value="original">原有字体（两款共用）</option>
-        </select>
-        {layoutSlider("font", "主要字号")}
+        <legend>间距与条目（共用）</legend>
         {layoutSlider("spacing", "卡片间距")}
         <AppearanceSlider id="appearance-match-spotlight" name="战绩条高光范围" zeroLabel="关闭高光"
           range={matchSpotlightRange} value={layout.matchSpotlight ?? defaultMatchSpotlight}
@@ -363,6 +430,34 @@ export function AppearancePanel({ game, appearance, chooseGame, goToLibrary, ope
             onChange={(e) => appearance.tuneLayout({ itemBorders: e.currentTarget.checked })} />
         </label>
         <Button onClick={appearance.resetLayout}>恢复共用排版默认</Button>
+      </fieldset>
+      <fieldset>
+        <legend>顶部游戏按钮高光</legend>
+        <AppearanceSlider id="appearance-game-tab-spotlight" name="按钮高光范围" zeroLabel="关闭高光"
+          range={gameTabSpotlightRange} value={layout.gameTabSpotlight ?? defaultGameTabSpotlight}
+          onChange={(gameTabSpotlight) => appearance.tuneLayout({ gameTabSpotlight })} />
+        <AppearanceSlider id="appearance-game-tab-spotlight-opacity" name="按钮高光不透明度" zeroLabel="关闭高光"
+          range={gameTabSpotlightOpacityRange} value={layout.gameTabSpotlightOpacity ?? defaultGameTabSpotlightOpacity}
+          onChange={(gameTabSpotlightOpacity) => appearance.tuneLayout({ gameTabSpotlightOpacity })} />
+        <small>悬浮高光跟随鼠标，两款游戏共用范围和不透明度。任一设为 0% 即关闭悬浮高光，下方的选中高光不受影响。</small>
+      </fieldset>
+      <fieldset>
+        <legend>点击时增强悬浮高光（共用）</legend>
+        <AppearanceSlider id="appearance-game-tab-press-opacity-boost" name="点击不透明度增幅" zeroLabel="不增强不透明度"
+          range={gameTabPressBoostBounds} value={gameTabPressBoosts(layout).gameTabPressOpacityBoost}
+          onChange={(gameTabPressOpacityBoost) => appearance.tuneLayout({ ...gameTabPressBoosts(layout), gameTabPressOpacityBoost })} />
+        <AppearanceSlider id="appearance-game-tab-press-range-boost" name="点击范围增幅" zeroLabel="不扩大范围"
+          range={gameTabPressBoostBounds} value={gameTabPressBoosts(layout).gameTabPressRangeBoost}
+          onChange={(gameTabPressRangeBoost) => appearance.tuneLayout({ ...gameTabPressBoosts(layout), gameTabPressRangeBoost })} />
+        <small>沿悬浮点淡入增强，松开后淡回原效果。0% 表示该项不增强；关闭悬浮高光后也不增强。</small>
+      </fieldset>
+      <fieldset>
+        <legend>选中按钮底部高光（共用）</legend>
+        <GameTabBottomGlowControls idPrefix="appearance" layout={layout} tuneLayout={appearance.tuneLayout} />
+        <TopGameGlowEditor>
+          <GameTabBottomGlowControls idPrefix="appearance-float" layout={layout} tuneLayout={appearance.tuneLayout} />
+        </TopGameGlowEditor>
+        <small>两款游戏共用大小和不透明度，颜色仍使用各自的强调色。任一项为 0% 即关闭底部高光，悬浮和文字发光不受影响。</small>
       </fieldset>
       <PosterSettings game={game} onLive={openPosterWorkspace} />
     </div>

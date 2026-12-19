@@ -1,12 +1,25 @@
 import {isMoved, placementOffset, textParts, type TextPlacement, type TextPart} from "./poster-prefs";
 
 type Offset={x:number,y:number};
+const stripeSelector=".accountMatch > .stripe";
 let pending:TextPlacement|undefined;
+let sharedTextRails=false;
 let refresh:(()=>void)|undefined;
 
-export function applyTextPositions(positions?:TextPlacement){
+export function applyTextPositions(positions?:TextPlacement, shared=false){
   pending=positions;
+  sharedTextRails=shared;
   refresh?.();
+}
+
+/** Match the four-character LoL default name rail, independent of the label's text length. */
+export function sharedHeroTextWidth(copy:HTMLElement){
+  const title=copy.querySelector("strong");
+  if(!title)return copy.getBoundingClientRect().width;
+  const glyph=getComputedStyle(title),outer=getComputedStyle(copy);
+  const px=(v:string)=>Number.parseFloat(v)||0;
+  return 4*(px(glyph.fontSize)+px(glyph.letterSpacing))+
+    px(outer.paddingLeft)+px(outer.paddingRight)+px(outer.borderLeftWidth)+px(outer.borderRightWidth);
 }
 
 /**
@@ -27,9 +40,20 @@ export function mountTextPositions(root:HTMLElement){
     }
     queue();
   },{rootMargin:"160px 0px"});
+  function carriesRow(node:Node){
+    return node instanceof Element &&
+      (node.matches(".accountMatch,.stripe")||!!node.querySelector(stripeSelector));
+  }
   const watch=new MutationObserver(records=>{
-    if(records.some(v=>v.type==="childList"))needsRows=true;
-    queue();
+    const addedOrRemoved=records.some(r=>r.type==="childList"&&
+      (Array.from(r.addedNodes).some(carriesRow)||Array.from(r.removedNodes).some(carriesRow)));
+    const layoutAnchorChanged=records.some(r=>r.type==="attributes");
+    if(addedOrRemoved)needsRows=true;
+    // React has committed the new rows and scroll state when this observer runs.
+    // Do not let a paint show a default anchor while waiting for the first
+    // asynchronous IntersectionObserver delivery on the replacement rows.
+    if(addedOrRemoved||layoutAnchorChanged)flush();
+    else if(records.some(r=>(r.target instanceof Element?r.target:r.target.parentElement)?.closest(stripeSelector)))queue();
   });
   const rootWatch=new MutationObserver(queue);
   const resize=new ResizeObserver(queue);
@@ -41,6 +65,11 @@ export function mountTextPositions(root:HTMLElement){
   }
   function queue(){
     if(monitoring&&!frame)frame=requestAnimationFrame(draw);
+  }
+  function flush(){
+    if(!monitoring)return;
+    if(frame)cancelAnimationFrame(frame);
+    draw();
   }
   const nameOf=(el:HTMLElement)=>el.dataset.posterCopy as TextPart;
   function firstPaintedTextX(el:HTMLElement):number {
@@ -61,11 +90,17 @@ export function mountTextPositions(root:HTMLElement){
     const positions=pending;
     if(needsRows){
       needsRows=false;
-      const current=new Set(root.querySelectorAll<HTMLElement>(".accountMatch > .stripe"));
+      const current=new Set(root.querySelectorAll<HTMLElement>(stripeSelector));
       for(const r of rows)if(!current.has(r)){
         intersection.unobserve(r);rows.delete(r);onscreen.delete(r);
       }
-      for(const r of current)if(!rows.has(r)){rows.add(r);intersection.observe(r);}
+      for(const r of current)if(!rows.has(r)){
+        rows.add(r);intersection.observe(r);
+        // Read the contained outer box, not the stripe inside off-screen
+        // content-visibility:auto rows. Only seed rows about to be painted.
+        const outer=r.parentElement?.getBoundingClientRect();
+        if(outer?.width&&outer.bottom>=-160&&outer.top<=innerHeight+160)onscreen.add(r);
+      }
     }
     for(const el of offsets.keys())if(!el.isConnected||!isMoved(positions?.[nameOf(el)]))clear(el);
     if(!positions)return;
@@ -92,7 +127,11 @@ export function mountTextPositions(root:HTMLElement){
       if(now.width<=0||now.height<=0)return {el,base,x:0,y:0};
       // Use the CSS container breakpoint, and keep the stored position intact.
       const auto=getComputedStyle(el).getPropertyValue("--mmp-row-auto-placement").trim()==="1";
-      let x=auto?0:placementOffset(now.left-box.left-base.x,now.width,6,right,p.x);
+      const anchor=now.left-box.left-base.x;
+      const heroRail=sharedTextRails&&nameOf(el)==="hero"&&!auto;
+      const measure=heroRail?sharedHeroTextWidth(el):now.width;
+      let x=auto?0:placementOffset(anchor,measure,6,right,p.x);
+      if(heroRail)x=Math.min(x,placementOffset(anchor,now.width,6,right,100));
       if(!auto&&nameOf(el)==="hero"&&x>0&&!isMoved(positions.result)){
         const result=el.parentElement?.querySelector<HTMLElement>('[data-poster-copy="result"]');
         const edge=now.right-base.x;
@@ -122,12 +161,14 @@ export function mountTextPositions(root:HTMLElement){
     if(!textParts.some(k=>isMoved(pending?.[k]))){stop();return;}
     if(!monitoring){
       monitoring=true;needsRows=true;
-      watch.observe(root,{childList:true,subtree:true,characterData:true});
+      watch.observe(root,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:["data-centered"]});
       rootWatch.observe(document.documentElement,{attributes:true,attributeFilter:["style","data-appearance-typography"]});
       resize.observe(root);
       const stage=root.querySelector(".stage");if(stage)resize.observe(stage);
       window.addEventListener("resize",queue,{passive:true});
       void document.fonts?.ready.then(queue);
+      flush();
+      return;
     }
     queue();
   }

@@ -199,8 +199,11 @@ html[data-appearance-typography="official"] .shell :is(.brand, h1, h2, h3, h4, .
 .shell .heroInfo strong { font-size: calc(17px * var(--mm-font, 1)); }
 .shell .inspector > .titleLine h2 { font-size: calc(20px * var(--mm-font, 1)); }
 .shell .accounts { gap: calc(12px * var(--mm-spacing, 1)); }
-.shell .accountMatch { margin-bottom: calc(12px * var(--mm-spacing, 1)); }
-.shell .accountMatch .stripe { min-height: calc(75px * var(--mm-spacing, 1)); }
+.shell .accountMatch {
+  --mm-match-banner-height: max(102px, calc(75px * var(--mm-spacing, 1)));
+  margin-bottom: calc(12px * var(--mm-spacing, 1));
+}
+.shell .accountMatch .stripe { height: var(--mm-match-banner-height); }
 .shell .accountMatch .cards {
   gap: calc(11px * var(--mm-spacing, 1));
   padding: calc(12px * var(--mm-spacing, 1));
@@ -255,9 +258,8 @@ html[data-appearance-typography="official"] .shell :is(.brand, h1, h2, h3, h4, .
 .shell .brandVaultWordmark > span {
   display: block;
   max-width: 100%;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  font-size: clamp(12px, min(1.35vw, 14cqi), 24px);
+  white-space: nowrap;
+  font-size: clamp(12px, min(1.35vw, 16cqi), 24px);
   line-height: 1.08;
   letter-spacing: -.035em;
 }
@@ -317,3 +319,4 @@ html[data-appearance-typography="official"] .shell :is(.brand, h1, h2, h3, h4, .
 }
 .shell > aside button.nav > span { line-height:1.2; translate:0 .04em; }
 .shell > aside button.nav > small { flex:none; line-height:1.2; translate:0 .04em; }
+

@@ -1,0 +1,133 @@
+.shell > .mm-sidebar-rail .mm-sidebar-library-heading {
+  position: relative;
+  padding-inline-end: 37px;
+}
+.shell > .mm-sidebar-rail .mm-sidebar-library-heading > .mm-sidebar-collapse {
+  position: absolute;
+  inset-inline-end: 6px;
+  top: 50%;
+  translate: 0 -50%;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  color: var(--sub);
+  cursor: pointer;
+}
+.shell > .mm-sidebar-rail .mm-sidebar-collapse:is(:hover,:focus-visible) { color: var(--accent); }
+.mm-sidebar-storage-glyph { display: none; }
+
+@media (width > 840px) {
+  .shell:has(> .mm-sidebar-rail[data-sidebar-collapsed="true"]) { --left:64px; }
+  .shell > .mm-sidebar-rail {
+    /* 64px rail minus the 1px border and two 7px gutters. */
+    --mm-sidebar-inner:49px;
+    --mm-sidebar-ease:cubic-bezier(.25,.67,.3,1);
+  }
+  .shell > .mm-sidebar-rail[data-sidebar-collapsed="true"] { padding-inline:7px; }
+  .mm-sidebar-rail[data-sidebar-collapsed="true"] .navScroll,
+  .mm-sidebar-rail[data-sidebar-motion] .navScroll { overflow-x:hidden; }
+  .shell > .mm-sidebar-rail[data-sidebar-collapsed="true"] > .brandVault {
+    justify-content:flex-start;
+    padding-inline:calc((var(--mm-sidebar-inner) - clamp(31px,2.8vw,48px)) / 2) 0;
+    column-gap:0;
+  }
+  .mm-sidebar-rail .mm-sidebar-library-heading > span,
+  .mm-sidebar-rail .mm-sidebar-categories > span {
+    min-inline-size:0;
+    white-space:nowrap;
+    overflow:hidden;
+  }
+  .mm-sidebar-rail button.nav > small {
+    max-inline-size:5em;
+    white-space:nowrap;
+    overflow:hidden;
+  }
+  .mm-sidebar-rail[data-sidebar-collapsed="true"] button.nav > small { max-inline-size:0; }
+  .mm-sidebar-rail[data-sidebar-collapsed="true"] :is(.brandVaultWordmark, button.nav > span, button.nav > small,
+    .mm-sidebar-library-heading > span, .mm-sidebar-categories > span, .usageBarHeading, .usageBarValue) {
+    opacity:0;
+    visibility:hidden;
+    pointer-events:none;
+  }
+  .shell > .mm-sidebar-rail[data-sidebar-collapsed="true"] button.nav {
+    justify-content:flex-start;
+    column-gap:0;
+    padding-inline:calc((var(--mm-sidebar-inner) - clamp(16px,1.25em,21px)) / 2) 0;
+  }
+  .shell > .mm-sidebar-rail[data-sidebar-collapsed="true"] .mm-sidebar-library-heading { padding-inline:0; }
+  .shell > .mm-sidebar-rail[data-sidebar-collapsed="true"] .mm-sidebar-library-heading > .mm-sidebar-collapse {
+    inset-inline-end:calc((var(--mm-sidebar-inner) - 26px) / 2);
+  }
+  .mm-sidebar-rail .mm-sidebar-categories > button { margin-inline-start:auto; flex:none; }
+  .shell > .mm-sidebar-rail[data-sidebar-collapsed="true"] .mm-sidebar-categories {
+    padding-inline:0 calc((var(--mm-sidebar-inner) - 22px) / 2);
+  }
+  .shell > .mm-sidebar-rail .asideFoot button.usageBar { min-block-size:32px; }
+  .shell > .mm-sidebar-rail[data-sidebar-collapsed="true"] .asideFoot button.usageBar {
+    column-gap:0;
+    min-block-size:38px;
+    padding-inline:0;
+  }
+  .mm-sidebar-rail .usageBar > .mm-sidebar-storage-glyph {
+    display:block;
+    position:absolute;
+    width:18px;
+    height:18px;
+    left:50%;
+    top:50%;
+    translate:-50% -50%;
+    opacity:0;
+    visibility:hidden;
+    pointer-events:none;
+  }
+  .mm-sidebar-rail[data-sidebar-collapsed="true"] .usageBar > .mm-sidebar-storage-glyph {
+    opacity:1;
+    visibility:visible;
+  }
+}
+
+/* Animate intentional toggles only, not a restored preference or viewport change. */
+@media (width > 840px) and (prefers-reduced-motion: no-preference) {
+  .shell:has(> .mm-sidebar-rail[data-sidebar-motion]) {
+    transition:grid-template-columns 205ms cubic-bezier(.25,.67,.3,1);
+  }
+  .shell > .mm-sidebar-rail[data-sidebar-motion],
+  .shell > .mm-sidebar-rail[data-sidebar-motion] :is(.brandVault, .mm-sidebar-library-heading, .mm-sidebar-categories) {
+    transition:padding-inline-start 205ms var(--mm-sidebar-ease), padding-inline-end 205ms var(--mm-sidebar-ease),
+      column-gap 205ms var(--mm-sidebar-ease);
+  }
+  .shell > .mm-sidebar-rail[data-sidebar-motion] :is(button.nav, .asideFoot button.usageBar) {
+    transition:padding-inline-start 205ms var(--mm-sidebar-ease), padding-inline-end 205ms var(--mm-sidebar-ease),
+      column-gap 205ms var(--mm-sidebar-ease), min-block-size 205ms var(--mm-sidebar-ease),
+      color 170ms, background-color 170ms, border-color 170ms, box-shadow 170ms;
+  }
+  .shell > .mm-sidebar-rail[data-sidebar-motion] .mm-sidebar-library-heading > .mm-sidebar-collapse {
+    transition:inset-inline-end 205ms var(--mm-sidebar-ease), color 170ms;
+  }
+  .mm-sidebar-rail[data-sidebar-motion] :is(.brandVaultWordmark, button.nav > span, button.nav > small,
+    .mm-sidebar-library-heading > span, .mm-sidebar-categories > span, .usageBarHeading, .usageBarValue) {
+    transition:opacity 115ms ease-out, visibility 0s linear, max-inline-size 205ms var(--mm-sidebar-ease);
+  }
+  .mm-sidebar-rail[data-sidebar-motion="closing"] :is(.brandVaultWordmark, button.nav > span, button.nav > small,
+    .mm-sidebar-library-heading > span, .mm-sidebar-categories > span, .usageBarHeading, .usageBarValue) {
+    transition-delay:0s,115ms,0s;
+  }
+  .mm-sidebar-rail[data-sidebar-motion="opening"] :is(.brandVaultWordmark, button.nav > span, button.nav > small,
+    .mm-sidebar-library-heading > span, .mm-sidebar-categories > span, .usageBarHeading, .usageBarValue) {
+    transition-delay:60ms,0s,0s;
+  }
+  .mm-sidebar-rail[data-sidebar-motion="closing"] .mm-sidebar-storage-glyph {
+    transition:opacity 120ms ease-out 65ms, visibility 0s linear 65ms;
+  }
+  .mm-sidebar-rail[data-sidebar-motion="opening"] .mm-sidebar-storage-glyph {
+    transition:opacity 95ms ease-out, visibility 0s linear 95ms;
+  }
+}
+
+/* Keep the app's pre-existing automatic icon rail on narrow windows. */
+@media (width <= 840px) {
+  .shell > .mm-sidebar-rail .mm-sidebar-library-heading > .mm-sidebar-collapse { display:none; }
+}

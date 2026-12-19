@@ -1,4 +1,41 @@
 /* Append after appearance.css. All themes and both compact states share one layout. */
+/* Profiles are opt-in only when the synchronized JS and styles are both present. */
+:root {--mmp-poster-profile-css:3;}
+html[data-poster-profile-scope] .shell .accountMatch[data-game="lol"] {
+  --mmp-z:var(--mmp-lol-z);
+  --mmp-x:var(--mmp-lol-x);
+  --mmp-y:var(--mmp-lol-y);
+  --mmp-fade-start:var(--mmp-lol-fade-start);
+  --mmp-left-fade:var(--mmp-lol-left-fade);
+  --mmp-edge-a:var(--mmp-lol-edge-a);
+  --mmp-profile-hero-user-mask:var(--mmp-lol-profile-hero-user-mask);
+  --mmp-hero-bg-blur:var(--mmp-lol-hero-bg-blur);
+  --mmp-hero-bg-alpha:var(--mmp-lol-hero-bg-alpha);
+  --mmp-hero-bg-zoom:var(--mmp-lol-hero-bg-zoom);
+  --mmp-hero-bg-mask:var(--mmp-lol-hero-bg-mask);
+  --mmp-hero-bg-mask-layer:var(--mmp-lol-hero-bg-mask-layer);
+  --mmp-ambient-x:var(--mmp-lol-ambient-x);
+  --mmp-ambient-y-up:var(--mmp-lol-ambient-y-up);
+  --mmp-ambient-y-down:var(--mmp-lol-ambient-y-down);
+}
+html[data-poster-profile-scope] .shell .accountMatch[data-game="val"] {
+  --mmp-z:var(--mmp-val-z);
+  --mmp-x:var(--mmp-val-x);
+  --mmp-y:var(--mmp-val-y);
+  --mmp-fade-start:var(--mmp-val-fade-start);
+  --mmp-left-fade:var(--mmp-val-left-fade);
+  --mmp-edge-a:var(--mmp-val-edge-a);
+  --mmp-profile-hero-user-mask:var(--mmp-val-profile-hero-user-mask);
+  --mmp-hero-bg-blur:var(--mmp-val-hero-bg-blur);
+  --mmp-hero-bg-alpha:var(--mmp-val-hero-bg-alpha);
+  --mmp-hero-bg-zoom:var(--mmp-val-hero-bg-zoom);
+  --mmp-hero-bg-mask:var(--mmp-val-hero-bg-mask);
+  --mmp-hero-bg-mask-layer:var(--mmp-val-hero-bg-mask-layer);
+  --mmp-ambient-x:var(--mmp-val-ambient-x);
+  --mmp-ambient-y-up:var(--mmp-val-ambient-y-up);
+  --mmp-ambient-y-down:var(--mmp-val-ambient-y-down);
+}
+
 .shell .stripe .matchHeroBackdrop {
   position:relative;isolation:isolate;
   /* The 26% cap is a clipping viewport only. It never controls art size/origin. */
@@ -11,7 +48,7 @@
 }
 .shell .stripe .matchHeroBackdrop .matchHeroArt {
   position:absolute;inset:0;overflow:hidden;
-  background:linear-gradient(106deg,rgb(var(--rgb) / .15),transparent 88%);
+  background:none;
   mask-size:var(--mmp-frame-w,240px) 100%;
   mask-position:left top;
   mask-repeat:no-repeat;
@@ -79,10 +116,6 @@
 .shell .stripe .matchHeroBackdrop[data-no-poster="true"] .matchHeroAvatar {display:grid;}
 /* Allow two lines (including in compact mode) without changing the header
    height. The title attribute still exposes exceptionally long names. */
-.shell .stripe .statline .heroInfo {
-  justify-items: start;
-  text-align: start;
-}
 .shell .stripe .statline .heroInfo > strong {
   display:-webkit-box;
   -webkit-box-orient:vertical;
@@ -98,7 +131,7 @@
  --mmp-map-seam:linear-gradient(90deg,transparent 0px,rgb(0 0 0 / .045) 6px,rgb(0 0 0 / .22) 14px,rgb(0 0 0 / .58) 24px,rgb(0 0 0 / .87) 34px,#000 42px);
 }
 .shell .accountMatch .stripe .matchHeroArt {
- --mmp-hero-user-mask:linear-gradient(90deg,#000 var(--mmp-fade-start,35%),rgb(0 0 0 / var(--mmp-edge-a,0)) 100%);
+ --mmp-hero-user-mask:var(--mmp-profile-hero-user-mask,linear-gradient(90deg,#000 var(--mmp-fade-start,35%),rgb(0 0 0 / var(--mmp-edge-a,0)) 100%));
  -webkit-mask-image:var(--mmp-hero-user-mask),var(--mmp-hero-seam);
  mask-image:var(--mmp-hero-user-mask),var(--mmp-hero-seam);
  mask-size:240px 100%,100% 100%;mask-repeat:no-repeat;
@@ -116,8 +149,10 @@
 }
 /* Independent rear art layer. Only legacy LoL used it automatically; an
    explicit shared customization permits the same effect on Valorant. */
-html:not([data-poster-art-backdrop="off"]) .shell .accountMatch[data-game="lol"] .stripe .matchHeroArt:has(> img[data-loaded="true"])::before,
-html[data-poster-art-backdrop="custom"] .shell .accountMatch[data-game="val"] .stripe .matchHeroArt:has(> img[data-loaded="true"])::before {
+html:not([data-poster-profile-scope]):not([data-poster-art-backdrop="off"]) .shell .accountMatch[data-game="lol"] .stripe .matchHeroArt:has(> img[data-loaded="true"])::before,
+html:not([data-poster-profile-scope])[data-poster-art-backdrop="custom"] .shell .accountMatch[data-game="val"] .stripe .matchHeroArt:has(> img[data-loaded="true"])::before,
+html[data-poster-profile-scope][data-poster-backdrop-games~="lol"] .shell .accountMatch[data-game="lol"] .stripe .matchHeroArt:has(> img[data-loaded="true"])::before,
+html[data-poster-profile-scope][data-poster-backdrop-games~="val"] .shell .accountMatch[data-game="val"] .stripe .matchHeroArt:has(> img[data-loaded="true"])::before {
   content:"";
   position:absolute;inset:-8px;
   background-image:var(--mmp-hero-bg-source);
@@ -141,7 +176,7 @@ html[data-poster-art-backdrop="custom"] .shell .accountMatch[data-game="val"] .s
  -webkit-mask-image:linear-gradient(90deg,transparent 0px,rgb(0 0 0 / .10) 5px,rgb(0 0 0 / .40) 12px,#000 25px);
  mask-image:linear-gradient(90deg,transparent 0px,rgb(0 0 0 / .10) 5px,rgb(0 0 0 / .40) 12px,#000 25px);
 }
-.shell .stripe .mapStripe:after {-webkit-mask-image:var(--mmp-map-seam);mask-image:var(--mmp-map-seam)}
+.shell .stripe .mapStripe:after {background-image:linear-gradient(0deg,#000000d6,transparent 68%);-webkit-mask-image:var(--mmp-map-seam);mask-image:var(--mmp-map-seam)}
 .shell .stripe .heroInfo :is(.previewSkinLabel,.matchSkinLabel) {color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:.7em}
 /* The score and outcome share the same centerline as the mode below. */
 .shell .stripe .resultText > strong:has(.score) {display:flex;align-items:baseline;justify-content:center;gap:.35em;flex-wrap:wrap}
@@ -180,8 +215,12 @@ html[data-poster-art-backdrop="custom"] .shell .accountMatch[data-game="val"] .s
 /* Optional independent row-wide rear layer. In the neutral position the
    original poster pseudo-element is untouched. Both keep the foreground sharp. */
 .shell .stripe .matchAmbientPosition {display:none;pointer-events:none;}
-html[data-poster-ambient-moved] .shell .accountMatch .stripe .matchHeroArt::before {content:none!important;}
-html[data-poster-ambient-moved]:not([data-poster-art-backdrop="off"]) .shell .accountMatch .stripe .matchAmbientPosition {
+html:not([data-poster-profile-scope])[data-poster-ambient-moved] .shell .accountMatch .stripe .matchHeroArt::before,
+html[data-poster-profile-scope][data-poster-ambient-games~="lol"] .shell .accountMatch[data-game="lol"] .stripe .matchHeroArt::before,
+html[data-poster-profile-scope][data-poster-ambient-games~="val"] .shell .accountMatch[data-game="val"] .stripe .matchHeroArt::before {content:none!important;}
+html:not([data-poster-profile-scope])[data-poster-ambient-moved]:not([data-poster-art-backdrop="off"]) .shell .accountMatch .stripe .matchAmbientPosition,
+html[data-poster-profile-scope][data-poster-ambient-games~="lol"] .shell .accountMatch[data-game="lol"] .stripe .matchAmbientPosition,
+html[data-poster-profile-scope][data-poster-ambient-games~="val"] .shell .accountMatch[data-game="val"] .stripe .matchAmbientPosition {
   --mmp-ambient-width:min(240px,72%);
   --mmp-ambient-focus-y:var(--mmp-face-y,30%);
   display:block;position:absolute;inset-block:0;z-index:0;
@@ -190,7 +229,8 @@ html[data-poster-ambient-moved]:not([data-poster-art-backdrop="off"]) .shell .ac
   -webkit-mask-image:linear-gradient(90deg,transparent,#000 min(34px,18%),#000 max(calc(100% - 47px),77%),transparent);
   mask-image:linear-gradient(90deg,transparent,#000 min(34px,18%),#000 max(calc(100% - 47px),77%),transparent);
 }
-html[data-poster-ambient-moved]:not([data-poster-art-backdrop="off"]) .shell .accountMatch[data-game="lol"] .stripe .matchAmbientPosition {
+html:not([data-poster-profile-scope])[data-poster-ambient-moved]:not([data-poster-art-backdrop="off"]) .shell .accountMatch[data-game="lol"] .stripe .matchAmbientPosition,
+html[data-poster-profile-scope][data-poster-ambient-games~="lol"] .shell .accountMatch[data-game="lol"] .stripe .matchAmbientPosition {
   --mmp-ambient-width:min(670px,72%);
 }
 .shell .stripe:has(.matchHeroArt > img:is([data-wide="true"],[data-full-pose="true"])) {
@@ -215,17 +255,23 @@ html[data-poster-ambient-moved]:not([data-poster-art-backdrop="off"]) .shell .ac
   --mmp-slot:670px;
   --mmp-tail:144px;
 }
-html[data-poster-ambient-moved] .shell .accountMatch[data-game="lol"] .stripe .matchAmbientExtension {
+html:not([data-poster-profile-scope])[data-poster-ambient-moved] .shell .accountMatch[data-game="lol"] .stripe .matchAmbientExtension,
+html[data-poster-profile-scope][data-poster-ambient-games~="lol"] .shell .accountMatch[data-game="lol"] .stripe .matchAmbientExtension {
   --mmp-slot:min(670px,72%);
 }
-html[data-poster-ambient-moved] .shell .accountMatch[data-game="val"] .stripe .matchAmbientExtension {
+html:not([data-poster-profile-scope])[data-poster-ambient-moved] .shell .accountMatch[data-game="val"] .stripe .matchAmbientExtension,
+html[data-poster-profile-scope][data-poster-ambient-games~="val"] .shell .accountMatch[data-game="val"] .stripe .matchAmbientExtension {
   --mmp-slot:min(240px,72%);
 }
-html[data-poster-ambient-moved] .shell .stripe .matchAmbientExtension {
+html:not([data-poster-profile-scope])[data-poster-ambient-moved] .shell .stripe .matchAmbientExtension,
+html[data-poster-profile-scope][data-poster-ambient-games~="lol"] .shell .accountMatch[data-game="lol"] .stripe .matchAmbientExtension,
+html[data-poster-profile-scope][data-poster-ambient-games~="val"] .shell .accountMatch[data-game="val"] .stripe .matchAmbientExtension {
   --mmp-edge-offset:calc((100% - var(--mmp-slot)) * max(0,var(--mmp-ambient-x,0)) + var(--mmp-slot) * .5 * min(0,var(--mmp-ambient-x,0)));
 }
-html:not([data-poster-rear-extend-off]):not([data-poster-art-backdrop="off"]) .shell .accountMatch[data-game="lol"] .stripe .matchAmbientExtension[data-has-edge],
-html[data-poster-art-backdrop="custom"]:not([data-poster-rear-extend-off]) .shell .accountMatch[data-game="val"] .stripe .matchAmbientExtension[data-has-edge] {
+html:not([data-poster-profile-scope]):not([data-poster-rear-extend-off]):not([data-poster-art-backdrop="off"]) .shell .accountMatch[data-game="lol"] .stripe .matchAmbientExtension[data-has-edge],
+html:not([data-poster-profile-scope])[data-poster-art-backdrop="custom"]:not([data-poster-rear-extend-off]) .shell .accountMatch[data-game="val"] .stripe .matchAmbientExtension[data-has-edge],
+html[data-poster-profile-scope][data-poster-edge-games~="lol"] .shell .accountMatch[data-game="lol"] .stripe .matchAmbientExtension[data-has-edge],
+html[data-poster-profile-scope][data-poster-edge-games~="val"] .shell .accountMatch[data-game="val"] .stripe .matchAmbientExtension[data-has-edge] {
   --mmp-slot-w:var(--mmp-slot,min(240px,26%));
   --mmp-half-art:min(calc(var(--mmp-slot-w) * .5),calc(var(--mmp-poster-image-height,145px) * var(--mmp-rear-aspect,1.7) * var(--mmp-hero-bg-zoom,1) * .5));
   --mmp-center:calc(var(--mmp-edge-offset,0px) + var(--mmp-slot-w) * .5);
@@ -243,8 +289,12 @@ html[data-poster-art-backdrop="custom"]:not([data-poster-rear-extend-off]) .shel
 }
 /* Crossfade the bright image edge into its extension, rather than cutting at
    the crop. Never change the foreground or an opted-out row. */
-html:not([data-poster-rear-extend-off]) .shell .accountMatch .stripe:has(.matchAmbientExtension[data-has-edge]) .matchHeroArt::before,
-html:not([data-poster-rear-extend-off]) .shell .accountMatch .stripe:has(.matchAmbientExtension[data-has-edge]) .matchAmbientPosition::before {
+html:not([data-poster-profile-scope]):not([data-poster-rear-extend-off]) .shell .accountMatch .stripe:has(.matchAmbientExtension[data-has-edge]) .matchHeroArt::before,
+html:not([data-poster-profile-scope]):not([data-poster-rear-extend-off]) .shell .accountMatch .stripe:has(.matchAmbientExtension[data-has-edge]) .matchAmbientPosition::before,
+html[data-poster-profile-scope][data-poster-edge-games~="lol"] .shell .accountMatch[data-game="lol"] .stripe:has(.matchAmbientExtension[data-has-edge]) .matchHeroArt::before,
+html[data-poster-profile-scope][data-poster-edge-games~="val"] .shell .accountMatch[data-game="val"] .stripe:has(.matchAmbientExtension[data-has-edge]) .matchHeroArt::before,
+html[data-poster-profile-scope][data-poster-edge-games~="lol"] .shell .accountMatch[data-game="lol"] .stripe:has(.matchAmbientExtension[data-has-edge]) .matchAmbientPosition::before,
+html[data-poster-profile-scope][data-poster-edge-games~="val"] .shell .accountMatch[data-game="val"] .stripe:has(.matchAmbientExtension[data-has-edge]) .matchAmbientPosition::before {
   --mmp-rear-feather:linear-gradient(to right,#000 46%,rgb(0 0 0 / .93) 57%,rgb(0 0 0 / .69) 70%,rgb(0 0 0 / .32) 84%,rgb(0 0 0 / .07) 94%,transparent);
   -webkit-mask-image:var(--mmp-hero-bg-mask-layer,linear-gradient(#000,#000)),var(--mmp-rear-feather);
   mask-image:var(--mmp-hero-bg-mask-layer,linear-gradient(#000,#000)),var(--mmp-rear-feather);
@@ -259,7 +309,7 @@ html:not([data-poster-rear-extend-off]) .shell .accountMatch .stripe:has(.matchA
   mask-repeat:no-repeat;
   mask-position:center;
 }
-.shell .stripe [data-poster-copy-moved] {translate:var(--mmp-copy-x,0px) var(--mmp-copy-y,0px);}
+.shell .stripe [data-poster-copy-moved] {translate:var(--mmp-copy-x,0px) var(--mmp-copy-y,0px);transition-property:none;}
 .shell .stripe .statline>[data-poster-copy-moved] {justify-self:start;width:max-content;max-width:100%;}
 .shell .stripe:has(.statline>[data-poster-copy-moved]) .statline {z-index:3;}
 .shell .stripe .mapStripe:has(b[data-poster-copy-moved]) {overflow:visible;}
@@ -272,12 +322,20 @@ html:not([data-poster-rear-extend-off]) .shell .accountMatch .stripe:has(.matchA
 }
 
 /* Visibility preserves item geometry and the independent sibling layers. */
-html[data-poster-hidden~="poster"] .shell .stripe .matchHeroBackdrop {
+html:not([data-poster-profile-scope])[data-poster-hidden~="poster"] .shell .stripe .matchHeroBackdrop,
+html[data-poster-profile-scope][data-poster-hide-art-games~="lol"] .shell .accountMatch[data-game="lol"] .stripe .matchHeroBackdrop,
+html[data-poster-profile-scope][data-poster-hide-art-games~="val"] .shell .accountMatch[data-game="val"] .stripe .matchHeroBackdrop {
   background:none;pointer-events:none;
 }
-html[data-poster-hidden~="poster"] .shell .stripe .matchHeroBackdrop .matchHeroArt {background:none;}
-html[data-poster-hidden~="poster"] .shell .stripe .matchHeroArt>img,
-html[data-poster-hidden~="poster"] .shell .stripe .matchHeroAvatar {visibility:hidden!important;}
+html:not([data-poster-profile-scope])[data-poster-hidden~="poster"] .shell .stripe .matchHeroBackdrop .matchHeroArt,
+html[data-poster-profile-scope][data-poster-hide-art-games~="lol"] .shell .accountMatch[data-game="lol"] .stripe .matchHeroBackdrop .matchHeroArt,
+html[data-poster-profile-scope][data-poster-hide-art-games~="val"] .shell .accountMatch[data-game="val"] .stripe .matchHeroBackdrop .matchHeroArt {background:none;}
+html:not([data-poster-profile-scope])[data-poster-hidden~="poster"] .shell .stripe .matchHeroArt>img,
+html:not([data-poster-profile-scope])[data-poster-hidden~="poster"] .shell .stripe .matchHeroAvatar,
+html[data-poster-profile-scope][data-poster-hide-art-games~="lol"] .shell .accountMatch[data-game="lol"] .stripe .matchHeroArt>img,
+html[data-poster-profile-scope][data-poster-hide-art-games~="val"] .shell .accountMatch[data-game="val"] .stripe .matchHeroArt>img,
+html[data-poster-profile-scope][data-poster-hide-art-games~="lol"] .shell .accountMatch[data-game="lol"] .stripe .matchHeroAvatar,
+html[data-poster-profile-scope][data-poster-hide-art-games~="val"] .shell .accountMatch[data-game="val"] .stripe .matchHeroAvatar {visibility:hidden!important;}
 html[data-poster-hidden~="mapArt"] .shell .stripe .mapStripe {background:none;}
 html[data-poster-hidden~="mapArt"] .shell .stripe .matchStripeMapArt,
 html[data-poster-hidden~="mapArt"] .shell .stripe .mapStripe::after {visibility:hidden;}
@@ -287,7 +345,9 @@ html[data-poster-hidden~="time"] .shell .stripe [data-poster-copy="time"],
 html[data-poster-hidden~="map"] .shell .stripe [data-poster-copy="map"] {visibility:hidden!important;pointer-events:none!important;}
 
 .shell .stripe .posterAmbientDrag {display:none;}
-html[data-poster-drag-backdrop]:not([data-poster-art-backdrop="off"]) .shell:has(.posterEditingDock) .stripe .posterAmbientDrag {
+html:not([data-poster-profile-scope])[data-poster-drag-backdrop]:not([data-poster-art-backdrop="off"]) .shell:has(.posterEditingDock) .stripe .posterAmbientDrag,
+html[data-poster-profile-scope][data-poster-backdrop-games~="lol"][data-poster-drag-backdrop="lol"] .shell:has(.posterEditingDock) .accountMatch[data-game="lol"] .stripe .posterAmbientDrag,
+html[data-poster-profile-scope][data-poster-backdrop-games~="val"][data-poster-drag-backdrop="val"] .shell:has(.posterEditingDock) .accountMatch[data-game="val"] .stripe .posterAmbientDrag {
  display:grid;place-items:center;position:absolute;z-index:6;top:5px;left:5px;width:28px;height:23px;
  color:var(--ink);background:var(--panel);border:1px solid var(--accent);border-radius:4px;
  cursor:grab;touch-action:none;padding:0;
@@ -403,3 +463,134 @@ html[data-poster-drag-backdrop]:not([data-poster-art-backdrop="off"]) .shell:has
     height:22px;
   }
 }
+
+/* New default profiles share the current LoL text rails. Legacy custom placements
+   are deliberately kept in their original coordinate system. */
+html[data-poster-shared-text-rails] .shell .stage > main:has(.accountMatch) {
+  scrollbar-gutter: stable;
+}
+@container (width >= 1050px) {
+  html[data-poster-shared-text-rails] .shell .stripe .statline .heroInfo {
+    position: relative;
+    inset-inline-start: calc(-1 * var(--mmp-frame-w, 240px));
+    text-align: start;
+  }
+}
+/* Text-only map captions keep the same centered Y=0 baseline in both games. */
+
+
+/* Keep VAL key art on the same coordinate system as League when using the
+   shared poster editor. The old 47%-of-240px anchor put VAL's entire loaded
+   image left of its clip at the shipped -139% pan. Don't change the user's
+   pan, art dimensions, fade, or narrow-width avatar fallback. */
+.shell .accountMatch[data-game="val"] .stripe .matchHeroBackdrop .matchHeroArt >
+img:is([data-wide="true"],[data-full-pose="true"]) {
+  left:calc(492px + var(--mmp-x,-333.6px));
+  transform:translateX(-50%);
+}
+.shell .accountMatch[data-game="val"] .stripe .matchHeroBackdrop .matchHeroArt >
+img[data-wide="true"] {
+  /* Riot's landscape mastheads position the agent slightly right of center. */
+  transform:translateX(-58%);
+}
+.shell .accountMatch[data-game="val"] .stripe .matchHeroBackdrop .matchHeroArt >
+img[data-wide="true"]:is([src$="/Riot-hush.webp" i],[src*="/art/val-site-splash-hush?" i]) {
+  transform:translateX(-71%);
+}
+
+/* Like the League banner, let the painted VAL artwork extend past its layout
+   column. The original 240px crop is retained at the shipped composition and
+   dilates only by additional rightward pan, not by a window/column resize. */
+@container val-match-row (min-width: 1050px) {
+  .shell .accountMatch[data-game="val"] .stripe .matchHeroBackdrop:has(> .matchHeroArt > img[data-loaded="true"]:is([data-wide="true"],[data-full-pose="true"])) {
+    --mmp-val-right-travel: max(0px, calc(var(--mmp-x, -333.6px) + 333.6px));
+    overflow: visible;
+  }
+  .shell .accountMatch[data-game="val"] .stripe .matchHeroBackdrop .matchHeroArt:has(> img[data-loaded="true"]:is([data-wide="true"],[data-full-pose="true"])) {
+    inset-inline-end: auto;
+    width: calc(100% + var(--mmp-val-right-travel));
+    background-size: calc(100% - var(--mmp-val-right-travel)) 100%;
+    background-repeat: no-repeat;
+    mask-size: 100% 100%, 100% 100%;
+  }
+  /* Keep the original, unshifted ambient artwork anchored to the old column.
+     The independently positioned ambient layer already has its own viewport. */
+  .shell .accountMatch[data-game="val"] .stripe .matchHeroBackdrop .matchHeroArt:has(> img[data-loaded="true"]:is([data-wide="true"],[data-full-pose="true"]))::before {
+    inset-inline-end: calc(var(--mmp-val-right-travel) - 8px);
+  }
+}
+
+/* Give the VAL ambient art room to scale instead of zooming into a fixed
+   240px crop. Use row units (also from ::before) so the X/Y anchor, blur
+   source and original image box do not move when only their mask grows. */
+.shell .accountMatch[data-game="val"] .stripe {
+  --mmp-val-rear-zoom-surplus: max(0, calc(var(--mmp-hero-bg-zoom,1) - 1));
+  --mmp-val-rear-neutral-reveal: clamp(0, calc(var(--mmp-val-rear-zoom-surplus) * 4), 1);
+}
+html[data-poster-profile-scope][data-poster-backdrop-games~="val"]:not([data-poster-ambient-games~="val"])
+  .shell .accountMatch[data-game="val"] .stripe .matchHeroArt:has(> img[data-loaded="true"])::before {
+  opacity: calc(var(--mmp-hero-bg-alpha,.4) * (1 - var(--mmp-val-rear-neutral-reveal)));
+}
+/* A centered/otherwise unmoved background keeps its original 100% paint.
+   Above that it blends into the same zoom-aware drawing path as moved art. */
+html[data-poster-profile-scope][data-poster-backdrop-games~="val"]:not([data-poster-ambient-games~="val"])
+  .shell .accountMatch[data-game="val"] .stripe .matchAmbientPosition {
+  display: block;
+  position: absolute;
+  inset-block: 0;
+  z-index: 0;
+  --mmp-ambient-focus-y: var(--mmp-face-y,30%);
+  opacity: var(--mmp-val-rear-neutral-reveal);
+  mask-image: linear-gradient(90deg,transparent,#000 min(34px,18%),#000 max(calc(100% - 47px),77%),transparent);
+}
+html[data-poster-profile-scope][data-poster-backdrop-games~="val"]
+  .shell .accountMatch[data-game="val"] .stripe .matchAmbientPosition {
+  --mmp-val-rear-slot: min(240px,72cqw);
+  --mmp-val-rear-x: var(--mmp-ambient-x,0);
+  --mmp-val-rear-left: calc((100cqw - var(--mmp-val-rear-slot)) * max(0,var(--mmp-val-rear-x))
+    + var(--mmp-val-rear-slot) * .5 * min(0,var(--mmp-val-rear-x)));
+  --mmp-val-rear-radius: calc(var(--mmp-val-rear-zoom-surplus) *
+    max(var(--mmp-val-rear-slot),calc(var(--mmp-poster-image-height,145px) * var(--mmp-rear-aspect,1.7))) * .5);
+  --mmp-val-rear-pad-left: clamp(0px,var(--mmp-val-rear-radius),var(--mmp-val-rear-left));
+  --mmp-val-rear-pad-right: clamp(0px,var(--mmp-val-rear-radius),
+    calc(100cqw - var(--mmp-val-rear-left) - var(--mmp-val-rear-slot)));
+  left: calc(var(--mmp-val-rear-left) - var(--mmp-val-rear-pad-left));
+  width: calc(var(--mmp-val-rear-slot) + var(--mmp-val-rear-pad-left) + var(--mmp-val-rear-pad-right));
+}
+html[data-poster-profile-scope][data-poster-backdrop-games~="val"]
+  .shell .accountMatch[data-game="val"] .stripe .matchAmbientPosition::before {
+  inset-inline: calc(var(--mmp-val-rear-pad-left) - 8px) calc(var(--mmp-val-rear-pad-right) - 8px);
+}
+
+/* VAL transparent full-pose ambient: three copies of the existing PNG. */
+.shell .stripe .matchAmbientPosition[data-ambient-copies] { overflow:visible; }
+.shell .stripe .matchAmbientCopy { display:none; position:absolute; inset:-8px; pointer-events:none;
+  background-image:var(--mmp-hero-bg-source); background-repeat:no-repeat;
+  background-size:var(--mmp-rear-image-size,cover);
+  background-position:50% calc(var(--mmp-ambient-focus-y,30%) -
+    var(--mmp-ambient-focus-y,30%) * var(--mmp-ambient-y-up,0) +
+    (100% - var(--mmp-ambient-focus-y,30%)) * var(--mmp-ambient-y-down,0));
+  filter:blur(var(--mmp-hero-bg-blur,9px)) saturate(.88);
+  opacity:var(--mmp-hero-bg-alpha,.4);
+}
+html[data-poster-profile-scope][data-poster-ambient-copies-games~="val"]
+  .shell .accountMatch[data-game="val"] .stripe .matchAmbientPosition[data-ambient-copies]::before { display:none; }
+html[data-poster-profile-scope][data-poster-ambient-copies-games~="val"]
+  .shell .accountMatch[data-game="val"] .stripe .matchAmbientPosition[data-ambient-copies] .matchAmbientCopy { display:block; }
+html[data-poster-profile-scope][data-poster-ambient-copies-games~="val"]
+  .shell .accountMatch[data-game="val"] .stripe .matchAmbientPosition[data-ambient-copies] {
+  --mmp-copy-gap:calc(var(--mmp-ambient-copy-gap,22) * 1px);
+}
+html[data-poster-profile-scope][data-poster-ambient-copies-games~="val"]
+  .shell .accountMatch[data-game="val"] .stripe .matchAmbientCopy--left {
+  transform:translateX(calc(-100% - var(--mmp-copy-gap))) scaleX(-1);
+}
+html[data-poster-profile-scope][data-poster-ambient-copies-games~="val"]
+  .shell .accountMatch[data-game="val"] .stripe .matchAmbientCopy--center { transform:none; }
+html[data-poster-profile-scope][data-poster-ambient-copies-games~="val"]
+  .shell .accountMatch[data-game="val"] .stripe .matchAmbientCopy--right {
+  transform:translateX(calc(100% + var(--mmp-copy-gap))) scaleX(-1);
+}
+.shell .posterFadeControls { border:1px solid color-mix(in srgb,var(--theme-line) 55%,transparent); padding:6px 8px; display:grid; gap:2px; }
+.shell .posterFadeControls legend { color:var(--sub); font-size:11px; padding-inline:3px; }
+.shell .posterFadeControls select { width:100%; }

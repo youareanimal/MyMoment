@@ -1,5 +1,7 @@
+import { parseFontSettings, type FontSettings } from "./typography-model";
+
 export type AppearanceGame = "lol" | "val";
-export type Wallpaper = "off" | "builtin" | "personal";
+export type Wallpaper = "off" | "builtin" | "val-legacy" | "personal";
 // Write the new format separately so earlier builds can still open their original preferences.
 export const legacyAppearanceKey = "mymoment.desktop-appearance.v1";
 export const appearanceKey = "mymoment.desktop-appearance.v2";
@@ -11,6 +13,28 @@ export const matchSpotlightRange = [0, 200] as const;
 export const defaultMatchSpotlight = 184;
 export const matchSpotlightOpacityRange = [0, 100] as const;
 export const defaultMatchSpotlightOpacity = 35;
+export const gameTabSpotlightRange = [0, 200] as const;
+export const defaultGameTabSpotlight = defaultMatchSpotlight;
+export const gameTabSpotlightOpacityRange = [0, 100] as const;
+export const gameTabPressBoostBounds = [0, 100] as const;
+export const gameTabPressDefaults = { gameTabPressRangeBoost: 20, gameTabPressOpacityBoost: 20 } as const;
+export const gameTabBottomGlowRange = [0, 100] as const;
+export const gameTabBottomGlowDefaults = {
+  gameTabBottomGlowOpacity: 56,
+  gameTabBottomGlowWidth: 100,
+  gameTabBottomGlowHeight: 16,
+} as const;
+// Distinguish previously saved legacy palette edits using the defaults of that format.
+const legacyGameTabBottomGlowDefaults = {
+  gameTabBottomGlowOpacity: 100,
+  gameTabBottomGlowWidth: 80,
+  gameTabBottomGlowHeight: 65,
+} as const;
+export const gameTabBottomGlowKeys = [
+  "gameTabBottomGlowOpacity", "gameTabBottomGlowWidth", "gameTabBottomGlowHeight",
+] as const;
+export type GameTabBottomGlowKey = (typeof gameTabBottomGlowKeys)[number];
+export const defaultGameTabSpotlightOpacity = defaultMatchSpotlightOpacity;
 export const games = ["lol", "val"] as const;
 export const appearanceRanges = {
   // Retained in revision-5 JSON for older clients. It no longer paints panels here.
@@ -28,13 +52,21 @@ export const layoutRanges = {
 type NumberKey = keyof typeof appearanceRanges;
 export type AppearanceLayout = Record<keyof typeof layoutRanges, number> & {
   typography: "official" | "original";
+  chineseTypography?: "original" | "sourcehan";
+  fontSettings?: FontSettings;
   // Optional in revision 5; older appearance exports default to no item borders.
   itemBorders?: boolean;
   // One percentage of row width for both games; absent means the original default.
   matchSpotlight?: number;
   // 100 means the original softly lit highlight, not an opaque overlay.
   matchSpotlightOpacity?: number;
-};
+  // Shared top game button highlight, separate from recording strips.
+  gameTabSpotlight?: number;
+  gameTabSpotlightOpacity?: number;
+  // A separate shared range and strength for the button-centred pressed light.
+  gameTabPressRangeBoost?: number;
+  gameTabPressOpacityBoost?: number;
+} & Partial<Record<GameTabBottomGlowKey, number>>;
 export type AppearanceProfile = Record<NumberKey, number> & {
   accent: string;
   base: string;
@@ -57,8 +89,68 @@ const bounded = (x: unknown, [lo, hi]: readonly [number, number], fallback: numb
     ? Math.round(Math.min(hi, Math.max(lo, x))) : fallback;
 export const artworkFiles = {
   lol: "/default-art/lol-default.webp",
-  val: "/default-art/val-default.webp",
+  val: "/default-art/val-red-ribbon.png",
 } as const;
+
+function readBottomGlow(source: unknown): Partial<Record<GameTabBottomGlowKey, number>> {
+  const row = object(source);
+  const glow: Partial<Record<GameTabBottomGlowKey, number>> = {};
+  for (const key of gameTabBottomGlowKeys) {
+    const v = row?.[key];
+    if (typeof v === "number" && Number.isFinite(v))
+      glow[key] = bounded(v, gameTabBottomGlowRange, gameTabBottomGlowDefaults[key]);
+  }
+  return glow;
+}
+
+// The prior preview used absolute 100% range / 60% strength. Convert its
+// neutral values to +20%/+20%; keep an explicit off and the direction of edits.
+export function gameTabPressBoosts(source: unknown) {
+  const s = object(source);
+  const oldRange = s?.gameTabPressRange;
+  const oldStrength = s?.gameTabPressStrength;
+  const oldOff = oldRange === 0 || oldStrength === 0;
+  function fromLegacy(value: unknown, baseline: number, max: number) {
+    if (oldOff) return 0;
+    if (typeof value !== "number" || !Number.isFinite(value)) return 20;
+    const boost = value <= baseline ? value / baseline * 20 : 20 + (value - baseline) / (max - baseline) * 80;
+    return bounded(boost, gameTabPressBoostBounds, 20);
+  }
+  return {
+    gameTabPressRangeBoost: bounded(s?.gameTabPressRangeBoost, gameTabPressBoostBounds, fromLegacy(oldRange,100,200)),
+    gameTabPressOpacityBoost: bounded(s?.gameTabPressOpacityBoost, gameTabPressBoostBounds, fromLegacy(oldStrength,60,100)),
+  };
+}
+
+export function gameTabBottomGlow(layout: AppearanceLayout): Record<GameTabBottomGlowKey, number> {
+  return { ...gameTabBottomGlowDefaults, ...readBottomGlow(layout) };
+}
+
+function mergeLegacyBottomGlow(layout: AppearanceLayout, profiles: Record<AppearanceGame, unknown>, preferred: AppearanceGame) {
+  const selected = readBottomGlow(profiles[preferred]);
+  const alternate = readBottomGlow(profiles[preferred === "lol" ? "val" : "lol"]);
+  const has = (x: typeof selected) => gameTabBottomGlowKeys.some(key => x[key] !== undefined);
+  const tuned = (x: typeof selected) => gameTabBottomGlowKeys.some(key =>
+    x[key] !== undefined && x[key] !== legacyGameTabBottomGlowDefaults[key]);
+  const migrated = has(selected) || has(alternate);
+  if (!migrated) return { layout, migrated };
+  // Use the viewed palette if both were customized. If only one palette
+  // differs from the defaults, preserve that edit rather than resetting it.
+  const legacy = !has(selected) || (!tuned(selected) && tuned(alternate)) ? alternate : selected;
+  return { layout: { ...layout, ...legacy, ...readBottomGlow(layout) }, migrated };
+}
+
+// Vite can keep a mounted editor's in-memory state over a source update.
+export function migrateLiveBottomGlow(config: AppearanceConfig, preferred: AppearanceGame) {
+  const { layout, migrated } = mergeLegacyBottomGlow(config.layout, config.profiles, preferred);
+  if (!migrated) return { config, migrated };
+  const clean = (profile: AppearanceProfile): AppearanceProfile => {
+    const row = { ...profile } as AppearanceProfile & Partial<Record<GameTabBottomGlowKey, number>>;
+    for (const key of gameTabBottomGlowKeys) delete row[key];
+    return row;
+  };
+  return { config: { ...config, layout, profiles: { lol: clean(config.profiles.lol), val: clean(config.profiles.val) } }, migrated };
+}
 
 export function defaultAppearance(game: AppearanceGame): AppearanceProfile {
   return {
@@ -78,7 +170,7 @@ export function defaultPair(): AppearancePair {
 }
 
 export function defaultLayout(): AppearanceLayout {
-  return { typography: "official", font: 118, spacing: 100, itemBorders: true };
+  return { typography: "official", font: 118, spacing: 100, itemBorders: true, ...gameTabBottomGlowDefaults, ...gameTabPressDefaults };
 }
 
 export function defaultConfig(): AppearanceConfig {
@@ -110,15 +202,17 @@ function normalize(game: AppearanceGame, obj: Record<string, unknown>): Appearan
   if (isRasterData(obj.custom)) out.custom = obj.custom;
   if (obj.paper === "personal" && !out.custom)
     throw new Error("配置没有包含所选本地图。");
-  if (obj.paper === "off" || obj.paper === "personal") out.paper = obj.paper;
+  if (obj.paper === "off" || obj.paper === "personal" || (game === "val" && obj.paper === "val-legacy")) out.paper = obj.paper;
   return out;
 }
 
 function normalizeLayout(obj: Record<string, unknown>): AppearanceLayout {
   const defaults = defaultLayout();
-  const { matchSpotlight, matchSpotlightOpacity } = obj;
+  const { matchSpotlight, matchSpotlightOpacity, gameTabSpotlight, gameTabSpotlightOpacity } = obj;
+  const fontSettings = parseFontSettings(obj.fontSettings);
   return {
     typography: obj.typography === "original" ? "original" : defaults.typography,
+    chineseTypography: obj.chineseTypography === "sourcehan" ? "sourcehan" : "original",
     font: bounded(obj.font, layoutRanges.font, defaults.font),
     spacing: bounded(obj.spacing, layoutRanges.spacing, defaults.spacing),
     ...(typeof obj.itemBorders === "boolean" ? { itemBorders: obj.itemBorders } : {}),
@@ -126,11 +220,18 @@ function normalizeLayout(obj: Record<string, unknown>): AppearanceLayout {
       ? { matchSpotlight: bounded(matchSpotlight, matchSpotlightRange, defaultMatchSpotlight) } : {}),
     ...(typeof matchSpotlightOpacity === "number" && Number.isFinite(matchSpotlightOpacity)
       ? { matchSpotlightOpacity: bounded(matchSpotlightOpacity, matchSpotlightOpacityRange, defaultMatchSpotlightOpacity) } : {}),
+    ...(typeof gameTabSpotlight === "number" && Number.isFinite(gameTabSpotlight)
+      ? { gameTabSpotlight: bounded(gameTabSpotlight, gameTabSpotlightRange, defaultGameTabSpotlight) } : {}),
+    ...(typeof gameTabSpotlightOpacity === "number" && Number.isFinite(gameTabSpotlightOpacity)
+      ? { gameTabSpotlightOpacity: bounded(gameTabSpotlightOpacity, gameTabSpotlightOpacityRange, defaultGameTabSpotlightOpacity) } : {}),
+    ...gameTabPressBoosts(obj),
+    ...readBottomGlow(obj),
+    ...(fontSettings ? { fontSettings } : {}),
   };
 }
 
-export function parseAppearance(raw: string, legacyLayoutGame: AppearanceGame = "lol"):
-AppearanceConfig & { replacedLegacyWallpaper: boolean; migratedLayout: boolean } {
+export function parseAppearance(raw: string, legacyLayoutGame: AppearanceGame = "lol", glowGame = legacyLayoutGame):
+AppearanceConfig & { replacedLegacyWallpaper: boolean; migratedLayout: boolean; migratedBottomGlow: boolean } {
   if (raw.length > maxAppearanceBytes || new TextEncoder().encode(raw).length > maxAppearanceBytes)
     throw new Error("配置文件超过 2 MB。");
   const saved = object(JSON.parse(raw.replace(/^\uFEFF/, "")));
@@ -144,9 +245,11 @@ AppearanceConfig & { replacedLegacyWallpaper: boolean; migratedLayout: boolean }
   const migratedLayout = saved.revision !== appearanceRevision;
   const layout = migratedLayout ? (legacyLayoutGame === "val" ? val : lol) : object(saved.layout);
   if (!layout) throw new Error("配置缺少两款游戏共用的字体与间距。");
+  const glow = mergeLegacyBottomGlow(normalizeLayout(layout), { lol, val }, glowGame);
   return {
     profiles: { lol: normalize("lol", lol), val: normalize("val", val) },
-    layout: normalizeLayout(layout),
+    layout: glow.layout,
+    migratedBottomGlow: glow.migrated,
     // An optional shared field keeps revision-5 configurations compatible.
     panelBlur: bounded(saved.panelBlur, panelBlurRange, 0),
     migratedLayout,
@@ -161,5 +264,6 @@ export function serializeAppearance({profiles, layout, panelBlur}: AppearanceCon
 export function wallpaperSource(game: AppearanceGame, profile: AppearanceProfile): string {
   if (profile.paper === "off") return "";
   if (profile.paper === "personal") return profile.custom;
+  if (game === "val" && profile.paper === "val-legacy") return "/default-art/val-default.webp";
   return artworkFiles[game];
 }

@@ -24,6 +24,7 @@ export type Video = {
   tags: string[];
   alias: string;
   displayName?: string;
+  verifiedRiotId?: string;
   time?: number;
   hero?: string;
   historical?: boolean;
@@ -119,10 +120,17 @@ export function clock(ms: number) {
 export const stamp = (v: Video) => v.time || v.mtime;
 export const date = (v: Video) =>
   new Date(stamp(v)).toLocaleString("sv-SE").slice(0, 16);
-export const account = (v: Video) =>
+const baseAccount = (v: Video) =>
   v.alias ||
   v.displayName ||
   (v.account ? "账号 · " + v.account.slice(-6).toUpperCase() : "未识别账号");
+export const account = (v: Video) => {
+  const verified = v.verifiedRiotId;
+  return v.game === "lol" && v.account && typeof verified === "string" &&
+    /^[^#\p{Cc}\p{Cf}]{1,48}#[0-9]{5}$/u.test(verified)
+    ? verified
+    : baseAccount(v);
+};
 export const status = (v: Video) =>
   !v.online
     ? "已离线"
@@ -203,6 +211,7 @@ export function testFilter(v: Video, f: Filters, search: string) {
     games[v.game],
     v.game,
     v.account,
+    baseAccount(v),
     account(v),
     v.match,
     v.path,

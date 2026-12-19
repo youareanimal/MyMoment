@@ -1,0 +1,100 @@
+/* The crossfade lives behind the panels. Neither the shell, the scroll viewport,
+   nor the match-card parents are faded or captured, so their real blur stays live. */
+.mm-live-fade-backdrop, .mm-live-fade-photo {
+  position: absolute;
+  inset: 0;
+  display: block;
+  pointer-events: none;
+}
+.mm-live-fade-backdrop { z-index: -1; }
+:root[data-mm-game-crossfade] .shell > .workspace > .stage > main { overflow-anchor: none; }
+
+/* Hover and held/selected light belong to the live top tabs, independently of the page transition. */
+.shell .gameTabs > button[data-game-tab="lol"] { --mm-control-spotlight-rgb: var(--mm-lol-tab-rgb, 210 174 114); }
+.shell .gameTabs > button[data-game-tab="val"] { --mm-control-spotlight-rgb: var(--mm-val-tab-rgb, 240 77 97); }
+.shell .gameTabs > button[data-game-tab] { --mm-control-spotlight-soft: color-mix(in srgb, rgb(var(--mm-control-spotlight-rgb)) 64%, white); }
+html:not([data-motion-comparison]) .shell[data-theme] > .workspace > header .gameTabs > button[data-game-tab]::before {
+  opacity: 0;
+}
+.mm-top-game-spotlight-crop {
+  position: absolute;
+  display: block;
+  inset: 0;
+  overflow: hidden;
+  z-index: -1;
+  pointer-events: none;
+}
+html[data-motion-comparison] .mm-top-game-spotlight-crop { display: none; }
+.mm-top-game-spotlight {
+  position: absolute;
+  display: block;
+  left: var(--mm-game-tab-light-x, 50%);
+  top: var(--mm-game-tab-light-y, 50%);
+  width: var(--mm-game-tab-glow-width, 184%);
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  mix-blend-mode: screen;
+  opacity: calc(var(--mm-game-tab-glow-alpha, .35) * var(--mm-top-game-level, 0));
+  transition: opacity var(--mm-control-spotlight-exit, 380ms) var(--mm-control-spotlight-ease, ease-out);
+}
+.shell .gameTabs > button[data-game-tab][data-tab-light-pointer] { --mm-top-game-level: 1; }
+.shell .gameTabs > button[data-game-tab][data-tab-light-pointer]:not([data-tab-light-exiting]) .mm-top-game-spotlight {
+  transition-duration: var(--mm-control-spotlight-enter, 240ms);
+}
+.shell .gameTabs > button[data-game-tab][data-tab-light-exiting] .mm-top-game-spotlight {
+  --mm-top-game-level: 0;
+  transition-duration: var(--mm-control-spotlight-exit, 380ms);
+}
+@media (prefers-reduced-motion: reduce) {
+  .shell .gameTabs > button[data-game-tab] .mm-top-game-spotlight { transition: none !important; }
+}
+@media (forced-colors: active) {
+  .mm-top-game-spotlight-crop { display: none; }
+}
+
+/* Mark the selected game without lighting the button background at rest. */
+.shell .gameTabs > button[data-game-tab] > .mm-top-game-label {
+  transition: color 190ms ease-out, text-shadow 190ms ease-out;
+}
+.shell .gameTabs > button[data-game-tab] > :is(img, .glyph) {
+  transition: filter 240ms ease-out;
+}
+@media (forced-colors: none) {
+  .shell .gameTabs > button[data-game-tab][aria-pressed="true"] > .mm-top-game-label {
+    text-shadow: 0 0 8px rgb(var(--mm-control-spotlight-rgb) / .64);
+  }
+  .shell .gameTabs > button[data-game-tab][aria-pressed="true"] > :is(img, .glyph) {
+    filter: drop-shadow(0 0 4px rgb(var(--mm-control-spotlight-rgb) / .77));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .shell .gameTabs > button[data-game-tab] > :is(.mm-top-game-label, img, .glyph) { transition: none !important; }
+}
+/* Keep label feedback independent of the pointer light and logo. */
+@media (forced-colors: none) {
+  .shell .gameTabs > button[data-game-tab]:active > .mm-top-game-label {
+    color: color-mix(in srgb, var(--ink, #f3e7d0) 62%, white);
+    text-shadow: 0 0 8px rgb(var(--mm-control-spotlight-rgb) / .78);
+    transition-duration: 85ms;
+    transition-timing-function: cubic-bezier(.17,.72,.28,1);
+  }
+  .shell .gameTabs > button[data-game-tab]:active:not([data-tab-press-circle]) > :is(img, .glyph) {
+    filter: drop-shadow(0 0 6px rgb(var(--mm-control-spotlight-rgb) / .96)) brightness(1.15);
+    transition-duration: 0ms;
+  }
+}
+
+/* Width and opacity interpolate on the same pointer-following hover layer.
+   Do not transition the pointer coordinates; there is no second light to stack. */
+.shell .gameTabs > button[data-game-tab]:is([data-tab-press-circle="on"],[data-tab-press-circle="returning"]) .mm-top-game-spotlight {
+  transition-property: opacity, width;
+}
+.shell .gameTabs > button[data-game-tab][data-tab-press-circle="returning"][data-tab-light-pointer] .mm-top-game-spotlight {
+  transition-duration: 210ms;
+}
+.shell .gameTabs > button[data-game-tab][data-tab-press-circle="on"][data-tab-light-pointer] .mm-top-game-spotlight {
+  width: calc(var(--mm-game-tab-glow-width,184%) * var(--mm-tab-press-width-multiplier,1.2));
+  opacity: calc(var(--mm-game-tab-glow-alpha,.35) * var(--mm-tab-press-opacity-multiplier,1.2));
+  transition-duration: 120ms;
+}
