@@ -1,0 +1,43 @@
+.mm-appearance-grid .mm-tab-glow-settings-button {
+  align-self: flex-start;
+  gap: 6px;
+}
+
+.mm-tab-glow-popover {
+  position: fixed;
+  z-index: 240;
+  box-sizing: border-box;
+  width: min(282px, calc(100vw - 16px));
+  padding: 12px 14px;
+  overflow: auto;
+  color: var(--ink, #e7edf2);
+  border: 1px solid var(--theme-line, #8090a622);
+  background: transparent;
+  backdrop-filter: var(--menu-glass, blur(20px) brightness(.64));
+  -webkit-backdrop-filter: var(--menu-glass, blur(20px) brightness(.64));
+  text-shadow: 0 1px 2px #000b;
+}
+.mm-tab-glow-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.mm-tab-glow-popover h2 { margin: 0; font-size: 14px; }
+.mm-tab-glow-popover p { margin: 0 0 7px; color: var(--sub, #c6cdd5); font-size: 11px; }
+.mm-tab-glow-popover-head button {
+  display: grid; place-items: center;
+  width: 27px; height: 27px; padding: 0;
+  border: 0; background: transparent; color: inherit; cursor: pointer;
+}
+.mm-tab-glow-popover :is(button,input):focus-visible { outline: 1px solid var(--focus, #b6d4ff); outline-offset: 2px; }
+.mm-tab-glow-popover .mm-appearance-row { display: grid; gap: 3px; margin-block-start: 6px; }
+.mm-tab-glow-popover .mm-appearance-row label { display: flex; justify-content: space-between; gap: 5px; font-size: 12px; }
+.mm-tab-glow-popover .mm-appearance-row output { color: var(--soft, #ece3c8); font-variant-numeric: tabular-nums; }
+.mm-tab-glow-popover input[type="range"] { display: block; width: 100%; margin: 3px 0; accent-color: var(--accent, #d2ae72); }
+@supports not (backdrop-filter: blur(1px)) {
+  .mm-tab-glow-popover { background: var(--base, #101920); }
+}
+@media (forced-colors: active) {
+  .mm-tab-glow-popover { color: CanvasText; background: Canvas; border-color: CanvasText; }
+}

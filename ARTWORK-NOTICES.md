@@ -18,5 +18,3 @@
 - 无畏契约：[Riot 公共素材目录](https://developer.riotgames.com/docs/valorant#public-content-catalog)。目前使用官方文档所链接的 08.09 目录，按图下载对应的 ZIP 字节区段，不下载整包；只索引该版本提供的图片。`scripts/index-valorant-art.py` 用来在发布前更新索引。
 
 发出的请求不含游戏账号、录像信息或本地文件路径。下载成功的图片仅缓存在本机。没有资源、网络失败或者启用了仅本地模式且没有缓存时，保持占位显示。缓存和用户提供的素材不会进入公开发行包。
-
-- 地图模式徽标：召唤师峡谷及大乱斗的原始客户端徽标来自 [CommunityDragon 镜像](https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/content/src/leagueclient/gamemodeassets/)，版权归 Riot Games。徽标不随公开便携包分发；桌面端沿用本地素材缓存，仅缓存未命中且允许联网时请求，浏览器预览在允许联网时可直接加载。

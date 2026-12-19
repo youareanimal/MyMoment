@@ -159,3 +159,14 @@ function fetchArtwork(game: Game, hero?: string, map?: string, heroEn?: string) 
     splash: url(code ? "lol-splash-" + code : undefined),
   };
 }
+
+// Swap artwork only in match banners of the private, real-library preview.
+// The normal web build, video preview and desktop routes keep their own existing art.
+export function matchBannerArtwork(...args: Parameters<typeof matchArtwork>) {
+  const result = matchArtwork(...args);
+  if (args[0] !== "val" || !result.splash || typeof window === "undefined"
+      || window.location.origin !== "http://127.0.0.1:43139"
+      || !("__mymomentPreview" in window)) return result;
+  const original = /^\/game-art\/val\/match-splash\/(Riot-[a-z0-9-]{1,24}\.webp)$/.exec(result.splash);
+  return original ? { ...result, splash: "/__val-portrait/" + original[1] } : result;
+}
