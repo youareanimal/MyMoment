@@ -29,6 +29,7 @@ export default defineConfig(({ mode }) => ({
     tailwindcss(),
     ...(mode === "public-release" ? [publicReleaseArtwork()] : []),
   ],
-  publicDir: mode === "public-release" ? false : "public",
+  publicDir: "public",
   clearScreen: false,
 }));
+
