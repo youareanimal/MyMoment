@@ -79,6 +79,10 @@
 .shell .stripe .matchHeroBackdrop[data-no-poster="true"] .matchHeroAvatar {display:grid;}
 /* Allow two lines (including in compact mode) without changing the header
    height. The title attribute still exposes exceptionally long names. */
+.shell .stripe .statline .heroInfo {
+  justify-items: start;
+  text-align: start;
+}
 .shell .stripe .statline .heroInfo > strong {
   display:-webkit-box;
   -webkit-box-orient:vertical;

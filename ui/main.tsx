@@ -20,7 +20,6 @@ import {
   HardDrive,
   Heart,
   LayoutGrid,
-  Map as MapIcon,
   Image,
   Palette,
   LoaderCircle,
@@ -79,6 +78,7 @@ import {
   Player,
 } from "./components";
 import { artworkFailed, localOnlyArtwork, matchArtwork, setLocalOnlyArtwork, useArtworkEpoch } from "./game-art";
+import { lolBadgeUrl } from "./online-art";
 import { RecordingSettings } from "./recording-settings";
 import { UpdatePanel } from "./update-panel";
 import "./style.css";
@@ -322,6 +322,12 @@ function MatchSection({
   const mapBadge=game==="lol"?(riftBadge?"summoners-rift.png":aramBadge?"aram.png":undefined):undefined;
   const hasConcreteMap = !!mapKey && !/^(?:未知|未确认|未识别|未知地图|地图(?:未知|未确认|未识别|未记录)|unknown(?:map)?|mapunknown|unconfirmed|unidentified|na)$/.test(mapKey);
   const mapUnknown = game === "lol" && !!identity && !hasConcreteMap;
+  const badgeEpoch = useArtworkEpoch();
+  const desktopBadge = "__TAURI_INTERNALS__" in window && !("__mymomentPreview" in window);
+  const remoteBadge = mapBadge && lolBadgeUrl(mapBadge, badgeEpoch, localOnlyArtwork(), desktopBadge);
+  const badgeSrc = mapBadge && (import.meta.env.MODE === "public-release"
+    ? remoteBadge
+    : import.meta.env.BASE_URL + "game-art/lol/mode-badges/" + mapBadge);
   const aramIconOnly = mapBadge === "aram.png" && !hasConcreteMap;
   const mapLabel = aramIconOnly ? "" : mapUnknown ? "地图未识别" : details?.map ?? "";
   const heading = details?.heroLabel || details?.hero || (identity ? "已关联对局" : "未关联对局");
@@ -427,8 +433,13 @@ function MatchSection({
         </div>
         <div className="mapStripe" data-map-unknown={mapUnknown||undefined}>
           {!aramIconOnly && backdrop && <div className="matchStripeMapArt"><Art src={backdrop} /></div>}
-          <b data-poster-copy="map" title={aramIconOnly ? undefined : mapUnknown ? "当前录像资料没有记录具体地图" : details?.map}>
-            {mapBadge&&(import.meta.env.MODE === "public-release" ? <MapIcon className="matchMapBadge" role="img" aria-label={riftBadge?"召唤师峡谷":"大乱斗"} /> : <img className="matchMapBadge" src={"/game-art/lol/mode-badges/"+mapBadge} alt={riftBadge?"召唤师峡谷图标":"大乱斗模式图标"} loading="lazy" />)}
+          <b data-poster-copy="map" aria-label={aramIconOnly ? "大乱斗" : undefined} title={aramIconOnly ? "大乱斗" : mapUnknown ? "当前录像资料没有记录具体地图" : details?.map}>
+            {badgeSrc && <img key={badgeSrc} className="matchMapBadge" src={badgeSrc} alt={riftBadge ? "召唤师峡谷" : "大乱斗"} loading="lazy" onError={(event) => {
+              const image = event.currentTarget;
+              if (remoteBadge && image.src !== remoteBadge) { image.src = remoteBadge; return; }
+              image.style.display = "none";
+              artworkFailed(image.src);
+            }} />}
             {mapLabel && <span className="matchMapName">{mapLabel}</span>}
           </b>
         </div>
