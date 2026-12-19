@@ -12,7 +12,7 @@ type Index = {
   splash?: Record<string, string>;
 };
 
-const manifests: Record<string, Index> = import.meta.env.MODE === "public-release" ? {} : import.meta.glob<Index>("./*-art.json", {
+const manifests: Record<string, Index> = import.meta.glob<Index>("./*-art.json", {
   eager: true,
   import: "default",
 });
@@ -170,3 +170,4 @@ export function matchBannerArtwork(...args: Parameters<typeof matchArtwork>) {
   const original = /^\/game-art\/val\/match-splash\/(Riot-[a-z0-9-]{1,24}\.webp)$/.exec(result.splash);
   return original ? { ...result, splash: "/__val-portrait/" + original[1] } : result;
 }
+
