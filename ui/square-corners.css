@@ -1,0 +1,10 @@
+/*
+ * MyMoment uses a square visual language across every surface, including
+ * buttons, cards, dialogs, badges, avatars, scrollbar thumbs and decorative
+ * dots. Keep this import last so it also covers component and utility styles.
+ */
+*,
+*::before,
+*::after {
+  border-radius: 0 !important;
+}

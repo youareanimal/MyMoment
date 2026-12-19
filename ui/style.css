@@ -46,29 +46,45 @@ svg {
   stroke-width: 1.8;
   flex-shrink: 0;
 }
-.windowChrome {
-  position: fixed;
-  inset: 0 0 auto 0;
-  z-index: 100;
-  height: 34px;
-  display: flex;
-  align-items: center;
-  background: #171c25;
-  color: #dce4ef;
-  user-select: none;
-}
-.windowChromeTitle { flex: 1; padding-left: 14px; font-size: 12px; letter-spacing: .01em; }
-.windowChromeActions { height: 100%; display: flex; }
-.windowChromeActions button { width: 46px; height: 100%; border: 0; background: transparent; color: #c9d1dc; display: grid; place-items: center; }
-.windowChromeActions button:hover { background: #2a3340; }
-.windowChromeActions button:last-child:hover { background: #c83f4b; color: white; }
-.windowChromeActions svg { width: 14px; height: 14px; stroke-width: 1.7; }
 .shell {
-  height: calc(100vh - 34px);
-  margin-top: 34px;
+  height: 100vh;
   display: grid;
   grid-template-columns: 208px minmax(0, 1fr);
   user-select: none;
+}
+.shell > .workspace > header { cursor: default; }
+.windowControls {
+  align-self: stretch;
+  display: flex;
+  flex: none;
+  margin-left: auto;
+  margin-right: calc(var(--gut, 0px) * -1);
+}
+.shell > .workspace > header .windowControls button {
+  width: 46px;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: var(--sub, #c9d1dc);
+  background: transparent !important;
+  display: grid;
+  place-items: center;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+.shell > .workspace > header .windowControls button:hover {
+  color: var(--ink, #fff);
+  background: rgb(255 255 255 / .09) !important;
+}
+.shell > .workspace > header .windowControls button:last-child:hover {
+  color: #fff;
+  background: #d33f4d !important;
+}
+.shell > .workspace > header .windowControls svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 1.7;
 }
 aside {
   background: #13151b;
@@ -1114,8 +1130,8 @@ footer {
   min-height: 260px;
 }
 .viewer:fullscreen {
-  height: calc(100vh - 34px);
-  margin-top: 34px;
+  height: 100vh;
+  margin-top: 0;
   width: 100vw;
 }
 .viewer video,
@@ -1242,24 +1258,7 @@ footer {
   }
 }
 @media (max-width: 1130px) {
-  .windowChrome {
-  position: fixed;
-  inset: 0 0 auto 0;
-  z-index: 100;
-  height: 34px;
-  display: flex;
-  align-items: center;
-  background: #171c25;
-  color: #dce4ef;
-  user-select: none;
-}
-.windowChromeTitle { flex: 1; padding-left: 14px; font-size: 12px; letter-spacing: .01em; }
-.windowChromeActions { height: 100%; display: flex; }
-.windowChromeActions button { width: 46px; height: 100%; border: 0; background: transparent; color: #c9d1dc; display: grid; place-items: center; }
-.windowChromeActions button:hover { background: #2a3340; }
-.windowChromeActions button:last-child:hover { background: #c83f4b; color: white; }
-.windowChromeActions svg { width: 14px; height: 14px; stroke-width: 1.7; }
-.shell {
+  .shell {
     grid-template-columns: 180px minmax(0, 1fr);
   }
   aside {
@@ -1293,24 +1292,7 @@ footer {
   }
 }
 @media (min-width: 1600px) {
-  .windowChrome {
-  position: fixed;
-  inset: 0 0 auto 0;
-  z-index: 100;
-  height: 34px;
-  display: flex;
-  align-items: center;
-  background: #171c25;
-  color: #dce4ef;
-  user-select: none;
-}
-.windowChromeTitle { flex: 1; padding-left: 14px; font-size: 12px; letter-spacing: .01em; }
-.windowChromeActions { height: 100%; display: flex; }
-.windowChromeActions button { width: 46px; height: 100%; border: 0; background: transparent; color: #c9d1dc; display: grid; place-items: center; }
-.windowChromeActions button:hover { background: #2a3340; }
-.windowChromeActions button:last-child:hover { background: #c83f4b; color: white; }
-.windowChromeActions svg { width: 14px; height: 14px; stroke-width: 1.7; }
-.shell {
+  .shell {
     grid-template-columns: 226px minmax(0, 1fr);
   }
   .cards {

@@ -50,7 +50,8 @@ export function SidebarRail({ children }: { children: ReactNode }) {
     catch { /* The rail can still be used for this session. */ }
   }
   return <RailContext.Provider value={{ target, collapsed, toggle }}>
-    <aside id={target} className="mm-sidebar-rail" aria-label="左侧栏" data-sidebar-collapsed={collapsed} data-sidebar-motion={motion}>
+    <aside id={target} className="mm-sidebar-rail" aria-label="左侧栏"
+      data-sidebar-collapsed={collapsed} data-sidebar-motion={motion} data-tauri-drag-region="deep">
       {children}
     </aside>
   </RailContext.Provider>;

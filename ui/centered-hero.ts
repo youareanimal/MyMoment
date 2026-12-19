@@ -35,7 +35,9 @@ function consensus<T>(items:readonly Video[],select:(v:Video)=>T|undefined):T|un
 
 function privateSkinAsset(value:unknown,id:number,championBase:number,artBase:boolean,portrait:boolean){
   if(typeof value!=="string")return;
-  const match=/^\/__real\/lol-skin\/([1-9]\d{0,7})(-portrait)?\.jpg$/.exec(value);
+  const match=
+    /^\/__real\/lol-skin\/([1-9]\d{0,7})(-portrait)?\.jpg$/.exec(value) ??
+    /^http:\/\/moment\.localhost\/art\/lol-skin-([1-9]\d{0,7})(-portrait)?(?:\?v=\d+)?$/.exec(value);
   if(!match||match[0]!==value||Boolean(match[2])!==portrait)return;
   const imageId=Number(match[1]);
   // A separately verified chroma base image can have the parent skin's number.

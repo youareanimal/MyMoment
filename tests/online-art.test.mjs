@@ -36,6 +36,25 @@ test("local-only mode still requests cached images but never passes a third-part
     "http://moment.localhost/art/lol-portrait-Syndra?v=3&local=1");
   assert.equal(artworkUrl("lol-splash-Syndra", 0, false),
     "http://moment.localhost/art/lol-splash-Syndra?v=0");
-  for (const key of ["https://example.org/img", "../library.db", "val-map-a", "lol-map-11?x=1", "lol-portrait-Champion%20Name"])
+  assert.equal(artworkUrl("lol-skin-134006", 0, false),
+    "http://moment.localhost/art/lol-skin-134006?v=0");
+  for (const key of ["https://example.org/img", "../library.db", "val-map-a", "lol-map-11?x=1", "lol-portrait-Champion%20Name", "lol-skin-0", "lol-skin-0134006"])
     assert.equal(artworkUrl(key, 0, false), undefined);
+});
+
+test("embedded window controls keep their required Tauri permissions", () => {
+  const capability = JSON.parse(readFileSync(new URL("../capabilities/main.json", import.meta.url)));
+  assert.deepEqual(capability.windows, ["main"]);
+  for (const permission of [
+    "core:window:allow-start-dragging",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-close",
+  ]) assert.ok(capability.permissions.includes(permission), permission);
+
+  const app = readFileSync(new URL("../ui/main.tsx", import.meta.url), "utf8");
+  const rail = readFileSync(new URL("../ui/sidebar-rail.tsx", import.meta.url), "utf8");
+  assert.match(app, /<header data-tauri-drag-region="deep">/);
+  assert.match(app, /className="windowControls"[^>]+data-tauri-drag-region="false"/);
+  assert.match(rail, /data-tauri-drag-region="deep"/);
 });

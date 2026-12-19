@@ -152,6 +152,27 @@ test("real equipped LoL skin uses a same-origin verified artwork path and origin
   assert.equal(matchLoLSkin([{...real,skinId:134000}],"Syndra"),undefined);
 });
 
+test("desktop skin artwork uses the native artwork route and accepts square corners globally",()=>{
+  const desktop={game:"lol",match:"actual-match",hash:"actual-hash",skinId:134006,
+    skinBanner:"http://moment.localhost/art/lol-skin-134006?v=0"};
+  const art=centeredHero([desktop],"Syndra");
+  assert.equal(centerPath(art),desktop.skinBanner);
+  assert.equal(art.skinId,134006);
+  for(const path of [
+    "http://moment.localhost/art/lol-skin-134006?v=0&wrong=1",
+    "http://moment.localhost/art/lol-skin-134007?v=0",
+    "http://moment.localhost/art/lol-skin-134006?local=1",
+  ]){
+    assert.equal(centerPath(centeredHero([{...desktop,skinBanner:path}],"Syndra")),
+      "/game-art/lol/centered/134000.jpg",path);
+  }
+  const css=readFileSync(new URL("../ui/square-corners.css",import.meta.url),"utf8");
+  assert.match(css,/\*,\s*\*::before,\s*\*::after\s*\{\s*border-radius:\s*0\s*!important;/s);
+  const main=readFileSync(new URL("../ui/main.tsx",import.meta.url),"utf8");
+  const imports=[...main.matchAll(/^import\s+"(\.\/[^"]+\.css)";$/gm)].map(m=>m[1]);
+  assert.equal(imports.at(-1),"./square-corners.css");
+});
+
 test("chroma uses only the verified same champion's parent skin artwork and keeps played ID",()=>{
   const chroma={game:"lol",skinId:777044,skinArtBase:true,skinName:"墨之影武者 永恩 灵墨刻影",
     skinBanner:"/__real/lol-skin/777035.jpg",skinPortrait:"/__real/lol-skin/777035-portrait.jpg"};
