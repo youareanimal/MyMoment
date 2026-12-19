@@ -86,20 +86,37 @@ html[data-appearance-item-borders="on"] .shell .accountMatch { --mm-item-border:
   background:#ffffff0c;
 }
 
-/* Press feedback ends on pointer release; it never becomes the selected fill. */
-.shell > aside .nav:is(:hover,[aria-current="page"]):active,
-.shell > aside .asideFoot .usageBar:is(:hover,[aria-current="page"]):active {
-  background:rgb(0 0 0 / .10);
-  color:var(--accent);
-  transition-duration:0s;
+/* Only a small tint behind sidebar text during press. Keep the current
+   backdrop when clicked, so the tint is the sole active-state treatment. */
+.shell > aside :is(button.nav, .asideFoot button.usageBar) {
+  position: relative;
+  isolation: isolate;
+  --control-glass-press: var(--control-glass);
 }
-
-/* Press tint follows the game theme without changing the ring's data colors. */
-.shell > aside :is(.nav,.usageBar):active :is(.usageBarHeading,.usageBarTotal,small) {
-  color:inherit;
+.shell > aside :is(button.nav, .asideFoot button.usageBar):is(:hover,:focus-visible) {
+  --control-glass-press: var(--control-glass-hover);
 }
-.shell > aside .nav:active > svg { color:inherit; stroke:currentColor; }
-.shell > aside .usageBar:active .usageBarSegment { filter:brightness(1.16); transition-duration:0s; }
+.shell > aside :is(button.nav, .asideFoot button.usageBar)::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  display: block;
+  border-radius: inherit;
+  pointer-events: none;
+  background: rgb(var(--mm-accent-rgb,210 174 114) / .13);
+  opacity: 0;
+  transition: opacity 155ms ease-out;
+}
+@media (forced-colors: none) {
+  .shell > aside :is(button.nav, .asideFoot button.usageBar):not(:disabled):active::before {
+    opacity: 1;
+    transition-duration: 66ms;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .shell > aside :is(button.nav, .asideFoot button.usageBar)::before { transition: none; }
+}
 
 /* Top game tabs use a contained rectangular glow, without the old skewed tile or underline. */
 .shell > .workspace > header .gameTabs {
@@ -130,16 +147,18 @@ html[data-appearance-item-borders="on"] .shell .accountMatch { --mm-item-border:
   background:radial-gradient(ellipse closest-side at center,rgb(var(--rgb) / .29) 0%,rgb(var(--rgb) / .18) 35%,rgb(var(--rgb) / .06) 70%,transparent 100%);
 }
 
-/* Expanded recordings are thumbnails: do not stretch a lone clip across a wide match row. */
-.shell .accountMatch .cards > .card {
-  width:100%;
-  max-width:260px;
-  justify-self:start;
+/* Match clips are 1.5 times the banner height; fit fewer columns on narrow panes. */
+.shell .accountMatch .matchClipRegion .cards {
+  --mm-clip-height: calc(var(--mm-match-banner-height, 102px) * 1.5);
+  --mm-clip-width: calc(var(--mm-clip-height) * 16 / 9 + 2px);
+  grid-template-columns: repeat(auto-fill, min(100%, var(--mm-clip-width)));
 }
-@media (min-width:1750px) {
-  .shell .accountMatch .cards {
-    grid-template-columns:repeat(auto-fill,minmax(190px,1fr));
-  }
+.shell .accountMatch .matchClipRegion .cards > .card {
+  width: 100%;
+  min-width: 0;
+}
+.shell .accountMatch .matchClipRegion .cards > .card .frame {
+  height: var(--mm-clip-height);
 }
 
 /* Library controls share the same flat frosted treatment. */
@@ -251,6 +270,21 @@ html[data-appearance-item-borders="on"] .shell .accountMatch { --mm-item-border:
   backdrop-filter:none !important;
 }
 
+/* Identical falloff and timing for the recording-strip and top-button spotlights. */
+:root {
+  --mm-control-spotlight-enter: 240ms;
+  --mm-control-spotlight-exit: 380ms;
+  --mm-control-spotlight-ease: ease-out;
+}
+.shell :is(.matchPointerGlow, .mm-top-game-spotlight) {
+  background:radial-gradient(circle closest-side,
+    rgb(255 255 255 / .15) 0%,
+    color-mix(in srgb,var(--mm-control-spotlight-soft,var(--soft)) 12%,transparent) 24%,
+    rgb(var(--mm-control-spotlight-rgb,var(--rgb)) / .075) 49%,
+    rgb(var(--mm-control-spotlight-rgb,var(--rgb)) / .025) 82%,
+    transparent 100%);
+}
+
 /* Draw a local highlight above the art, without filtering it or intercepting clicks. */
 .shell .stripe > .matchPointerGlow { display:none; pointer-events:none; }
 @media (any-hover:hover) and (forced-colors:none) {
@@ -265,18 +299,13 @@ html[data-appearance-item-borders="on"] .shell .accountMatch { --mm-item-border:
     width:var(--mm-match-spotlight-width,70%);
     aspect-ratio:1;
     mix-blend-mode:screen;
-    background:radial-gradient(circle closest-side,
-      rgb(255 255 255 / .15) 0%,
-      color-mix(in srgb,var(--soft) 12%,transparent) 24%,
-      rgb(var(--rgb) / .075) 49%,
-      rgb(var(--rgb) / .025) 82%,
-      transparent 100%);
-    transition:opacity 380ms ease-out, visibility 0s linear 380ms;
+    transition:opacity var(--mm-control-spotlight-exit) var(--mm-control-spotlight-ease),
+      visibility 0s linear var(--mm-control-spotlight-exit);
   }
   html:not([data-appearance-match-spotlight="off"],[data-match-spotlight-inert]) .shell .stripe:hover > .matchPointerGlow[data-active] {
     visibility:visible;
     opacity:var(--mm-match-spotlight-alpha,1);
-    transition:opacity 240ms ease-out;
+    transition:opacity var(--mm-control-spotlight-enter) var(--mm-control-spotlight-ease);
   }
 }
 @media (prefers-reduced-motion:reduce) {
@@ -344,6 +373,22 @@ html[data-appearance-item-borders="on"] .shell .accountMatch { --mm-item-border:
   box-shadow:none;
 }
 .shell .toolbar .seg { gap:6px; padding:0; flex-wrap:wrap; }
+.shell .toolbar .gameFilterSegments > button {
+  display:grid;
+  place-items:center;
+  flex:0 0 49px;
+  box-sizing:border-box;
+  inline-size:49px;
+  block-size:32px;
+  padding:0;
+  line-height:1;
+}
+.shell .toolbar .gameFilterSegments > button > .glyph { display:inline-flex; }
+.shell .toolbar .gameFilterSegments > button > .gameFilterLabel {
+  line-height:1;
+  white-space:nowrap;
+  transform:translateY(1px);
+}
 .shell .bulk {
   -webkit-backdrop-filter:var(--control-glass);
   backdrop-filter:var(--control-glass);
@@ -363,4 +408,138 @@ html[data-appearance-item-borders="on"] .shell .accountMatch { --mm-item-border:
 :is(.shell,.modal) .button:is(.standard,.solid,.batchToggle,.filterToggle):is([aria-pressed="true"],[aria-expanded="true"],[aria-checked="true"],[aria-current="page"]),
 .shell :is(.toolbar .seg > button,.bulk > .button:not(.danger,.icon)):is([aria-pressed="true"],[aria-expanded="true"],[aria-checked="true"],[aria-current="page"]) {
   color:var(--mm-accent,var(--accent)) !important;
+}
+
+/* Full date and time share one line; the recording count stays separate. */
+.shell .accountMatch .matchStamp .matchStampDate {
+  display: inline;
+  color: inherit;
+  font-size: inherit;
+  margin-inline-end: .35em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+ .shell .accountMatch .matchStamp > strong { white-space: nowrap; font-size: .84em; }
+@media (width <= 635px) {
+  .shell .accountMatch .stripe .matchStamp {
+    display: flex !important;
+    grid-column: 1 / -1;
+    align-items: center;
+    justify-content: center;
+    gap: .5em;
+  }
+  .shell .accountMatch .stripe .matchStamp .matchStampDate {
+    display: inline;
+    margin-inline-end: .4em;
+  }
+}
+
+/* Fixed visual extent per viewport, independent of score and mode wrapping. */
+.shell .stripe .matchResultWithMap {
+  --badge-cap: 42px;
+}
+.shell .stripe .matchResultMapBadge {
+  width: var(--badge-cap);
+  height: var(--badge-cap);
+}
+.shell .stripe img.matchResultMapBadge[src$="/aram.png"],
+.shell .stripe img.matchMapBadge[src$="/aram.png"] {
+  scale: 1.064;
+}
+@container lol-match-row (width < 1050px) {
+  .shell .stripe .matchResultWithMap { --badge-cap: 38px; }
+}
+@media (width <= 635px) {
+  .shell .stripe .matchResultWithMap { --badge-cap: clamp(24px, 10cqw, 34px); }
+}
+
+/* Use the same DIN Next family across both games in the local Web preview.
+   The official Latin face does not supply Chinese glyphs. */
+@font-face {
+  font-family: "VAL Web DIN Next";
+  src: url("https://lolstatic-a.akamaihd.net/webfonts/live/fonts/dinnext/a077222b-f869-4748-8eda-79372b7c40a1.woff2") format("woff2");
+  font-weight: 400 500;
+  font-display: swap;
+  unicode-range: U+0020-024F, U+2000-206F, U+20A0-20CF;
+}
+@font-face {
+  font-family: "VAL Web DIN Next";
+  src: url("https://lolstatic-a.akamaihd.net/webfonts/live/fonts/dinnext/f855f545-9ff1-433c-912f-c58bd2d71d28.woff2") format("woff2");
+  font-weight: 600 900;
+  font-display: swap;
+  unicode-range: U+0020-024F, U+2000-206F, U+20A0-20CF;
+}
+html, html[data-appearance-typography="official"] {
+  --mm-zh-font: "Noto Sans SC", "Microsoft YaHei", "PingFang SC", sans-serif;
+  --mm-font-body: "VAL Web DIN Next", Bahnschrift, var(--mm-zh-font);
+  --mm-font-display: var(--mm-font-body);
+}
+html body, html .shell, html .shell :is(button, input, select, textarea) {
+  font-family: var(--mm-font-body);
+}
+.shell .accountMatch .heroInfo > .matchKda {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+
+html[data-appearance-typography="original"] {
+  --mm-font-body: Bahnschrift, var(--mm-zh-font);
+}
+html[data-appearance-chinese-typography="sourcehan"] {
+  --mm-zh-font: "VAL China Source Han", "Source Han Sans SC", "Noto Sans SC", "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+@font-face {
+  font-family: "VAL China Source Han";
+  src: url("/preview-fonts/SourceHanSansCN-Regular.otf") format("opentype");
+  font-weight: 400 500;
+  font-display: swap;
+  unicode-range: U+2E80-303F,U+3100-312F,U+31A0-31BF,U+3400-4DBF,U+4E00-9FFF,U+F900-FAFF,U+FF00-FFEF,U+20000-2FA1F;
+}
+@font-face {
+  font-family: "VAL China Source Han";
+  src: url("/preview-fonts/SourceHanSansCN-Bold.otf") format("opentype");
+  font-weight: 600 900;
+  font-display: swap;
+  unicode-range: U+2E80-303F,U+3100-312F,U+31A0-31BF,U+3400-4DBF,U+4E00-9FFF,U+F900-FAFF,U+FF00-FFEF,U+20000-2FA1F;
+}
+
+/* Selected game bottom light: shared size/opacity; use the game’s own color. */
+html:not([data-motion-comparison]) .shell > .workspace > header .gameTabs button[data-game-tab]::after {
+  content: "";
+  position: absolute;
+  inset: auto calc((100% - var(--mm-tab-bottom-width, 100%)) / 2) 0;
+  height: var(--mm-tab-bottom-height, 16%);
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  transform: none;
+  translate: none;
+  z-index: -1;
+  pointer-events: none;
+  opacity: 0;
+  background:
+    radial-gradient(ellipse 44% 96% at 50% 100%,
+      rgb(var(--mm-control-spotlight-rgb) / .53) 0%, rgb(var(--mm-control-spotlight-rgb) / .20) 43%, transparent 100%),
+    linear-gradient(90deg, transparent 6%, rgb(var(--mm-control-spotlight-rgb) / .78) 50%, transparent 94%) bottom / 100% 1px no-repeat;
+  transition: opacity var(--mm-control-spotlight-exit, 380ms) ease-out;
+}
+html:not([data-motion-comparison]) .shell > .workspace > header .gameTabs button[data-game-tab][aria-pressed="true"]::after {
+  opacity: var(--mm-tab-bottom-alpha, .56);
+  transition-duration: var(--mm-control-spotlight-enter, 240ms);
+  animation: mm-tab-bottom-reveal var(--mm-control-spotlight-enter,240ms) ease-out;
+}
+@keyframes mm-tab-bottom-reveal {
+  from { clip-path: inset(0 calc(100% - var(--mm-tab-bottom-start,50%)) 0 var(--mm-tab-bottom-start,50%)); }
+  to { clip-path: inset(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  html .shell > .workspace > header .gameTabs button[data-game-tab]::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+@media (forced-colors: active) {
+  html .shell > .workspace > header .gameTabs button[data-game-tab]::after { content: none !important; }
 }

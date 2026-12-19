@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { artKey, artworkUrl, lolBadgeUrl, lolMapId, lolPortraitCode, uniqueArtAliases } from "../ui/online-art.ts";
+import { artKey, artworkUrl, lolMapId, lolPortraitCode, uniqueArtAliases } from "../ui/online-art.ts";
 const metadata = (name) => JSON.parse(readFileSync(new URL("../ui/" + name, import.meta.url)));
 
 test("numeric, localized, and canonical LoL champion names map to a single approved CDN asset", () => {
@@ -38,13 +38,4 @@ test("local-only mode still requests cached images but never passes a third-part
     "http://moment.localhost/art/lol-splash-Syndra?v=0");
   for (const key of ["https://example.org/img", "../library.db", "val-map-a", "lol-map-11?x=1", "lol-portrait-Champion%20Name"])
     assert.equal(artworkUrl(key, 0, false), undefined);
-});
-
-test("original mode badges use the desktop cache or the exact browser mirror", () => {
-  assert.equal(lolBadgeUrl("aram.png", 3, true, true), "http://moment.localhost/art/lol-badge-aram?v=3&local=1");
-  assert.equal(lolBadgeUrl("summoners-rift.png", 0, false, true), "http://moment.localhost/art/lol-badge-rift?v=0");
-  assert.equal(lolBadgeUrl("aram.png", 0, true, false), undefined);
-  assert.match(lolBadgeUrl("aram.png", 0, false, false), /^https:\/\/raw\.communitydragon\.org\/latest\/.*\/aram\/img\/game-select-icon-active\.png$/);
-  assert.match(lolBadgeUrl("summoners-rift.png", 0, false, false), /\/classic_sru\/img\/game-select-icon-active\.png$/);
-  assert.equal(artworkUrl("lol-badge-unknown", 0, false), undefined);
 });

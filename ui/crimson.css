@@ -2103,7 +2103,14 @@ header .gameTabs {
     contain-intrinsic-block-size: auto 264px;
   }
   .accountMatch[data-expanded="false"] {
-    contain-intrinsic-block-size: auto 86px;
+    contain-intrinsic-block-size: var(--mm-match-banner-height, 102px);
+  }
+  .accountMatch[data-expanded="false"]:has(> .matchClipRegion[hidden]) {
+    /* Edge may remember a previous expanded size for a skipped row. Fix the
+       closed content box to the banner height after the reveal is hidden, so
+       the expand/collapse animation still owns height until it finishes. */
+    box-sizing: content-box;
+    block-size: var(--mm-match-banner-height, 102px);
   }
 }
 @media (prefers-reduced-motion: reduce) {

@@ -29,15 +29,6 @@ export function lolMapId(path: string) {
 }
 
 export function artworkUrl(key: string | undefined, epoch: number, localOnly: boolean) {
-  if (!key || !/^(?:lol-(?:(?:portrait|splash)-[A-Za-z0-9]{1,40}|map-(?:11|12)|badge-(?:rift|aram))|val-(?:portrait|splash|map)-[A-F0-9]{8}(?:-[A-F0-9]{4}){3}-[A-F0-9]{12})$/.test(key)) return;
+  if (!key || !/^(?:lol-(?:(?:portrait|splash)-[A-Za-z0-9]{1,40}|map-(?:11|12))|val-(?:portrait|splash|map)-[A-F0-9]{8}(?:-[A-F0-9]{4}){3}-[A-F0-9]{12})$/.test(key)) return;
   return "http://moment.localhost/art/" + key + "?v=" + epoch + (localOnly ? "&local=1" : "");
-}
-
-
-export function lolBadgeUrl(badge: "aram.png" | "summoners-rift.png", epoch: number, localOnly: boolean, desktop: boolean) {
-  const aram = badge === "aram.png";
-  if (desktop) return artworkUrl(aram ? "lol-badge-aram" : "lol-badge-rift", epoch, localOnly);
-  if (localOnly) return;
-  return "https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/content/src/leagueclient/gamemodeassets/" +
-    (aram ? "aram" : "classic_sru") + "/img/game-select-icon-active.png";
 }

@@ -1,8 +1,10 @@
 import { createRoot } from "react-dom/client";
 import { RecordingUsage } from "./recording-usage";
+import { SidebarRail, SidebarCollapseToggle } from "./sidebar-rail";
 import { FloatingPlayerWindow } from "./floating-player";
 import { TabIconSettings, TopTabIcon } from "./tab-icons";
-import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { aimTopGameBottomReveal, aimTopGameSpotlight, beginTopGameFade, releaseTopGameSpotlight, showTopGamePressCircle } from "./top-game-fade";
+import { Fragment, startTransition, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   Archive,
   ArrowDownToLine,
@@ -77,8 +79,7 @@ import {
   Modal,
   Player,
 } from "./components";
-import { artworkFailed, localOnlyArtwork, matchArtwork, setLocalOnlyArtwork, useArtworkEpoch } from "./game-art";
-import { lolBadgeUrl } from "./online-art";
+import { artworkFailed, localOnlyArtwork, matchArtwork, matchBannerArtwork, setLocalOnlyArtwork, useArtworkEpoch } from "./game-art";
 import { RecordingSettings } from "./recording-settings";
 import { UpdatePanel } from "./update-panel";
 import "./style.css";
@@ -86,13 +87,14 @@ import "./crimson.css";
 import "./appearance.css";
 import "./poster.css";
 import "./lol-client-banner.css";
+import "./match-result-badge.css";
 import "./clean-surfaces.css";
 import "./disclosure-motion.css";
 import { useDisclosurePresence, useTriggerDisclosureMotion } from "./disclosure-motion";
 import {PosterDock,usePosterLayout} from "./poster-desktop";
 import { applyPosterRightEdge } from "./poster-right-edge";
 import {centeredHero,centerPath,isFixtureMatch,matchLoLSkin} from "./centered-hero";
-import {canonicalChampionCode} from "./champion-names";
+import {canonicalChampionCode,nationalChampionTitle} from "./champion-names";
 import type {CSSProperties} from "react";
 import { AppearancePanel, useAppearance } from "./appearance-panel";
 const DISPLAY_BUILD_VERSION = import.meta.env.VITE_MYMOMENT_BUILD_VERSION || "0.2.7";
@@ -114,22 +116,35 @@ const initials = {
   moves: [],
 } as Library;
 const locale = (n: number) => n.toLocaleString("en-US");
-const themeKey = "mymoment.library-theme";
-function readTheme(): Game {
-  try {
-    return localStorage.getItem(themeKey) === "val" ? "val" : "lol";
-  } catch {
-    return "lol";
-  }
-}
-const libraryGameKey = "mymoment.last-library-game";
+const themeFollowKey = "mymoment.theme-follow-game";
+const manualThemeKey = "mymoment.manual-theme";
+const startupGameKey = "mymoment.startup-game";
+const startupExpandKey = "mymoment.startup-expand-first";
 const libraryAccountKey = (g: Game) => "mymoment.last-library-account." + g;
 function readLibraryGame(): Game {
   try {
-    const saved = localStorage.getItem(libraryGameKey);
+    const saved = localStorage.getItem(startupGameKey);
     if (saved === "lol" || saved === "val") return saved;
-  } catch { /* The library still works without local storage. */ }
-  return readTheme();
+  } catch { /* Fall back to the default. */ }
+  const fixtureGame = (window as Window & { __mymomentFixtureGame?: Game }).__mymomentFixtureGame;
+  return fixtureGame === "val" ? "val" : "lol";
+}
+function readThemeFollowsGame(): boolean {
+  try { return localStorage.getItem(themeFollowKey) !== "false"; }
+  catch { return true; }
+}
+function readApplicationTheme(): Game {
+  if (!readThemeFollowsGame()) {
+    try {
+      const fixed = localStorage.getItem(manualThemeKey);
+      if (fixed === "lol" || fixed === "val") return fixed;
+    } catch { /* Use the chosen startup game if storage is not available. */ }
+  }
+  return readLibraryGame();
+}
+function readStartupExpand(): boolean {
+  try { return localStorage.getItem(startupExpandKey) === "true"; }
+  catch { return false; }
 }
 function readLibraryAccounts(): Record<Game, string> {
   try {
@@ -279,14 +294,8 @@ function MatchSection({
   }
   const kinds = new Map<string, number>();
   if (compact) {
-    const labels: Record<string, string> = {
-      击杀集锦: "击杀",
-      精彩团战: "团战",
-      高光时刻: "高光",
-      对局录像: "整局",
-    };
     for (const item of items) {
-      const key = labels[item.kind] ?? (item.kind || "其他");
+      const key = item.kind || "其他";
       kinds.set(key, (kinds.get(key) ?? 0) + 1);
     }
   }
@@ -297,14 +306,14 @@ function MatchSection({
   const details = identity ? matchDetails(items) : undefined;
   const time = details?.time === undefined ? undefined : new Date(details.time);
   const game = items[0].game;
-  const { backdrop, splash:fullArt, portrait } = matchArtwork(
+  const { backdrop, splash:fullArt, portrait } = matchBannerArtwork(
     game,
     details?.hero,
     details?.map,
     details?.heroEn,
   );
   const code=game==='lol' ? canonicalChampionCode(details?.hero,details?.heroEn) : undefined;
-  let centered=import.meta.env.MODE === "public-release" ? undefined : centeredHero(items,code);
+  let centered=centeredHero(items,code);
   if(centered&&failedCentered.has(centerPath(centered)))centered=centeredHero(items,code,true);
   if(centered&&failedCentered.has(centerPath(centered)))centered=undefined;
   const resolvedArt=centered?centerPath(centered):fullArt;
@@ -316,21 +325,21 @@ function MatchSection({
   } as CSSProperties : undefined;
   const mapKey=details?.map?.normalize("NFKC").toLowerCase().replace(/[\p{P}\p{Z}\s]/gu,"");
   const modeKey=details?.mode?.normalize("NFKC").toLowerCase()??"";
-  const aramBadge=typeof mapKey==="string"&&/^(?:嚎哭深渊|howlingabyss|屠夫之桥|butchersbridge|莲华桥|绽灵之桥|koeshincrossing)$/.test(mapKey)
+  // Records from different clients use both 嚎哭 and 嗥哭. A queue alone does
+  // not identify the map (several ARAM maps share its badge).
+  const abyssMap = /^(?:[嚎嗥]哭深渊|howlingabyss)$/.test(mapKey ?? "");
+  const aramBadge=abyssMap || /^(?:屠夫之桥|butchersbridge|莲华桥|绽灵之桥|koeshincrossing)$/.test(mapKey ?? "")
     ||/大乱斗|aram/.test(modeKey);
   const riftBadge=typeof mapKey==="string"&&/^(?:召唤师峡谷(?:排位)?|summonersrift)$/.test(mapKey);
   const mapBadge=game==="lol"?(riftBadge?"summoners-rift.png":aramBadge?"aram.png":undefined):undefined;
   const hasConcreteMap = !!mapKey && !/^(?:未知|未确认|未识别|未知地图|地图(?:未知|未确认|未识别|未记录)|unknown(?:map)?|mapunknown|unconfirmed|unidentified|na)$/.test(mapKey);
   const mapUnknown = game === "lol" && !!identity && !hasConcreteMap;
-  const badgeEpoch = useArtworkEpoch();
-  const desktopBadge = "__TAURI_INTERNALS__" in window && !("__mymomentPreview" in window);
-  const remoteBadge = mapBadge && lolBadgeUrl(mapBadge, badgeEpoch, localOnlyArtwork(), desktopBadge);
-  const badgeSrc = mapBadge && (import.meta.env.MODE === "public-release"
-    ? remoteBadge
-    : import.meta.env.BASE_URL + "game-art/lol/mode-badges/" + mapBadge);
   const aramIconOnly = mapBadge === "aram.png" && !hasConcreteMap;
+  const inlineMapBadge = riftBadge || abyssMap || aramIconOnly ? mapBadge : undefined;
+  const inlineMapLabel = riftBadge ? "召唤师峡谷" : abyssMap ? "嚎哭深渊" : "大乱斗";
   const mapLabel = aramIconOnly ? "" : mapUnknown ? "地图未识别" : details?.map ?? "";
-  const heading = details?.heroLabel || details?.hero || (identity ? "已关联对局" : "未关联对局");
+  const championTitle = game === "lol" ? nationalChampionTitle(details?.hero ?? details?.heroLabel, details?.heroEn) : undefined;
+  const heading = championTitle || details?.heroLabel || details?.hero || (identity ? "已关联对局" : "未关联对局");
   const headingHint =
     identity && !identity.synthetic
       ? "对局 #" + identity.id.toUpperCase()
@@ -338,6 +347,27 @@ function MatchSection({
 
   const outcome =
     details?.won === undefined ? "胜负未确认" : details.won ? "胜利" : "失败";
+  const resultLines = (<>
+    <strong
+      className={
+        details?.won == null
+          ? "unknown"
+          : details.won
+            ? "positive"
+            : "negative"
+      }
+    >
+      {identity ? outcome : "独立录像"}
+      {details?.score && (
+        <small className="score" title={(isFixtureMatch(items)?"示例比分 · ":"")+matchScoreTitle(game)}>
+          {details.score}
+        </small>
+      )}
+    </strong>
+    <span title={details?.mode}>
+      {details?.mode || (identity ? "模式未记录" : "")}
+    </span>
+  </>);
   return (
     <section
       className={
@@ -346,6 +376,7 @@ function MatchSection({
         (compact ? " compactMatch" : "")
       }
       data-game={game}
+      data-inline-map={inlineMapBadge ? "" : undefined}
       data-expanded={showClips}
     >
       <div className="stripe" style={artStyle}
@@ -355,7 +386,11 @@ function MatchSection({
         <span className="matchPointerGlow" aria-hidden="true" />
         {artStyle && <Fragment key={splash}>
           <div className="matchAmbientExtension" aria-hidden="true" />
-          <div className="matchAmbientPosition" aria-hidden="true" style={artStyle} />
+          <div className="matchAmbientPosition" data-ambient-copies aria-hidden="true" style={artStyle}>
+            <span className="matchAmbientCopy matchAmbientCopy--left" />
+            <span className="matchAmbientCopy matchAmbientCopy--center" />
+            <span className="matchAmbientCopy matchAmbientCopy--right" />
+          </div>
           <button type="button" className="posterAmbientDrag" aria-label="拖动本条目海报背景"
             title="拖动海报背景；不移动前景或地图"><GripHorizontal size={15} aria-hidden="true" /></button>
         </Fragment>}
@@ -395,33 +430,22 @@ function MatchSection({
         <div className="statline">
           <div className="heroInfo" data-poster-copy="hero">
             <strong title={heading}>{heading}</strong>
-            <span>
+            <span className={details?.kda ? "matchKda" : undefined}>
               {details?.kda || (identity ? "战绩未记录" : "未确认所属对局")}
             </span>
           </div>
           <div className="resultText" data-poster-copy="result">
-            <strong
-              className={
-                details?.won == null
-                  ? "unknown"
-                  : details.won
-                    ? "positive"
-                    : "negative"
-              }
-            >
-              {identity ? outcome : "独立录像"}
-              {details?.score && (
-                <small className="score" title={(isFixtureMatch(items)?"示例比分 · ":"")+matchScoreTitle(game)}>
-                  {details.score}
-                </small>
-              )}
-            </strong>
-            <span title={details?.mode}>
-              {details?.mode || (identity ? "模式未记录" : "")}
-            </span>
+            {inlineMapBadge ? (
+              <div className="matchResultWithMap">
+                <img className="matchResultMapBadge" src={"/game-art/lol/mode-badges/"+inlineMapBadge}
+                  alt={inlineMapLabel} title={inlineMapLabel} width={28} height={28} loading="lazy" />
+                {resultLines}
+              </div>
+            ) : resultLines}
           </div>
           <div className="matchStamp" data-poster-copy="time">
             <strong title={time?.toLocaleString()}>
+              {time && <span className="matchStampDate">{new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit" }).format(time)}</span>}
               {time?.toLocaleTimeString("zh-CN", {
                 hour: "2-digit",
                 minute: "2-digit",
@@ -433,15 +457,10 @@ function MatchSection({
         </div>
         <div className="mapStripe" data-map-unknown={mapUnknown||undefined}>
           {!aramIconOnly && backdrop && <div className="matchStripeMapArt"><Art src={backdrop} /></div>}
-          <b data-poster-copy="map" aria-label={aramIconOnly ? "大乱斗" : undefined} title={aramIconOnly ? "大乱斗" : mapUnknown ? "当前录像资料没有记录具体地图" : details?.map}>
-            {badgeSrc && <img key={badgeSrc} className="matchMapBadge" src={badgeSrc} alt={riftBadge ? "召唤师峡谷" : "大乱斗"} loading="lazy" onError={(event) => {
-              const image = event.currentTarget;
-              if (remoteBadge && image.src !== remoteBadge) { image.src = remoteBadge; return; }
-              image.style.display = "none";
-              artworkFailed(image.src);
-            }} />}
+          {!inlineMapBadge && <b data-poster-copy="map" title={aramIconOnly ? undefined : mapUnknown ? "当前录像资料没有记录具体地图" : details?.map}>
+            {mapBadge&&<img className="matchMapBadge" src={"/game-art/lol/mode-badges/"+mapBadge} alt={riftBadge?"召唤师峡谷图标":"大乱斗模式图标"} loading="lazy" />}
             {mapLabel && <span className="matchMapName">{mapLabel}</span>}
-          </b>
+          </b>}
         </div>
         {compact && (
           <button
@@ -480,6 +499,7 @@ function MatchSection({
 function AccountSection({
   videos,
   hideHeading,
+  firstPaintLimit,
   compact,
   expandedMatches,
   toggleMatch,
@@ -487,6 +507,7 @@ function AccountSection({
 }: {
   videos: Video[];
   hideHeading: boolean;
+  firstPaintLimit?: number;
   compact: boolean;
   expandedMatches: ReadonlySet<string>;
   toggleMatch: (key: string, items: Video[]) => void;
@@ -518,7 +539,7 @@ function AccountSection({
         </span>
         <small>{locale(videos.length)} 条</small>
       </h2>
-      {matches.map(({ key, items, orderTime }, index) => {
+      {(firstPaintLimit ? matches.slice(0, firstPaintLimit) : matches).map(({ key, items, orderTime }, index) => {
         const d = dayKey(orderTime),
           date = new Date(orderTime);
         const relative =
@@ -692,6 +713,7 @@ function LibraryAccountHeading({ entries, selected, onSelect }: {
 
 const settingsSections = [
   { id: "appearance", label: "外观", detail: "主题、布局和游戏图标", icon: Palette },
+  { id: "startup", label: "启动", detail: "默认游戏、对局展开", icon: LayoutGrid },
   { id: "sources", label: "录像目录", detail: "添加目录、扫描状态", icon: FolderOpen },
   { id: "recording", label: "录制设置", detail: "查看游戏账号的录制配置", icon: Clapperboard },
   { id: "artwork", label: "游戏素材", detail: "下载与本地缓存", icon: Image },
@@ -710,12 +732,18 @@ function App() {
   const [records, setRecords] = useState<Recording[] | null>(null);
   const [page, setPage] = useState("all"),
     [game, setGame] = useState<Game | "">(readLibraryGame),
-    [theme, setTheme] = useState<Game>(readTheme),
+    [theme, setTheme] = useState<Game>(readApplicationTheme),
     [search, setSearch] = useState(""),
     [expandedMatches, setExpandedMatches] = useState<Set<string>>(
       () => new Set(),
     );
   const compact = true;
+  const [themeFollowsGame, setThemeFollowsGame] = useState(readThemeFollowsGame);
+  const [selectedPalette, choosePalette] = useState<Game>();
+  const palette = selectedPalette ?? theme;
+  const [startupGame, setStartupGame] = useState<Game>(readLibraryGame);
+  const [startupExpand, setStartupExpand] = useState(readStartupExpand);
+  const openFirstOnStartup = useRef(startupExpand);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("appearance");
   const [filterDraft, setFilters] = useState(prefs),
     [filtersOpen, setFiltersOpen] = useState(false),
@@ -725,6 +753,7 @@ function App() {
     [selection, setSelection] = useState<number[]>([]),
     [batch, setBatch] = useState(false),
     [limit, setLimit] = useState(48);
+  const [firstPaint, setFirstPaint] = useState<{ rows: number }>();
   const working = useRef(false),
     searchBox = useRef<HTMLInputElement>(null),
     focusSearchPending = useRef(false),
@@ -738,6 +767,9 @@ function App() {
   const lastLibraryGame = useRef<Game>(readLibraryGame());
   const [initialLibraryAccounts] = useState(readLibraryAccounts);
   const gameAccounts = useRef<Record<Game, string>>(initialLibraryAccounts);
+  type LibraryTabState = { filters: Filters; search: string; expanded: Set<string>; top: number; limit: number };
+  const libraryTabs = useRef<Partial<Record<Game, LibraryTabState>>>({});
+  const pendingLibraryRestore = useRef<{ page: string; game: Game | ""; top: number } | undefined>(undefined);
   const selected = useMemo(() => new Set(selection), [selection]);
   const all = useMemo(() => lib.items, [lib.items]);
   const visible = useMemo(
@@ -804,9 +836,26 @@ function App() {
     () => groupVideos(filtered, duplicated ? (v) => v.hash : accountGroup),
     [filtered, duplicated],
   );
-  const changeTheme = (g: Game) => {
-    setTheme(g);
-    savePreference(themeKey, g);
+  const setThemeBinding = (follow: boolean, trigger: HTMLElement) => {
+    if (!follow) {
+      savePreference(manualThemeKey, theme);
+      savePreference(themeFollowKey, "false");
+      setThemeFollowsGame(false);
+      return;
+    }
+    const activeGame = game || lastLibraryGame.current;
+    beginTopGameFade(trigger, activeGame, () => {
+      setThemeFollowsGame(true);
+      setTheme(activeGame);
+      savePreference(themeFollowKey, "true");
+    });
+  };
+  const chooseManualTheme = (next: Game, trigger: HTMLElement) => {
+    if (themeFollowsGame) return;
+    beginTopGameFade(trigger, next, () => {
+      setTheme(next);
+      savePreference(manualThemeKey, next);
+    });
   };
   const themeArt = useMemo(() => {
     const defaultHero = theme === "lol" ? "暗黑元首" : "捷风";
@@ -862,21 +911,42 @@ function App() {
   };
   const go = (p: string, nextGame?: Game) => {
     const targetGame = p === "all" ? (nextGame ?? lastLibraryGame.current) : (nextGame ?? "");
+    if (p === "all" && page === "all" && targetGame === game) return;
+    openFirstOnStartup.current = false;
+    if (page === "all" && game) {
+      libraryTabs.current[game] = {
+        filters: { ...filters }, search, expanded: new Set(expandedMatches),
+        top: scroll.current?.scrollTop ?? 0, limit,
+      };
+    }
+    const saved = p === "all" && targetGame ? libraryTabs.current[targetGame] : undefined;
+    pendingLibraryRestore.current = { page: p, game: targetGame, top: saved?.top ?? 0 };
+    // Apply account, filters, expansion and render limit in a single navigation update.
+    setLimit(saved?.limit ?? 48);
+    // On a game change paint the visible part (including any saved scroll
+    // offset) first. Mount the rest after that paint; all data still participates
+    // in search, counts and selection, and there is no page or fake spacer.
+    if (p === "all" && (page !== p || game !== targetGame) && scroll.current) {
+      const pane = scroll.current;
+      const currentRow = pane.querySelector<HTMLElement>('.accountMatch[data-expanded="false"]');
+      const safeHeight = Math.max(36, Math.min(84, (currentRow?.getBoundingClientRect().height || 78) - 14));
+      setFirstPaint({ rows: Math.ceil(((saved?.top ?? 0) + pane.clientHeight * 1.6) / safeHeight) + 12 });
+    } else setFirstPaint(undefined);
+    setExpandedMatches(old => saved?.expanded ?? (old.size ? new Set() : old));
     if (p === "all" && targetGame) {
       lastLibraryGame.current = targetGame;
-      savePreference(libraryGameKey, targetGame);
     }
     setView(0);
     setFiltersOpen(false);
     setPage(p);
-    setSearch("");
-    setFilters({
+    setSearch(saved?.search ?? "");
+    setFilters(saved?.filters ?? {
       ...prefs,
       account: p === "all" && targetGame ? gameAccounts.current[targetGame] : "",
     });
     clearBatch();
     setGame(targetGame);
-    if (targetGame) changeTheme(targetGame);
+    if (p === "all" && targetGame && themeFollowsGame) setTheme(targetGame);
     setDialog("");
   };
   const openSources = () => {
@@ -1023,29 +1093,39 @@ function App() {
     const t = setTimeout(() => setToast(""), 4800);
     return () => clearTimeout(t);
   }, [toast]);
-  useEffect(() => {
-    setLimit(48);
-    scroll.current?.scrollTo(0, 0);
-    setSelection([]);
-    setExpandedMatches(new Set());
-  }, [search, page, game, filters, compact]);
-  const firstOpenScope = useRef("");
-  // Reveal the newest group once when entering a library scope. Playback still waits for selection.
-  useEffect(() => {
-    if (
-      page !== "all" ||
-      !compact ||
-      !grouped.length ||
-      search ||
-      Object.entries(filters).some(([k, v]) => k !== "account" && v)
-    )
+  useLayoutEffect(() => {
+    const saved = pendingLibraryRestore.current;
+    if (saved) {
+      // An old view can still receive an artwork/library update while React
+      // prepares a concurrent game change. Do not consume the target's scroll yet.
+      if (saved.page === page && saved.game === game) {
+        pendingLibraryRestore.current = undefined;
+        scroll.current?.scrollTo(0, saved.top);
+      }
       return;
-    const signature = JSON.stringify([game, filters.account]);
-    if (firstOpenScope.current === signature) return;
-    firstOpenScope.current = signature;
+    }
+    scroll.current?.scrollTo(0, 0);
+    setSelection(old => old.length ? [] : old);
+    setLimit(48);
+    setExpandedMatches(old => old.size ? new Set() : old);
+  }, [search, page, game, filters, compact]);
+  useEffect(() => {
+    if (!firstPaint) return;
+    let timer = 0;
+    const frame = requestAnimationFrame(() => {
+      timer = window.setTimeout(() => startTransition(() =>
+        setFirstPaint(value => value === firstPaint ? undefined : value)
+      ), 0);
+    });
+    return () => { cancelAnimationFrame(frame); clearTimeout(timer); };
+  }, [firstPaint]);
+  useEffect(() => {
+    if (!openFirstOnStartup.current || page !== "all" || !grouped.length) return;
+    openFirstOnStartup.current = false;
+    if (search || Object.entries(filters).some(([k,v]) => k !== "account" && v)) return;
     const first = newestMatchGroups(grouped[0].items)[0];
     if (first) setExpandedMatches(new Set([first.key]));
-  }, [page, game, compact, filters, grouped, search]);
+  }, [page, filters, grouped, search]);
   useEffect(() => {
     if (!sentinel.current) return;
     const io = new IntersectionObserver(
@@ -1120,10 +1200,6 @@ function App() {
       return next;
     });
   };
-  const returnGame = lastLibraryGame.current;
-  const returnVideos = pages.all.filter(v => v.game === returnGame);
-  const returnAccount = chooseLibraryAccount(returnVideos, gameAccounts.current[returnGame]);
-  const libraryBadgeCount = page === "all" ? scope.length : returnVideos.filter(v => v.game + v.account === returnAccount).length;
   const nav = (p: string) => {
     const [label, I] = sections[p] || [p.slice(2), Folder];
     const active = page === p;
@@ -1138,7 +1214,7 @@ function App() {
       >
         <I />
         <span className="flex-1 truncate text-left">{label}</span>
-        {pages[p] && <small>{locale(p === "all" ? libraryBadgeCount : pages[p].length)}</small>}
+        {pages[p] && <small>{locale(pages[p].length)}</small>}
       </button>
     );
   };
@@ -1252,16 +1328,17 @@ function App() {
     }
   };
   const gameSegments = (
-    <div className="seg">
+    <div className="seg gameFilterSegments">
       {(["", "lol", "val"] as const).map((g) => (
         <button
           className={game === g ? "chosen" : ""}
           aria-pressed={game === g}
+          aria-label={g ? games[g] : undefined}
+          title={g ? games[g] : undefined}
           key={g}
           onClick={() => {
             setView(0);
             setGame(g);
-            if (g) changeTheme(g);
             setFilters((f) => ({
               ...f,
               hero: "",
@@ -1273,13 +1350,12 @@ function App() {
             }));
           }}
         >
-          {g && <Glyph game={g} />}
-          {g ? games[g] : "全部游戏"}
+          {g ? <Glyph game={g} /> : <span className="gameFilterLabel">全部</span>}
         </button>
       ))}
     </div>
   );
-  const appearance = useAppearance(theme);
+  const appearance = useAppearance(theme, palette);
   const playerArtwork = useMemo(() => {
     if (!current) return undefined;
     const items = matchIdentity(current)
@@ -1288,7 +1364,7 @@ function App() {
     const code = current.game === "lol" ? canonicalChampionCode(current.hero, current.heroEn) : undefined;
     const skin = matchLoLSkin(items, code);
     const original = matchArtwork(current.game, current.hero, current.map, current.heroEn).splash;
-    const base = import.meta.env.MODE === "public-release" ? undefined : centeredHero(items, code, true);
+    const base = centeredHero(items, code, true);
     return {
       poster: skin?.banner || (base ? centerPath(base) : original),
       fallback: skin?.banner && base ? centerPath(base) : original,
@@ -1315,28 +1391,31 @@ function App() {
     <div className="shell" data-theme={theme}>
       {appearance.image && <div className="mm-wallpaper" aria-hidden="true"
         style={{ backgroundImage: 'url("' + appearance.image + '")' }} />}
-      {posterDock&&page==="all"&&<PosterDock game={theme} close={()=>setPosterDock(false)} />}
-      <aside>
+      {posterDock&&page==="all"&&<PosterDock game={game || lastLibraryGame.current} close={()=>setPosterDock(false)} />}
+      <SidebarRail>
         <div className="flag" aria-hidden="true">
           <Art src={themeArt.backdrop} />
         </div>
         <Logo />
         <div className="navScroll">
-          <h4>录像库</h4>
+          <h4 className="mm-sidebar-library-heading">
+            <span>录像库</span>
+            <SidebarCollapseToggle />
+          </h4>
           <div className="libraryNav">{nav("all")}</div>
           {["star", "dup", "bad", "offline", "hidden"].map(nav)}
-          <h4>
-            我的分类
-            <button title="创建分类" onClick={() => open("new")}>
+          <h4 className="mm-sidebar-categories">
+            <span>我的分类</span>
+            <button type="button" title="创建分类" aria-label="创建分类" onClick={() => open("new")}>
               <Plus />
             </button>
           </h4>
           {collections.length ? (
             collections.map((c) => nav("c:" + c))
           ) : (
-            <button className="nav" onClick={() => open("new")}>
+            <button className="nav" type="button" title="创建分类" aria-label="创建分类" onClick={() => open("new")}>
               <FolderPlus />
-              创建分类
+              <span className="flex-1 truncate text-left">创建分类</span>
             </button>
           )}
         </div>
@@ -1345,7 +1424,7 @@ function App() {
           <RecordingUsage lol={lolBytes}
             val={total - lolBytes} active={page === "storage"} onOpen={() => go("storage")} />
         </div>
-      </aside>
+      </SidebarRail>
       <div className="workspace">
         <header>
           <div className="gameTabs" role="group" aria-label="切换游戏">
@@ -1354,10 +1433,20 @@ function App() {
                 key={g}
                 aria-pressed={page === "all" && g === game}
                 aria-label={games[g]}
-                onClick={() => go("all", g)}
+                data-game-tab={g}
+                onPointerEnter={(event) => aimTopGameSpotlight(event.currentTarget, event.clientX, event.clientY, event.pointerType)}
+                onPointerDown={(event) => showTopGamePressCircle(event.currentTarget, event.nativeEvent)}
+                onPointerMove={(event) => aimTopGameSpotlight(event.currentTarget, event.clientX, event.clientY, event.pointerType)}
+                onPointerLeave={(event) => releaseTopGameSpotlight(event.currentTarget)}
+                onPointerCancel={(event) => releaseTopGameSpotlight(event.currentTarget)}
+                onClick={(event) => {
+                  aimTopGameBottomReveal(event.currentTarget, event.detail > 0 ? event.clientX : undefined);
+                  beginTopGameFade(event.currentTarget, themeFollowsGame ? g : undefined, () => go("all", g));
+                }}
               >
+                <span className="mm-top-game-spotlight-crop" aria-hidden="true"><span className="mm-top-game-spotlight" /></span>
                 <TopTabIcon game={g} />
-                <span>{games[g]}</span>
+                <span className="mm-top-game-label">{games[g]}</span>
               </button>
             ))}
           </div>
@@ -1533,11 +1622,38 @@ function App() {
                       <Button onClick={() => go("storage")}>前往存储空间 <ChevronRight aria-hidden="true" /></Button>
                     </section>
                   </>}
+                  {settingsSection === "startup" && (
+                    <section>
+                      <h2>启动设置</h2>
+                      <p>下次打开软件时生效。</p>
+                      <div className="settingRow">
+                        <span id="startup-game-label" className="flex-1">默认游戏</span>
+                        <div className="flex gap-2" aria-labelledby="startup-game-label" role="group">
+                          {(["lol", "val"] as const).map(g => (
+                            <Button key={g} aria-pressed={startupGame === g} onClick={() => {
+                              setStartupGame(g);
+                              savePreference(startupGameKey, g);
+                            }}>{games[g]}</Button>
+                          ))}
+                        </div>
+                      </div>
+                      <label className="settingRow">
+                        <span className="flex-1">启动时自动展开首场对局</span>
+                        <input type="checkbox" checked={startupExpand} onChange={event => {
+                          const checked = event.currentTarget.checked;
+                          setStartupExpand(checked);
+                          savePreference(startupExpandKey, String(checked));
+                        }} />
+                      </label>
+                    </section>
+                  )}
                   {settingsSection === "recording" && <RecordingSettings records={records} />}
                   {settingsSection === "appearance" && <>
-                <AppearancePanel game={theme} appearance={appearance}
-                  chooseGame={changeTheme} goToLibrary={() => go("all", theme)}
-                  openPosterWorkspace={() => {go("all",theme);setPosterDock(true)}} />
+                <AppearancePanel game={palette} appearance={appearance}
+                  chooseGame={choosePalette}
+                  themeBinding={{ followsGame: themeFollowsGame, activeTheme: theme, setFollow: setThemeBinding, chooseTheme: chooseManualTheme }}
+                  goToLibrary={() => go("all")}
+                  openPosterWorkspace={() => {go("all",palette);setPosterDock(true)}} />
                     <TabIconSettings />
                   </>}
                   {settingsSection === "artwork" && <>
@@ -1981,6 +2097,7 @@ function App() {
                           }
                           videos={items}
                           hideHeading={page === "all" && !!filters.account}
+                          firstPaintLimit={page === "all" ? firstPaint?.rows : undefined}
                           compact={compact}
                           expandedMatches={expandedMatches}
                           toggleMatch={toggleMatch}

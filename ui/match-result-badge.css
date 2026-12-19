@@ -1,0 +1,60 @@
+/* The map image has a dedicated rail, not a position derived from the
+   outcome/mode text. Keep the whole pair on the existing result editor rail. */
+.shell .stripe .matchResultWithMap {
+  --badge-cap: 42px;
+  --badge-gap: 10px;
+  display: grid;
+  grid-template-columns: var(--badge-cap) minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  width: calc(var(--badge-cap) + var(--badge-gap) + 110px);
+  max-width: 100%;
+  min-width: 0;
+  height: 54px;
+  align-content: center;
+  justify-self: center;
+  row-gap: inherit;
+  column-gap: var(--badge-gap);
+  text-align: start;
+}
+.shell .stripe .matchResultMapBadge {
+  grid-column: 1;
+  grid-row: 1 / 3;
+  place-self: center;
+  display: block;
+  width: var(--badge-cap);
+  height: var(--badge-cap);
+  object-fit: contain;
+}
+.shell .stripe .matchResultWithMap > :is(strong,span) {
+  grid-column: 2;
+  min-width: 0;
+  text-align: start;
+}
+.shell .stripe .matchResultWithMap > strong {grid-row:1; align-self:end;}
+.shell .stripe .matchResultWithMap > span {grid-row:2; align-self:start;}
+.shell .stripe .matchResultWithMap > strong:has(.score) {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: .35em;
+}
+.shell .stripe .matchResultWithMap > strong > .score {padding-inline-start:0; white-space:nowrap;}
+html[data-poster-hidden~="map"] .shell .stripe .matchResultMapBadge {visibility:hidden;}
+@container lol-match-row (width < 1050px) {
+  .shell .stripe .matchResultWithMap {
+    --badge-cap: 38px;
+    --badge-gap: 9px;
+  }
+}
+@media (width <= 635px) {
+  .shell .stripe .matchResultWithMap {
+    --badge-cap: clamp(24px, 10cqw, 34px);
+    --badge-gap: 8px;
+    height: 50px;
+  }
+  .shell .stripe .matchResultWithMap > strong:has(.score) {gap:.2em;}
+  /* The right-hand map caption is gone for these rows. Return its space to the
+     columns instead of squeezing the icon, score or mode into the hero. */
+  .shell .accountMatch[data-inline-map] .stripe .mapStripe {width:28px;}
+}

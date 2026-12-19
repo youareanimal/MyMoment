@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Database } from "lucide-react";
 import { size } from "./model";
 import "./recording-usage.css";
 
@@ -28,7 +29,9 @@ export function RecordingUsage({ lol, val, active, onOpen }: {
   const detail = segments.map(({name, bytes}) => name + " " + size(bytes)).join("\uff0c");
   return (
     <button type="button" className="usage usageBar" aria-label={label + " " + size(total) + "\uff1b" + detail + "\uff1b\u6253\u5f00\u5b58\u50a8\u7ba1\u7406"}
-      aria-current={active ? "page" : undefined} onClick={onOpen} onPointerLeave={() => setHovered(undefined)}>
+      aria-current={active ? "page" : undefined} title={label + " · " + size(total)}
+      onClick={onOpen} onPointerLeave={() => setHovered(undefined)}>
+      <Database className="mm-sidebar-storage-glyph" aria-hidden="true" />
       <span className="usageBarHeading">{label}</span>
       <span className="usageBarValue" aria-hidden="true">
         <b className="usageBarTotal">{size(total)}</b>

@@ -1,0 +1,27 @@
+.mm-appearance-grid > .mm-typography-settings {grid-column:1 / -1; min-width:0;}
+.mm-type-setting-pair {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:10px;}
+.mm-appearance-grid .mm-type-script-settings {padding:8px;gap:6px;min-width:0;}
+.mm-type-script-settings[disabled] {opacity:.65;}
+.mm-type-script-settings > .button {align-self:flex-start;min-height:28px;block-size:auto;white-space:normal;}
+.mm-type-script-settings > input[type="range"] {width:100%;min-width:0;accent-color:var(--accent);margin:0;}
+.mm-appearance-grid .mm-type-checkbox {display:flex;align-items:center;flex-wrap:wrap;gap:6px;cursor:pointer;}
+.mm-type-checkbox > input {accent-color:var(--accent);}
+.mm-appearance-grid .mm-type-size {display:flex;align-items:baseline;justify-content:space-between;gap:6px;}
+.mm-type-size output {white-space:nowrap;color:var(--soft);font-variant-numeric:tabular-nums;}
+.mm-type-settings-preview {display:grid;gap:2px;min-width:0;}
+.mm-type-preview-sample {font-size:18px;overflow-wrap:anywhere;}
+/* No opted-in script or area means no typography selectors take effect. */
+html[data-mm-script-fonts] :is(body,.shell,.mm-tab-glow-popover,[data-mm-type-preview]),
+html[data-mm-script-fonts] .shell :is(button,input,select,option,textarea,h1,h2,h3,h4,.brand,.gameTabs,.nav,.pageTitle,.toolbar,
+  .activeVideoFilters,.videoFilters,.libraryAccountMenu,.stripe .heroInfo > strong,.stripe .heroInfo > span,.stripe .resultText strong,
+  .stripe .resultText span,.stripe .matchStamp > strong,.stripe .matchStamp > span,.stripe .mapStripe > b,.card,.mm-playerWindow,.settingsLayout),
+html[data-mm-script-fonts] .mm-tab-glow-popover :is(button,input,select,h2) {
+  font-family:var(--mm-user-type-face,var(--mm-font-body)) !important;
+}
+html[data-mm-script-fonts] .shell .gameTabs > button > :is(.glyph,.gameClientIcon),
+html[data-mm-script-fonts] .shell > aside .nav svg,
+html[data-mm-script-fonts] .shell .filterToggle svg {flex-shrink:0;}
+html[data-mm-script-fonts] .shell .settingsLayout :is(select, .settingRow > span, legend),
+html[data-mm-script-fonts] .shell .videoFilterScroll .facetCaption {
+  max-width:100%;min-width:0;overflow-wrap:anywhere;
+}
