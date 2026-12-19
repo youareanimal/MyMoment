@@ -24,8 +24,8 @@ export function lolPortraitCode(path: string) {
 }
 
 export function lolMapId(path: string) {
-  if (path === "/game-art/lol/maps/summoners-rift.webp") return "11";
-  if (path === "/game-art/lol/maps/howling-abyss.webp") return "12";
+  if (/^\/game-art\/lol\/maps\/(?:scene-)?summoners-rift\.webp$/.test(path)) return "11";
+  if (/^\/game-art\/lol\/maps\/(?:scene-)?howling-abyss\.webp$/.test(path)) return "12";
 }
 
 export function artworkUrl(key: string | undefined, epoch: number, localOnly: boolean) {

@@ -273,6 +273,11 @@ select,
   overflow: hidden;
 }
 header .gameTabs {
+  --tab-height: var(--b);
+  --tab-angle: 13deg;
+  /* A centered skew extends half the tab height times tan(angle) on each side. */
+  --tab-overhang: calc(var(--tab-height) * .5 * tan(var(--tab-angle)));
+  padding-inline: calc(var(--tab-overhang) + 6px);
   align-self: stretch;
   display: flex;
   align-items: stretch;
@@ -296,7 +301,7 @@ header .gameTabs {
   position: absolute;
   inset: 0;
   z-index: -1;
-  transform: skew(-13deg);
+  transform: skewX(calc(-1 * var(--tab-angle)));
   border-right: 1px solid #ffffff17;
 }
 .gameTabs button:after {
@@ -658,16 +663,11 @@ main .pageTitle .libraryCounts {
   display: flex;
   align-items: stretch;
   overflow: hidden;
+  /* Compact mode collapses clips, never the match header. */
   height: 102px;
   background:
     linear-gradient(100deg, rgb(var(--rgb) / 0.125), transparent 40%),
     linear-gradient(110deg, #ffffff03, transparent);
-}
-.compactMatch .stripe {
-  height: clamp(74px, 9vh, 90px);
-}
-.compactMatch[data-expanded="true"] .stripe {
-  height: clamp(85px, 10.2vh, 104px);
 }
 .stripe .heroImage {
   position: relative;
@@ -1628,9 +1628,10 @@ main .pageTitle .libraryCounts {
     gap: 5px;
     padding: 0 7px 6px;
   }
-  .gameTabs {
+  header .gameTabs {
+    --tab-height: 42px;
     width: 100%;
-    height: 42px;
+    height: var(--tab-height);
   }
   .gameTabs button {
     flex: 1;
@@ -1818,7 +1819,6 @@ main .pageTitle .libraryCounts {
   mix-blend-mode: color;
 }
 [data-theme="lol"] .mapStripe .illustration {
-  filter: brightness(2.4) contrast(1.14);
   opacity: 0.95;
 }
 [data-theme="val"] .heroImage img {
@@ -1847,6 +1847,8 @@ header .gameTabs {
 }
 .gameTabs button::after {
   transform: none;
+  /* Stay horizontal and end at the skewed border at the shared baseline. */
+  translate: calc(-1 * var(--tab-overhang));
   border: none;
   inset: auto 0 0;
   height: var(--indicator-height);

@@ -1,0 +1,147 @@
+/* Non-modal floating player: leave the list interactive and retain theme tokens. */
+.shell > .mm-playerWindow.inspector {
+  position: fixed;
+  z-index: 14;
+  inset: 0 auto auto 0;
+  display: flex;
+  flex-direction: column;
+  isolation: isolate;
+  width: min(1060px, calc(100vw - 24px));
+  max-width: none;
+  max-height: min(800px, calc(100vh - 24px));
+  max-height: min(800px, calc(100dvh - 24px));
+  padding: 0;
+  overflow: hidden;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--base, #101722) 87%, transparent);
+  border: 0;
+  border-radius: 0;
+  -webkit-backdrop-filter: var(--mm-panel-frost, none);
+  backdrop-filter: var(--mm-panel-frost, none);
+  box-shadow: 0 16px 62px rgb(0 0 0 / .54), 0 0 0 1px rgb(255 255 255 / .12);
+}
+.shell > .mm-playerWindow[hidden] { display: none; }
+.mm-playerWindow:focus { outline: none; }
+.mm-playerTitlebar {
+  display: flex; align-items: center; gap: 6px; padding: 0 12px;
+  flex: none; min-height: 64px;
+  background: linear-gradient(90deg, rgb(var(--rgb) / .09), transparent 74%);
+}
+.mm-playerHandle {
+  flex: 1; align-self: stretch; min-width: 0; display: flex; align-items: center;
+  gap: 9px; padding: 4px 8px; cursor: grab; user-select: none; touch-action: none;
+}
+.mm-playerHandle[data-dragging] { cursor: grabbing; }
+.mm-playerHandle > svg { flex: none; color: var(--soft); }
+.mm-playerHeading { min-width: 0; display:grid; gap:3px; }
+.mm-playerHeading > h2 { margin:0; font-size:16px; font-weight:650; line-height:1.2; }
+.mm-playerHeading > span {
+  min-width: 0; color: var(--sub); font-size: 12px; overflow: hidden;
+  white-space: nowrap; text-overflow: ellipsis;
+}
+.mm-playerClose {
+  width: 34px; height: 34px; display: grid; place-items: center; flex: none;
+  padding: 0; background: none; border: 0; color: var(--ink); border-radius: 0; cursor: pointer;
+}
+.mm-playerClose:hover { background: rgb(var(--rgb) / .18); }
+.mm-playerHandle:focus-visible, .mm-playerClose:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.mm-playerScroll { min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.mm-playerWindow .viewer:not(:fullscreen) { border: 0; border-radius: 0; }
+.mm-playerWindow .playerMessage, .mm-playerWindow .inspectBody { margin-inline: clamp(12px, 2vw, 20px); }
+.mm-playerWindow .inspectBody { padding-bottom: 18px; }
+@media (max-width: 520px) {
+  .shell > .mm-playerWindow.inspector {
+    width: calc(100vw - 12px); max-height: calc(100vh - 12px); max-height: calc(100dvh - 12px); border-radius: 0;
+  }
+  .mm-playerHandle { gap: 6px; }
+}
+
+/* Keep artwork and blur behind the chrome; the decoded video stays crisp. */
+.mm-playerBackdrop {
+  position:absolute;
+  inset:0;
+  overflow:hidden;
+  pointer-events:none;
+  z-index:-1;
+  background:linear-gradient(134deg,rgb(var(--rgb) / .12),transparent 65%);
+}
+.mm-playerBackdrop img {
+  position:absolute;
+  display:block;
+  top:-8%;
+  right:-4%;
+  width:82%;
+  height:115%;
+  object-fit:cover;
+  object-position:54% 24%;
+  filter:blur(var(--mmp-hero-bg-blur,9px)) saturate(.88);
+  opacity:var(--mmp-hero-bg-alpha,.40);
+  mask-image:linear-gradient(90deg,transparent,#000 42%);
+}
+.mm-playerBackdrop::after {
+  content:"";
+  position:absolute;
+  inset:0;
+  background:linear-gradient(90deg,var(--base,#101722) 0%, transparent 76%),
+    linear-gradient(180deg,transparent 0%,color-mix(in srgb,var(--base,#101722) 72%,transparent) 100%);
+}
+.mm-playerWindow :is(.controls,.inspectBody,.playerMessage,.viewer:not(:fullscreen),button,input,select) {border-radius:0;}
+.mm-playerWindow .viewer video {filter:none;}
+
+/* Keep playback stationary. Only the information column scrolls when unusually
+   long metadata or a short desktop window makes it necessary. */
+.mm-playerWindow .mm-playerColumns {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) minmax(245px,29%);
+  gap:16px;
+  padding:12px 14px 14px;
+  align-items:start;
+}
+.mm-playerWindow .mm-playerMedia { min-width:0; }
+.mm-playerWindow .mm-playerColumns .viewer:not(:fullscreen) {
+  max-height:calc(100dvh - 116px);
+}
+.mm-playerWindow .mm-playerColumns .viewer video {object-fit:contain;}
+.mm-playerWindow .mm-playerColumns > .inspectBody {
+  min-width:0;
+  margin:0;
+  padding:2px 4px 8px 0;
+  max-height:min(704px,calc(100dvh - 114px));
+  overflow:auto;
+  overscroll-behavior:contain;
+  scrollbar-width:thin;
+}
+.mm-playerWindow .mm-playerColumns .playerMessage {margin:8px 0 0;}
+.mm-playerWindow .mm-playerColumns .selectedActions {flex-wrap:wrap;}
+.mm-playerWindow .mm-playerColumns .clipDetails p {overflow-wrap:anywhere;}
+@media (max-width: 740px) {
+  .mm-playerWindow .mm-playerColumns {
+    grid-template-columns:minmax(0,1fr);
+    gap:12px;
+    padding:8px 10px 12px;
+  }
+  .mm-playerWindow .mm-playerColumns > .inspectBody {max-height:none; overflow:visible; padding:0;}
+}
+
+
+/* Recording-specific controls follow the video; match information and its
+   seekable timeline stay in the independently scrollable right pane. */
+.mm-playerWindow .mm-playerClipSummary {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));
+  align-items:start;
+  gap:10px 16px;
+  margin-top:9px;
+  min-width:0;
+}
+.mm-playerWindow .mm-playerClipActions {min-width:0;}
+.mm-playerWindow .mm-playerClipSummary .clipDetails {padding:3px 0 0;}
+.mm-playerWindow .mm-playerClipSummary .clipDetails .titleLine {margin-bottom:6px;}
+.mm-playerWindow .inspectBody > .eventList:first-child {padding-top:2px;}
+.mm-playerWindow .mm-playerHighlights .events {max-height:152px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;}
+@media (min-width:741px) {
+  .mm-playerWindow .mm-playerColumns .viewer:not(:fullscreen) {max-height:max(120px,calc(100dvh - 260px));}
+}
+@media (741px <= width <= 800px) and (height <= 620px) {
+  .mm-playerWindow .mm-playerColumns .viewer:not(:fullscreen) {max-height:max(110px,calc(100dvh - 290px));}
+}

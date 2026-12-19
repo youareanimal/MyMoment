@@ -1,0 +1,35 @@
+
+.shell .asideFoot button.usage.usageBar {
+  display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center;
+  column-gap:8px; width:100%; margin-top:8px;
+  padding:5px clamp(6px,.7vw,12px); text-align:start;
+  border:0; border-radius:0; box-shadow:none; background:transparent;
+}
+.usageBarHeading {
+  min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  font-size:12px; line-height:16px; color:var(--sub,#b4b7bf);
+}
+.usageBarValue { display:grid; min-width:0; justify-items:stretch; }
+.usageBarTotal { font-size:11px; line-height:15px; white-space:nowrap; text-align:end; font-variant-numeric:tabular-nums; }
+.usageBarFace {
+  display:flex; align-items:stretch; position:relative; min-width:100%; height:7px;
+}
+.usageBarFace::before {
+  content:""; position:absolute; inset:2px 0; background:rgb(150 156 174 / .22); pointer-events:none;
+}
+.usageBarSegment { display:block; position:relative; min-width:3px; }
+.usageBarSegment::before { content:""; position:absolute; inset:2px 0; background:var(--amount-ink); }
+.usageBarSegment:hover { filter:brightness(1.2); }
+.usageBar [data-game="lol"] { --amount-ink:#d7ad6c; }
+.usageBar [data-game="val"] { --amount-ink:#f0717d; }
+.usageBarTip {
+  display:grid; gap:3px; position:absolute; z-index:10; right:0; bottom:calc(100% + 5px);
+  width:max-content; max-width:135px; padding:6px 9px; border-radius:0;
+  text-align:center; background:transparent; backdrop-filter:blur(20px) brightness(.64);
+  color:#f0f2f6; box-shadow:0 3px 15px #0008;
+  pointer-events:none; white-space:nowrap; font-size:11px;
+}
+.usageBarTip strong { color:var(--amount-ink); }
+@media (max-width:840px) {
+  .shell .asideFoot button.usage.usageBar { display:none; }
+}

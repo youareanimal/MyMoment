@@ -1,0 +1,366 @@
+/* Decorative edges become transparent instead of changing the existing box metrics.
+   Search, selected/interactive controls, focus rings, timeline and thumbnails retain affordances. */
+.shell > aside,
+.shell .gameNav,
+.shell .stage > .inspector,
+.shell .stripe .heroInfo { border-inline-color: transparent; }
+
+.shell > .workspace > header,
+.shell .nav + h4,
+.shell .accountSection + .accountSection,
+.shell .accountMatch .cards,
+.shell .grouped .cards,
+.shell .matchBanner,
+.shell .videoFilterHead,
+.shell .videoFacet legend,
+.shell .videoFilterFoot,
+.shell .inspector .eventList,
+.shell .inspector .infoGrid,
+.shell .settingRow:not(.pick),
+html .manage hr { border-block-color: transparent; }
+
+.shell .inspector .infoHero,
+.shell .inspector .empty-inspector,
+.shell .panelList > section,
+.shell .mm-appearance-grid fieldset { border-color: transparent; }
+
+.shell .day::after { background: transparent; }
+.shell .matchBanner::after { content: none; }
+/* The baseline rail was an inset shadow, not a border. Keep the selected
+   tab's own underline and glow, but remove its passive rail across the header. */
+.shell > .workspace > header:has(.gameTabs),
+.shell > .workspace > header .gameTabs { box-shadow: none; }
+
+.shell .accountMatch,
+.shell .accountMatch.unmatched,
+.shell .accountMatch[data-expanded="true"]:has(.card.selected) {
+  border-color: var(--mm-item-border,transparent);
+  border-radius: 0;
+  box-shadow: none;
+}
+.shell .accountMatch :is(.stripe,.matchHeroBackdrop,.mapStripe,.cards) { border-radius: 0; }
+/* Only the previous outer list-item stroke is restored, never the deleted dividers. */
+html[data-appearance-item-borders="on"] .shell .accountMatch { --mm-item-border: var(--theme-line); }
+.shell .mm-item-border-toggle { justify-content: space-between;gap: 8px;margin-block: 5px;padding: 5px 0;cursor: pointer; }
+.shell .mm-item-border-toggle > span { display: grid;gap: 2px; }
+.shell .mm-item-border-toggle > input { accent-color: var(--accent); }
+.shell .mm-item-border-toggle > input:focus-visible { outline: 2px solid var(--focus);outline-offset: 2px; }
+.shell[data-theme] .accountMatch::after { content: none; }
+
+/* Use one blur surface per panel, not one per clip nested inside a match.
+   This is a backdrop filter, so foreground text, artwork and video remain sharp. */
+.shell :is(.accounts button,.usage,.accountMatch,.panelList > section,.inspector .infoHero),
+.shell .card:not(.accountMatch .card) {
+  -webkit-backdrop-filter: var(--mm-panel-frost,none);
+  backdrop-filter: var(--mm-panel-frost,none);
+}
+
+/* Sidebar: keep the existing hover cue, but selection uses the former
+   text-and-icon settings appearance, without a filled tile. */
+.shell > aside .asideFoot .nav {
+  background:transparent;
+  -webkit-backdrop-filter:none;
+  backdrop-filter:none;
+  box-shadow:none;
+}
+.shell > aside .nav:not([aria-current="page"]):hover,
+.shell > aside .asideFoot .usageBar:not([aria-current="page"]):hover {
+  background:#ffffff0c;
+  color:#fff;
+}
+.shell > aside .nav.active[aria-current="page"],
+.shell > aside .asideFoot .usageBar[aria-current="page"] {
+  background:transparent;
+  box-shadow:none;
+  color:var(--accent);
+}
+.shell > aside .nav.active[aria-current="page"] small,
+.shell > aside .asideFoot .usageBar[aria-current="page"] :is(.usageBarHeading,.usageBarTotal) {
+  color:inherit;
+}
+
+
+/* Keep the selected accent, adding the same subtle hover background. */
+.shell > aside .nav[aria-current="page"]:hover,
+.shell > aside .asideFoot .usageBar[aria-current="page"]:hover {
+  background:#ffffff0c;
+}
+
+/* Press feedback ends on pointer release; it never becomes the selected fill. */
+.shell > aside .nav:is(:hover,[aria-current="page"]):active,
+.shell > aside .asideFoot .usageBar:is(:hover,[aria-current="page"]):active {
+  background:rgb(0 0 0 / .10);
+  color:var(--accent);
+  transition-duration:0s;
+}
+
+/* Press tint follows the game theme without changing the ring's data colors. */
+.shell > aside :is(.nav,.usageBar):active :is(.usageBarHeading,.usageBarTotal,small) {
+  color:inherit;
+}
+.shell > aside .nav:active > svg { color:inherit; stroke:currentColor; }
+.shell > aside .usageBar:active .usageBarSegment { filter:brightness(1.16); transition-duration:0s; }
+
+/* Top game tabs use a contained rectangular glow, without the old skewed tile or underline. */
+.shell > .workspace > header .gameTabs {
+  --tab-angle:0deg;
+  padding-inline:6px;
+  box-shadow:none;
+}
+.shell > .workspace > header .gameTabs button::before {
+  inset:5px 0;
+  transform:none;
+  border:0;
+  border-radius:0;
+  box-shadow:none;
+  pointer-events:none;
+}
+.shell > .workspace > header .gameTabs button::after {
+  content:none;
+}
+.shell > .workspace > header .gameTabs button:hover::before {
+  background:radial-gradient(ellipse closest-side at center,rgb(var(--rgb) / .14) 0%,rgb(var(--rgb) / .08) 35%,rgb(var(--rgb) / .025) 70%,transparent 100%);
+}
+.shell > .workspace > header .gameTabs button[aria-pressed="true"]::before,
+.shell[data-theme="val"] > .workspace > header .gameTabs button[aria-pressed="true"]::before {
+  background:radial-gradient(ellipse closest-side at center,rgb(var(--rgb) / .24) 0%,rgb(var(--rgb) / .15) 35%,rgb(var(--rgb) / .05) 70%,transparent 100%);
+}
+.shell > .workspace > header .gameTabs button[aria-pressed="true"]:hover::before,
+.shell[data-theme="val"] > .workspace > header .gameTabs button[aria-pressed="true"]:hover::before {
+  background:radial-gradient(ellipse closest-side at center,rgb(var(--rgb) / .29) 0%,rgb(var(--rgb) / .18) 35%,rgb(var(--rgb) / .06) 70%,transparent 100%);
+}
+
+/* Expanded recordings are thumbnails: do not stretch a lone clip across a wide match row. */
+.shell .accountMatch .cards > .card {
+  width:100%;
+  max-width:260px;
+  justify-self:start;
+}
+@media (min-width:1750px) {
+  .shell .accountMatch .cards {
+    grid-template-columns:repeat(auto-fill,minmax(190px,1fr));
+  }
+}
+
+/* Library controls share the same flat frosted treatment. */
+.shell main .pageTitle .button {
+  background:color-mix(in srgb,var(--panel) 50%,transparent);
+  -webkit-backdrop-filter:blur(10px);
+  backdrop-filter:blur(10px);
+  border-radius:0;
+}
+.shell main .pageTitle .button:hover {
+  border-color:rgb(var(--rgb) / .46);
+}
+.shell main .pageTitle .button:is([aria-pressed="true"],.expanded,[data-variant="solid"]) {
+  background:rgb(var(--rgb) / .15);
+}
+.shell .cards .card, .shell .cards .card .frame {border-radius:0;}
+
+
+.shell .cards .card {border-width:2px;}
+
+/* Show focus on the search frame, not as a second box around the input. */
+.shell main .pageTitle .button:is(:enabled,:disabled),
+.shell main .pageTitle .button:is([aria-pressed="true"],.expanded,[data-variant="solid"]) {
+  background:transparent;
+}
+
+.libraryAccountHeading { position:relative; min-width:0; max-width:min(48%,26rem); }
+.libraryAccountHeading h1 { margin:0; }
+.libraryAccountTrigger { display:flex; align-items:center; gap:7px; max-width:100%; min-height:34px; padding:0; color:inherit; font:inherit; background:none; border:0; cursor:pointer; text-align:left; }
+.libraryAccountTrigger > span, .libraryAccountMeta > b { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.libraryAccountTrigger:hover, .libraryAccountTrigger[aria-expanded="true"] { color:var(--soft); }
+.libraryAccountTrigger > svg { flex:none; width:15px; height:15px; opacity:.75; }
+.libraryAccountTrigger[aria-expanded="true"] > svg { transform:rotate(180deg); }
+.libraryAccountMenu { position:absolute; z-index:9; inset-block-start:calc(100% + 4px); inset-inline-start:0; width:max-content; min-width:min(212px, calc(100vw - 7rem)); max-width:min(320px, calc(100vw - 7rem)); max-height:min(290px, 55vh); overflow:auto; padding:4px; background:var(--base,#111722); border:1px solid rgb(var(--rgb) / .32); box-shadow:0 10px 26px #0007; border-radius:0; }
+.libraryAccountMenu > button { width:100%; display:flex; align-items:center; gap:12px; padding:8px 10px; text-align:left; color:var(--ink); border:0; background:transparent; cursor:pointer; }
+.libraryAccountMenu > button:is(:hover,:focus-visible) { background:rgb(var(--rgb) / .11); }
+.libraryAccountMenu > button[aria-checked="true"] { color:var(--soft); }
+.libraryAccountMenu > button > svg { width:15px; height:15px; flex:none; }
+.libraryAccountMeta { display:grid; flex:1; min-width:0; gap:2px; }
+.libraryAccountMeta small { color:var(--sub); font-size:11px; }
+
+.shell .videoFilters .libraryFilterSearch {
+  width:100%; margin:0 0 10px; padding:0 8px; gap:6px; min-height:34px; border-radius:0; box-shadow:none; background:transparent;
+}
+.shell .videoFilters .libraryFilterSearch:focus-within { border-color:rgb(var(--rgb) / .58); }
+.shell .videoFilters .libraryFilterSearch input { min-width:0; border:0; outline:0; box-shadow:none; border-radius:0; }
+.libraryFilterSearch > svg { width:15px; height:15px; flex:none; }
+.libraryFilterSearch :is(kbd,button) { flex:none; border-radius:0; white-space:nowrap; }
+
+/* A clear, square interaction surface; only the backdrop is blurred. */
+:root {
+  --control-glass: blur(8px);
+  --control-glass-hover: blur(11px) brightness(1.12);
+  --control-glass-press: blur(11px) brightness(.92);
+  --menu-glass: blur(20px) brightness(.64);
+}
+:is(.shell,.modal) :is(button,.button,select,summary,[role="menuitem"],[role="menuitemradio"],[role="menuitemcheckbox"]) {
+  background:transparent !important;
+  border-radius:0 !important;
+  box-shadow:none !important;
+}
+:is(.shell,.modal) :is(button,.button,select,summary,[role="menuitem"],[role="menuitemradio"],[role="menuitemcheckbox"]):not(:where(.matchExpand,.posterAmbientDrag)) {
+  -webkit-backdrop-filter:var(--control-glass) !important;
+  backdrop-filter:var(--control-glass) !important;
+}
+:is(.shell,.modal) :is(button,.button,select,summary):not(:where(.matchExpand,.posterAmbientDrag)):not(:disabled):is(:hover,:focus-visible) {
+  -webkit-backdrop-filter:var(--control-glass-hover) !important;
+  backdrop-filter:var(--control-glass-hover) !important;
+}
+:is(.shell,.modal) :is(button,.button,select,summary):not(:where(.matchExpand,.posterAmbientDrag)):not(:disabled):active {
+  -webkit-backdrop-filter:var(--control-glass-press) !important;
+  backdrop-filter:var(--control-glass-press) !important;
+}
+:is(.shell,.modal) :is(button,.button,select,summary):focus-visible {
+  outline:1px solid var(--focus,#b6d4ff); outline-offset:2px;
+}
+.shell :is(.libraryAccountMenu,.videoFilters,.posterEditingDock,[role="menu"],[role="listbox"]), .modal {
+  background:transparent !important;
+  border-radius:0 !important;
+  -webkit-backdrop-filter:var(--menu-glass);
+  backdrop-filter:var(--menu-glass);
+  text-shadow:0 1px 2px #000a;
+}
+.shell :is(.videoFilterHead,.videoFilterFoot,.posterDockHead,.recordBlock[open],.posterTune details[open]) {
+  background:transparent !important; border-radius:0 !important;
+}
+.shell .libraryAccountMenu > button:is(:hover,:focus-visible,[aria-checked="true"]) { color:var(--soft); }
+.shell :is(.libraryAccountMenu,.videoFilters,.posterEditingDock) :is(button,summary):focus-visible { outline-offset:-2px; }
+/* Modern Edge/WebView paints the native picker in the top layer. */
+@supports (appearance:base-select) and selector(::picker(select)) {
+  :is(.shell,.modal) select, :is(.shell,.modal) select::picker(select) { appearance:base-select; }
+  :is(.shell,.modal) select::picker(select) {
+    background:transparent; border-radius:0; border:1px solid var(--theme-line,#a9b7cb60);
+    color:var(--ink,#f2f5fc); box-shadow:0 9px 22px #0007;
+    -webkit-backdrop-filter:var(--menu-glass); backdrop-filter:var(--menu-glass);
+  }
+  :is(.shell,.modal) select option { background:transparent; border-radius:0; padding:5px 8px; }
+  :is(.shell,.modal) select option:is(:checked,:hover,:focus-visible) { color:var(--soft,#c5deff); text-shadow:0 1px 3px #000; }
+  :is(.shell,.modal) select option:is(:hover,:focus-visible) { outline:1px solid var(--theme-line,#a9b7cb60); outline-offset:-1px; }
+}
+@media (forced-colors:active) {
+  :is(.shell,.modal) :is(button,.button,select,summary):focus-visible { outline-color:Highlight; }
+  .shell :is(.libraryAccountMenu,.videoFilters,.posterEditingDock),.modal { background:Canvas !important; }
+}
+
+/* Full-row hit targets sit above text, artwork and map. Do not sample those pixels: keep them outside the glass controls in every state, including keyboard focus. */
+.shell .stripe :is(.matchExpand,.posterAmbientDrag) {
+  -webkit-backdrop-filter:none !important;
+  backdrop-filter:none !important;
+}
+
+/* Draw a local highlight above the art, without filtering it or intercepting clicks. */
+.shell .stripe > .matchPointerGlow { display:none; pointer-events:none; }
+@media (any-hover:hover) and (forced-colors:none) {
+  html:not([data-appearance-match-spotlight="off"],[data-match-spotlight-inert]) .shell .stripe > .matchPointerGlow {
+    display:block;
+    visibility:hidden;
+    opacity:0;
+    position:absolute;
+    inset:0 auto auto 0;
+    z-index:4;
+    /* The width is relative to this row; look preferences may extend beyond its clipped edges. */
+    width:var(--mm-match-spotlight-width,70%);
+    aspect-ratio:1;
+    mix-blend-mode:screen;
+    background:radial-gradient(circle closest-side,
+      rgb(255 255 255 / .15) 0%,
+      color-mix(in srgb,var(--soft) 12%,transparent) 24%,
+      rgb(var(--rgb) / .075) 49%,
+      rgb(var(--rgb) / .025) 82%,
+      transparent 100%);
+    transition:opacity 380ms ease-out, visibility 0s linear 380ms;
+  }
+  html:not([data-appearance-match-spotlight="off"],[data-match-spotlight-inert]) .shell .stripe:hover > .matchPointerGlow[data-active] {
+    visibility:visible;
+    opacity:var(--mm-match-spotlight-alpha,1);
+    transition:opacity 240ms ease-out;
+  }
+}
+@media (prefers-reduced-motion:reduce) {
+  .shell .stripe > .matchPointerGlow { transition:none !important; }
+}
+
+/* Activation is separate from hover (it also works when the hover radius is 0). */
+.shell .matchExpand > .matchClickFeedback {
+  position:absolute;
+  inset:0;
+  pointer-events:none;
+  opacity:0;
+  background:rgb(var(--rgb) / .035);
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--soft) 47%,transparent),
+    inset 0 0 18px rgb(var(--rgb) / .14);
+}
+.shell .matchExpand:active > .matchClickFeedback { opacity:.58; }
+
+/* Clip the row only while expanding or collapsing. */
+.shell .matchClipRegion[data-moving] { overflow:clip; }
+
+/* Settings has its own local navigation, separate from the recording sidebar. */
+.settingsLayout {
+  display:grid;
+  grid-template-columns:clamp(152px,17vw,207px) minmax(0,1fr);
+  gap:clamp(14px,2vw,30px);
+  align-items:start;
+  max-width:1230px;
+}
+.settingsNavigation { display:grid; align-content:start; gap:5px; position:sticky; top:0; min-width:0; }
+.settingsNavigation > button {
+  display:grid; grid-template-columns:16px minmax(0,1fr);
+  gap:9px; align-items:center; min-height:55px; min-width:0;
+  padding:7px 10px; border:0; border-inline-start:2px solid transparent;
+  color:var(--sub); cursor:pointer; text-align:start;
+}
+.settingsNavigation > button > svg { width:16px; height:16px; }
+.settingsNavigation > button b, .settingsNavigation > button small { display:block; text-wrap:pretty; }
+.settingsNavigation > button b { font-size:13px; font-weight:650; }
+.settingsNavigation > button small { margin-top:2px; font-size:11px; color:var(--sub); }
+.settingsNavigation > button:hover { color:var(--ink); }
+.settingsNavigation > button[aria-current="page"] { border-inline-start-color:var(--accent); color:var(--accent); }
+.settingsContent { min-width:0; }
+.settingsContent > section { min-width:0; }
+.settingsContent .settingsStorageLink { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; }
+@media (max-width:900px) {
+  .settingsLayout { grid-template-columns:minmax(0,1fr); gap:12px; }
+  .settingsNavigation { position:static; grid-template-columns:repeat(auto-fit,minmax(min(103px,100%),1fr)); gap:3px; }
+  .settingsNavigation > button { min-height:37px; padding:5px 7px; gap:6px; }
+  .settingsNavigation > button small { display:none; }
+}
+
+/* Standard and primary actions use the theme text, with an accent outline. Quiet,
+   destructive, icon-only and navigation controls keep their own hierarchy. */
+:is(.shell,.modal) .button:is(.standard,.solid,.batchToggle,.filterToggle) {
+  color:var(--mm-text,var(--ink)) !important;
+  border:1px solid var(--mm-accent,var(--accent)) !important;
+}
+
+/* Remove the old shared slabs behind game filters and the sticky batch bar. */
+.shell :is(.toolbar .seg,.bulk) {
+  background:transparent !important;
+  border-color:transparent;
+  border-radius:0;
+  box-shadow:none;
+}
+.shell .toolbar .seg { gap:6px; padding:0; flex-wrap:wrap; }
+.shell .bulk {
+  -webkit-backdrop-filter:var(--control-glass);
+  backdrop-filter:var(--control-glass);
+}
+.shell :is(.toolbar .seg > button,.bulk > .button:not(.danger,.icon)) {
+  color:var(--mm-text,var(--ink)) !important;
+  border:1px solid var(--mm-accent,var(--accent)) !important;
+  border-radius:0;
+}
+.shell .toolbar .seg > button[aria-pressed="true"] {
+  font-weight:700;
+  text-decoration:none;
+}
+.shell .bulk > .button:disabled { opacity:.56; cursor:not-allowed; }
+
+
+:is(.shell,.modal) .button:is(.standard,.solid,.batchToggle,.filterToggle):is([aria-pressed="true"],[aria-expanded="true"],[aria-checked="true"],[aria-current="page"]),
+.shell :is(.toolbar .seg > button,.bulk > .button:not(.danger,.icon)):is([aria-pressed="true"],[aria-expanded="true"],[aria-checked="true"],[aria-current="page"]) {
+  color:var(--mm-accent,var(--accent)) !important;
+}
