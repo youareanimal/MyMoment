@@ -1,4 +1,4 @@
-import { parseFontSettings, type FontSettings } from "./typography-model";
+import { parseFontSettings, type FontSettings } from "./typography-model.ts";
 
 export type AppearanceGame = "lol" | "val";
 export type Wallpaper = "off" | "builtin" | "val-legacy" | "personal";
