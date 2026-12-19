@@ -92,6 +92,7 @@ import "./lol-client-banner.css";
 import "./match-result-badge.css";
 import "./clean-surfaces.css";
 import "./disclosure-motion.css";
+import "./square-corners.css";
 import { useDisclosurePresence, useTriggerDisclosureMotion } from "./disclosure-motion";
 import {PosterDock,usePosterLayout} from "./poster-desktop";
 import { applyPosterRightEdge } from "./poster-right-edge";
@@ -101,25 +102,28 @@ import type {CSSProperties} from "react";
 import { AppearancePanel, useAppearance } from "./appearance-panel";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 const DISPLAY_BUILD_VERSION = import.meta.env.VITE_MYMOMENT_BUILD_VERSION || "0.2.7";
-function WindowChrome() {
-  const control = async (action: "minimize" | "toggleMaximize" | "close") => {
-    try {
-      const window = getCurrentWindow();
-      if (action === "minimize") await window.minimize();
-      else if (action === "toggleMaximize") await window.toggleMaximize();
-      else await window.close();
-    } catch {
-      // Preview mode and browser builds do not expose native window controls.
-    }
-  };
+function desktopWindow() {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window
+    ? getCurrentWindow()
+    : undefined;
+}
+async function controlWindow(action: "minimize" | "toggleMaximize" | "close") {
+  const window = desktopWindow();
+  if (!window) return;
+  try {
+    if (action === "minimize") await window.minimize();
+    else if (action === "toggleMaximize") await window.toggleMaximize();
+    else await window.close();
+  } catch (error) {
+    console.error("MyMoment window action failed:", action, error);
+  }
+}
+function WindowControls() {
   return (
-    <div className="windowChrome" data-tauri-drag-region>
-      <div className="windowChromeTitle" data-tauri-drag-region>MyMoment Vault</div>
-      <div className="windowChromeActions">
-        <button type="button" aria-label="最小化" title="最小化" onClick={() => void control("minimize")}><Minus /></button>
-        <button type="button" aria-label="最大化或还原" title="最大化或还原" onClick={() => void control("toggleMaximize")}><Square /></button>
-        <button type="button" aria-label="关闭" title="关闭" onClick={() => void control("close")}><X /></button>
-      </div>
+    <div className="windowControls" role="group" aria-label="窗口控制" data-tauri-drag-region="false">
+      <button type="button" aria-label="最小化" title="最小化" onClick={() => void controlWindow("minimize")}><Minus aria-hidden="true" /></button>
+      <button type="button" aria-label="最大化或还原" title="最大化或还原" onClick={() => void controlWindow("toggleMaximize")}><Square aria-hidden="true" /></button>
+      <button type="button" aria-label="关闭" title="关闭" onClick={() => void controlWindow("close")}><X aria-hidden="true" /></button>
     </div>
   );
 }
@@ -341,12 +345,13 @@ function MatchSection({
   let centered=centeredHero(items,code);
   if(centered&&failedCentered.has(centerPath(centered)))centered=centeredHero(items,code,true);
   if(centered&&failedCentered.has(centerPath(centered)))centered=undefined;
-  const resolvedArt=centered?centerPath(centered):fullArt;
+  const resolvedArt=fullArt??(centered?centerPath(centered):undefined);
   const splash=resolvedArt===failedPoster?undefined:resolvedArt;
+  const activeCentered=centered&&splash===centerPath(centered)?centered:undefined;
   const artStyle=splash ? {
     "--mmp-hero-bg-source":"url("+JSON.stringify(splash)+")",
-    ...(centered?{"--mmp-face-x":centered.faceX+"%","--mmp-face-y":centered.faceY+"%",
-      "--mmp-centered-height":centered.height+"px","--mmp-anchor-y":centered.anchorY+"px"}:{}),
+    ...(activeCentered?{"--mmp-face-x":activeCentered.faceX+"%","--mmp-face-y":activeCentered.faceY+"%",
+      "--mmp-centered-height":activeCentered.height+"px","--mmp-anchor-y":activeCentered.anchorY+"px"}:{}),
   } as CSSProperties : undefined;
   const mapKey=details?.map?.normalize("NFKC").toLowerCase().replace(/[\p{P}\p{Z}\s]/gu,"");
   const modeKey=details?.mode?.normalize("NFKC").toLowerCase()??"";
@@ -356,10 +361,10 @@ function MatchSection({
   const aramBadge=abyssMap || /^(?:屠夫之桥|butchersbridge|莲华桥|绽灵之桥|koeshincrossing)$/.test(mapKey ?? "")
     ||/大乱斗|aram/.test(modeKey);
   const riftBadge=typeof mapKey==="string"&&/^(?:召唤师峡谷(?:排位)?|summonersrift)$/.test(mapKey);
-  const mapBadge=game==="lol"?(riftBadge?"summoners-rift.png":aramBadge?"aram.png":undefined):undefined;
+  const mapBadge=game==="lol"?(riftBadge?"/game-art/lol/maps/summoners-rift.webp":aramBadge?"/game-art/lol/maps/howling-abyss.webp":undefined):undefined;
   const hasConcreteMap = !!mapKey && !/^(?:未知|未确认|未识别|未知地图|地图(?:未知|未确认|未识别|未记录)|unknown(?:map)?|mapunknown|unconfirmed|unidentified|na)$/.test(mapKey);
   const mapUnknown = game === "lol" && !!identity && !hasConcreteMap;
-  const aramIconOnly = mapBadge === "aram.png" && !hasConcreteMap;
+  const aramIconOnly = !!mapBadge && aramBadge && !hasConcreteMap;
   const inlineMapBadge = riftBadge || abyssMap || aramIconOnly ? mapBadge : undefined;
   const inlineMapLabel = riftBadge ? "召唤师峡谷" : abyssMap ? "嚎哭深渊" : "大乱斗";
   const mapLabel = aramIconOnly ? "" : mapUnknown ? "地图未识别" : details?.map ?? "";
@@ -420,16 +425,16 @@ function MatchSection({
             title="拖动海报背景；不移动前景或地图"><GripHorizontal size={15} aria-hidden="true" /></button>
         </Fragment>}
         <div className="matchHeroBackdrop" data-no-poster={!splash||undefined} aria-hidden="true">
-          <div className="matchHeroArt" data-centered={centered?.file} data-skin-id={centered?.skinId} style={artStyle}>
+          <div className="matchHeroArt" data-centered={activeCentered?.file} data-skin-id={activeCentered?.skinId} style={artStyle}>
             {splash && (
               <img
                 key={splash}
-                data-wide={centered ? "true" : undefined}
+                data-wide={activeCentered ? "true" : undefined}
                 src={splash}
                 alt=""
                 loading="lazy"
                 decoding="async"
-                onError={() => {if(centered)setFailedCentered(old=>new Set([...old,splash])); else {setFailedPoster(splash);artworkFailed(splash);}}}
+                onError={() => {if(activeCentered)setFailedCentered(old=>new Set([...old,splash])); else {setFailedPoster(splash);artworkFailed(splash);}}}
                 onLoad={(e) => {
                   const image = e.currentTarget;
                   image.dataset.loaded = "true";
@@ -462,7 +467,7 @@ function MatchSection({
           <div className="resultText" data-poster-copy="result">
             {inlineMapBadge ? (
               <div className="matchResultWithMap">
-                <img className="matchResultMapBadge" src={"/game-art/lol/mode-badges/"+inlineMapBadge}
+                <img className="matchResultMapBadge" src={inlineMapBadge}
                   alt={inlineMapLabel} title={inlineMapLabel} width={28} height={28} loading="lazy" />
                 {resultLines}
               </div>
@@ -483,7 +488,7 @@ function MatchSection({
         <div className="mapStripe" data-map-unknown={mapUnknown||undefined}>
           {!aramIconOnly && backdrop && <div className="matchStripeMapArt"><Art src={backdrop} /></div>}
           {!inlineMapBadge && <b data-poster-copy="map" title={aramIconOnly ? undefined : mapUnknown ? "当前录像资料没有记录具体地图" : details?.map}>
-            {mapBadge&&<img className="matchMapBadge" src={"/game-art/lol/mode-badges/"+mapBadge} alt={riftBadge?"召唤师峡谷图标":"大乱斗模式图标"} loading="lazy" />}
+            {mapBadge&&<img className="matchMapBadge" src={mapBadge} alt={riftBadge?"召唤师峡谷图标":"大乱斗模式图标"} loading="lazy" />}
             {mapLabel && <span className="matchMapName">{mapLabel}</span>}
           </b>}
         </div>
@@ -1390,10 +1395,11 @@ function App() {
     const skin = matchLoLSkin(items, code);
     const original = matchArtwork(current.game, current.hero, current.map, current.heroEn).splash;
     const base = centeredHero(items, code, true);
+    const basePath = base ? centerPath(base) : undefined;
     return {
-      poster: skin?.banner || (base ? centerPath(base) : original),
-      fallback: skin?.banner && base ? centerPath(base) : original,
-      finalFallback: original,
+      poster: skin?.banner || original || basePath,
+      fallback: original || basePath,
+      finalFallback: original || basePath,
       skin: skin?.name,
       hero: current.hero,
     };
@@ -1414,7 +1420,6 @@ function App() {
   );
   return (
     <div className="shell" data-theme={theme}>
-      <WindowChrome />
       {appearance.image && <div className="mm-wallpaper" aria-hidden="true"
         style={{ backgroundImage: 'url("' + appearance.image + '")' }} />}
       {posterDock&&page==="all"&&<PosterDock game={game || lastLibraryGame.current} close={()=>setPosterDock(false)} />}
@@ -1452,7 +1457,7 @@ function App() {
         </div>
       </SidebarRail>
       <div className="workspace">
-        <header>
+        <header data-tauri-drag-region="deep">
           <div className="gameTabs" role="group" aria-label="切换游戏">
             {(["lol", "val"] as const).map((g) => (
               <button
@@ -1500,6 +1505,7 @@ function App() {
           >
             <RefreshCw className={busy ? "spin" : ""} />
           </Button>
+          <WindowControls />
         </header>
         <div className="stage">
           <main ref={scroll} onScroll={updateMatchSpotlight}>
@@ -2395,5 +2401,6 @@ function App() {
   );
 }
 createRoot(document.getElementById("root")!).render(<App />);
+
 
 

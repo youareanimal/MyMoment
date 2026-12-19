@@ -9,7 +9,6 @@ import { artKey as keyFor, artworkUrl, uniqueArtAliases, lolMapId, lolPortraitCo
 type Index = {
   portrait: Record<string, string>;
   backdrop: Record<string, string>;
-  splash?: Record<string, string>;
 };
 
 const manifests: Record<string, Index> = import.meta.glob<Index>("./*-art.json", {
@@ -41,11 +40,6 @@ const tables = (["lol", "val"] as const).map((game) => {
     game,
     portraits: table(data?.portrait),
     maps: table(data?.backdrop),
-    splashes: table(Object.fromEntries(Object.entries(data?.splash ?? {}).filter(([, path]) =>
-      path.startsWith("/game-art/" + game + "/match-splash/") &&
-      /^[a-z0-9_-]+\.(?:webp|png|jpe?g)$/i.test(path.split("/").at(-1) ?? "") &&
-      !path.includes("..")
-    ))),
   };
 });
 
@@ -63,8 +57,9 @@ export function matchArtwork(
   return {
     portrait: byCode ?? (hero ? table?.portraits.get(keyFor(hero)) : undefined) ?? online.portrait,
     backdrop: (map ? table?.maps.get(keyFor(map)) : undefined) ?? online.backdrop,
-    splash: (heroEn ? table?.splashes.get(keyFor(heroEn)) : undefined) ??
-      (hero ? table?.splashes.get(keyFor(hero)) : undefined) ?? online.splash,
+    // Match splashes are intentionally not bundled. Always resolve them from
+    // the cache/custom protocol instead of a stale public asset path.
+    splash: online.splash,
   };
 }
 

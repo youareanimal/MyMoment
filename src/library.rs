@@ -161,6 +161,18 @@ pub fn list_library(db: &Connection) -> Result<Value> {
             // Sources can disappear; do not keep showing the old inferred ARAM map.
             item["map"] = json!("");
         }
+        if item["game"] == "lol" {
+            if let Some(id) = item["skinId"]
+                .as_i64()
+                .filter(|id| crate::lol_skins::valid_skin_id(*id))
+            {
+                // Only the predefined same-origin artwork route is exposed. The
+                // native cache maps chroma IDs to their verified parent splash.
+                item["skinBanner"] = json!(format!(
+                    "http://moment.localhost/art/lol-skin-{id}?v=0"
+                ));
+            }
+        }
         out.push(item);
     }
     let mut q = db.prepare("SELECT path,game,manual FROM sources ORDER BY manual DESC,path")?;

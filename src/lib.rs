@@ -3,6 +3,7 @@ mod aclos;
 pub mod artwork;
 mod discover;
 mod icreate;
+mod lol_skins;
 mod library;
 pub mod media;
 pub mod relocate;
@@ -253,6 +254,8 @@ pub fn scan(db: &mut Connection, env: &Environment) -> Result<Report> {
     let mut items = discover::collect(&roots, &linked, &mut report);
     relocate::merge(db, &mut items, &linked, &mut report)?;
     icreate::historical(db, &items, &linked, &mut report)?;
+    let skin_facts = lol_skins::facts(env);
+    lol_skins::apply(db, &skin_facts)?;
     type Old = (i64, String, i64, i64, String, bool);
     let old: Vec<Old> = db
         .prepare("SELECT id,key,size,stamp,identity,online FROM videos")?
