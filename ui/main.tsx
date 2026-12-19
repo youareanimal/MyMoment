@@ -112,9 +112,10 @@ function WindowChrome() {
       // Preview mode and browser builds do not expose native window controls.
     }
   };
+  const drag = () => { void getCurrentWindow().startDragging().catch(() => undefined); };
   return (
     <div className="windowChrome" data-tauri-drag-region>
-      <div className="windowChromeTitle" data-tauri-drag-region>MyMoment Vault</div>
+      <div className="windowChromeTitle" data-tauri-drag-region onPointerDown={drag}>MyMoment Vault</div>
       <div className="windowChromeActions">
         <button type="button" aria-label="最小化" title="最小化" onClick={() => void control("minimize")}><Minus /></button>
         <button type="button" aria-label="最大化或还原" title="最大化或还原" onClick={() => void control("toggleMaximize")}><Square /></button>
@@ -356,10 +357,10 @@ function MatchSection({
   const aramBadge=abyssMap || /^(?:屠夫之桥|butchersbridge|莲华桥|绽灵之桥|koeshincrossing)$/.test(mapKey ?? "")
     ||/大乱斗|aram/.test(modeKey);
   const riftBadge=typeof mapKey==="string"&&/^(?:召唤师峡谷(?:排位)?|summonersrift)$/.test(mapKey);
-  const mapBadge=game==="lol"?(riftBadge?"summoners-rift.png":aramBadge?"aram.png":undefined):undefined;
+  const mapBadge=game==="lol"?(riftBadge?"/game-art/lol/maps/summoners-rift.webp":aramBadge?"/game-art/lol/maps/howling-abyss.webp":undefined):undefined;
   const hasConcreteMap = !!mapKey && !/^(?:未知|未确认|未识别|未知地图|地图(?:未知|未确认|未识别|未记录)|unknown(?:map)?|mapunknown|unconfirmed|unidentified|na)$/.test(mapKey);
   const mapUnknown = game === "lol" && !!identity && !hasConcreteMap;
-  const aramIconOnly = mapBadge === "aram.png" && !hasConcreteMap;
+  const aramIconOnly = !!mapBadge && aramBadge && !hasConcreteMap;
   const inlineMapBadge = riftBadge || abyssMap || aramIconOnly ? mapBadge : undefined;
   const inlineMapLabel = riftBadge ? "召唤师峡谷" : abyssMap ? "嚎哭深渊" : "大乱斗";
   const mapLabel = aramIconOnly ? "" : mapUnknown ? "地图未识别" : details?.map ?? "";
@@ -462,7 +463,7 @@ function MatchSection({
           <div className="resultText" data-poster-copy="result">
             {inlineMapBadge ? (
               <div className="matchResultWithMap">
-                <img className="matchResultMapBadge" src={"/game-art/lol/mode-badges/"+inlineMapBadge}
+                <img className="matchResultMapBadge" src={inlineMapBadge}
                   alt={inlineMapLabel} title={inlineMapLabel} width={28} height={28} loading="lazy" />
                 {resultLines}
               </div>
@@ -483,7 +484,7 @@ function MatchSection({
         <div className="mapStripe" data-map-unknown={mapUnknown||undefined}>
           {!aramIconOnly && backdrop && <div className="matchStripeMapArt"><Art src={backdrop} /></div>}
           {!inlineMapBadge && <b data-poster-copy="map" title={aramIconOnly ? undefined : mapUnknown ? "当前录像资料没有记录具体地图" : details?.map}>
-            {mapBadge&&<img className="matchMapBadge" src={"/game-art/lol/mode-badges/"+mapBadge} alt={riftBadge?"召唤师峡谷图标":"大乱斗模式图标"} loading="lazy" />}
+            {mapBadge&&<img className="matchMapBadge" src={mapBadge} alt={riftBadge?"召唤师峡谷图标":"大乱斗模式图标"} loading="lazy" />}
             {mapLabel && <span className="matchMapName">{mapLabel}</span>}
           </b>}
         </div>
@@ -2395,5 +2396,6 @@ function App() {
   );
 }
 createRoot(document.getElementById("root")!).render(<App />);
+
 
 
