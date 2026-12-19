@@ -19,6 +19,8 @@ import {
   Folder,
   FolderPlus,
   GripHorizontal,
+  Minus,
+  Square,
   HardDrive,
   Heart,
   LayoutGrid,
@@ -97,7 +99,30 @@ import {centeredHero,centerPath,isFixtureMatch,matchLoLSkin} from "./centered-he
 import {canonicalChampionCode,nationalChampionTitle} from "./champion-names";
 import type {CSSProperties} from "react";
 import { AppearancePanel, useAppearance } from "./appearance-panel";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 const DISPLAY_BUILD_VERSION = import.meta.env.VITE_MYMOMENT_BUILD_VERSION || "0.2.7";
+function WindowChrome() {
+  const control = async (action: "minimize" | "toggleMaximize" | "close") => {
+    try {
+      const window = getCurrentWindow();
+      if (action === "minimize") await window.minimize();
+      else if (action === "toggleMaximize") await window.toggleMaximize();
+      else await window.close();
+    } catch {
+      // Preview mode and browser builds do not expose native window controls.
+    }
+  };
+  return (
+    <div className="windowChrome" data-tauri-drag-region>
+      <div className="windowChromeTitle" data-tauri-drag-region>MyMoment Vault</div>
+      <div className="windowChromeActions">
+        <button type="button" aria-label="最小化" title="最小化" onClick={() => void control("minimize")}><Minus /></button>
+        <button type="button" aria-label="最大化或还原" title="最大化或还原" onClick={() => void control("toggleMaximize")}><Square /></button>
+        <button type="button" aria-label="关闭" title="关闭" onClick={() => void control("close")}><X /></button>
+      </div>
+    </div>
+  );
+}
 const sections: Record<string, [string, LucideIcon]> = {
   all: ["全部录像", LayoutGrid],
   star: ["我的收藏", Heart],
@@ -1389,6 +1414,7 @@ function App() {
   );
   return (
     <div className="shell" data-theme={theme}>
+      <WindowChrome />
       {appearance.image && <div className="mm-wallpaper" aria-hidden="true"
         style={{ backgroundImage: 'url("' + appearance.image + '")' }} />}
       {posterDock&&page==="all"&&<PosterDock game={game || lastLibraryGame.current} close={()=>setPosterDock(false)} />}
@@ -2369,3 +2395,5 @@ function App() {
   );
 }
 createRoot(document.getElementById("root")!).render(<App />);
+
+
