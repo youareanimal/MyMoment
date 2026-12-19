@@ -118,7 +118,7 @@ export function decodePair(raw:string):ArtworkLayout {
     if(!b||typeof b!=="object"||Array.isArray(b))throw new Error("海报背景方案格式不正确。");
     for(const k of Object.keys(backdropRanges) as (keyof typeof backdropRanges)[]){
       const [lo,hi]=backdropRanges[k],n=b[k];
-      if((k in backdropControlDefaults)&&n===undefined)continue;
+      if((k in backdropControlDefaults || k==="ambientCopiesSpacing")&&n===undefined)continue;
       if(typeof n!=="number"||!Number.isInteger(n)||n<lo||n>hi)throw new Error("海报背景数值超出范围："+k);
     }
     if(b.extendRight!==undefined&&typeof b.extendRight!=="boolean")throw new Error("invalid extendRight");
