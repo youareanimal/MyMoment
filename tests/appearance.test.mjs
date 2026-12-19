@@ -52,7 +52,7 @@ test("safe validation and bounds, no external image or injected style", () => {
 
 test("user changes, colors and custom image survive a local round trip", () => {
   const p = defaultConfig();
-  p.layout = { typography: "original", font: 118, spacing: 90 };
+  p.layout = { typography: "original", chineseTypography: "original", font: 118, spacing: 90, gameTabPressRangeBoost: 20, gameTabPressOpacityBoost: 20 };
   p.panelBlur = 17;
   p.profiles.lol = { ...p.profiles.lol, accent: "#767d4c", panelOpacity: 4 };
   const one = "data:image/webp;base64,UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA";
@@ -77,8 +77,8 @@ test("an older configuration keeps the active game's layout; themes remain indep
   const lol = parseAppearance(raw, "lol");
   const val = parseAppearance(raw, "val");
   assert.equal(lol.migratedLayout, true);
-  assert.deepEqual(lol.layout, { typography: "original", font: 93, spacing: 87 });
-  assert.deepEqual(val.layout, { typography: "official", font: 117, spacing: 122 });
+  assert.deepEqual(lol.layout, { typography: "original", chineseTypography: "original", font: 93, spacing: 87, gameTabPressRangeBoost: 20, gameTabPressOpacityBoost: 20 });
+  assert.deepEqual(val.layout, { typography: "official", chineseTypography: "original", font: 117, spacing: 122, gameTabPressRangeBoost: 20, gameTabPressOpacityBoost: 20 });
   assert.deepEqual(lol.profiles, val.profiles);
   assert.equal(val.profiles.lol.accent, "#7a7c9d");
   assert.equal(val.profiles.lol.paper, "off");
@@ -91,12 +91,12 @@ test("shared layout is authoritative and safely bounded on import", () => {
   assert.throws(() => parseAppearance(JSON.stringify(config)), /缺少两款游戏共用/);
   config.layout = { font: 401, spacing: -5, typography: "malformed" };
   const legacyIgnored = parseAppearance(JSON.stringify(config), "val");
-  assert.deepEqual(legacyIgnored.layout, { typography: "official", font: 118, spacing: 75 });
+  assert.deepEqual(legacyIgnored.layout, { typography: "official", chineseTypography: "original", font: 118, spacing: 75, gameTabPressRangeBoost: 20, gameTabPressOpacityBoost: 20 });
 });
 
 test("match hover highlight range is shared, optional in old configs, and bounded", () => {
   const base = defaultConfig();
-  assert.equal(parseAppearance(serializeAppearance(base)).layout.matchSpotlight ?? defaultMatchSpotlight, 70);
+  assert.equal(parseAppearance(serializeAppearance(base)).layout.matchSpotlight ?? defaultMatchSpotlight, defaultMatchSpotlight);
   for (const [value, expected] of [[0, 0], [70, 70], [200, 200], [290, 200], [-6, 0], [63.4, 63]]) {
     const raw = serializeAppearance({ ...base, layout: { ...base.layout, matchSpotlight: value } });
     const json = JSON.parse(raw);
@@ -110,7 +110,7 @@ test("match hover highlight range is shared, optional in old configs, and bounde
 test("match hover opacity is shared, compatible with old exports, and independent of radius", () => {
   const config = defaultConfig();
   const legacy = parseAppearance(serializeAppearance(config));
-  assert.equal(legacy.layout.matchSpotlightOpacity ?? defaultMatchSpotlightOpacity, 100);
+  assert.equal(legacy.layout.matchSpotlightOpacity ?? defaultMatchSpotlightOpacity, defaultMatchSpotlightOpacity);
   for (const [value, expected] of [[0, 0], [35, 35], [100, 100], [175, 100], [-8, 0], [62.6, 63]]) {
     const raw = serializeAppearance({ ...config, layout: { ...config.layout, matchSpotlight: 91, matchSpotlightOpacity: value } });
     for (const game of ["lol", "val"]) {

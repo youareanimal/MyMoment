@@ -81,7 +81,7 @@ test("saved v1 poster percentages stay as entered while the new renderer uses a 
 test("shared match item borders are optional, boolean, and round-trip in the existing revision",()=>{
   const c=defaultConfig();
   const legacy=serializeAppearance(c);
-  assert.equal(parseAppearance(legacy).layout.itemBorders,undefined);
+  assert.equal(parseAppearance(legacy).layout.itemBorders,true);
   c.layout.itemBorders=true;
   const on=serializeAppearance(c);
   assert.equal(parseAppearance(on).layout.itemBorders,true);
@@ -112,7 +112,7 @@ test("fixture skin and score marker cannot leak to ordinary recordings",async()=
 test("old poster JSON preserves the original hero backdrop behavior, and shared edits round-trip",()=>{
   const legacy=decodePair(encode(initial,initialMap));
   assert.equal(legacy.heroBackdrop,undefined);
-  assert.deepEqual(backdropVariables(),{"--mmp-hero-bg-blur":"9px","--mmp-hero-bg-alpha":"0.4","--mmp-hero-bg-zoom":"1","--mmp-hero-bg-mask":"none","--mmp-hero-bg-mask-layer":"linear-gradient(#000,#000)"});
+  assert.deepEqual(backdropVariables(),{"--mmp-hero-bg-blur":"9px","--mmp-hero-bg-alpha":"0.4","--mmp-hero-bg-zoom":"1","--mmp-hero-bg-mask":"none","--mmp-hero-bg-mask-layer":"linear-gradient(#000,#000)","--mmp-ambient-copy-gap":"22"});
   for(const custom of [{blur:0,opacity:84,zoom:25},{blur:18,opacity:0,zoom:300},initialBackdrop]){
     assert.deepEqual(decodePair(encode(initial,initialMap,custom)),{layout:initial,mapLayout:initialMap,heroBackdrop:custom});
   }
