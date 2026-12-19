@@ -2,7 +2,9 @@
   "productName": "MyMoment",
   "identifier": "cn.mymoment.library",
   "version": "0.2.7",
-  "build": { "frontendDist": "dist" },
+  "build": {
+    "frontendDist": "dist"
+  },
   "app": {
     "windows": [
       {
@@ -15,12 +17,19 @@
         "center": true,
         "visible": false,
         "backgroundColor": "#0d1016",
-        "dragDropEnabled": false
+        "dragDropEnabled": false,
+        "decorations": false
       }
     ],
     "security": {
       "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: http://moment.localhost; media-src http://moment.localhost; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; frame-src 'none'; base-uri 'none'"
     }
   },
-  "bundle": { "active": false, "icon": ["icons/icon.ico", "icons/icon.png"] }
+  "bundle": {
+    "active": false,
+    "icon": [
+      "icons/icon.ico",
+      "icons/icon.png"
+    ]
+  }
 }
