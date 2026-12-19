@@ -54,7 +54,7 @@ static CHAMPIONS: LazyLock<BTreeSet<String>> = LazyLock::new(|| {
 fn accepted(key: &str) -> bool {
     key.len() < 80
         && (VAL.assets.contains_key(key)
-            || matches!(key, "lol-map-11" | "lol-map-12")
+            || matches!(key, "lol-map-11" | "lol-map-12" | "lol-badge-rift" | "lol-badge-aram")
             || key
                 .strip_prefix("lol-portrait-")
                 .or_else(|| key.strip_prefix("lol-splash-"))
@@ -244,7 +244,15 @@ impl ArtworkCache {
             return Ok(Some(decode_entry(entry, &data)?));
         }
 
-        let url = if let Some(hero) = key.strip_prefix("lol-splash-") {
+        // Exact client badges mirrored by CommunityDragon, never bundled with the app.
+        let badge = match key {
+            "lol-badge-rift" => Some("classic_sru"),
+            "lol-badge-aram" => Some("aram"),
+            _ => None,
+        };
+        let url = if let Some(mode) = badge {
+            format!("https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/content/src/leagueclient/gamemodeassets/{mode}/img/game-select-icon-active.png")
+        } else if let Some(hero) = key.strip_prefix("lol-splash-") {
             format!("{DDRAGON}/cdn/img/champion/splash/{hero}_0.jpg")
         } else {
             if provider.lol_version.is_none() {
@@ -320,9 +328,12 @@ mod tests {
     fn only_known_public_asset_keys() {
         assert!(accepted("lol-portrait-Syndra"));
         assert!(accepted(JETT));
+        assert!(accepted("lol-badge-rift"));
+        assert!(accepted("lol-badge-aram"));
         for invalid in [
             "lol-portrait-AnimalPC",
             "lol-map-03",
+            "lol-badge-unknown",
             "val-map-../../foo",
             "lol-portrait-../Syndra",
             "https://example.com/picture",
@@ -338,7 +349,7 @@ mod tests {
     fn persistent_cache_and_offline_miss() {
         let home = tempfile::tempdir().unwrap();
         let cache = ArtworkCache::new(home.path());
-        let key = "lol-portrait-Syndra";
+        let key = "lol-badge-aram";
         assert!(cache
             .get_with(key, false, |_, _| panic!("offline invoked network"))
             .is_none());
