@@ -37,6 +37,9 @@ import {
   type Marker,
   call,
   title,
+  heroLabel,
+  matchScore,
+  matchScoreTitle,
   account,
   status,
   date,
@@ -132,31 +135,33 @@ export function Art({ src, onError, onLoad, pending }: {
     />
   ) : null;
 }
-export function Face({ game, src }: { game: Game; src?: string }) {
-  const [broken, setBroken] = useState<string>();
+export function Face({ game, src, fallback }: { game: Game; src?: string; fallback?: string }) {
+  const [broken, setBroken] = useState<ReadonlySet<string>>();
   const [loaded, setLoaded] = useState<string>();
+  const active = src && !broken?.has(src) ? src
+    : fallback && !broken?.has(fallback) ? fallback : undefined;
   return (
     <span className="face" aria-hidden="true">
-      {(!src || src !== loaded || broken === src) && <Glyph game={game} />}
-      {src && src !== broken && (
-        <Art src={src} pending={loaded !== src} onLoad={() => setLoaded(src)}
-          onError={() => setBroken(src)} />
+      {(!active || active !== loaded) && <Glyph game={game} />}
+      {active && (
+        <Art src={active} pending={loaded !== active} onLoad={() => setLoaded(active)}
+          onError={() => setBroken(old => new Set([...(old ?? []), active]))} />
       )}
     </span>
   );
 }
 export function Logo() {
   return (
-    <div className="brand flex items-center">
-      <svg viewBox="0 0 32 30" width="31" height="30" fill="currentColor">
-        <path d="M1 26V4h5l7.8 10.6-3.6 5L6 13.8V26zm7.5 0L25 4h5v22h-5V13L15 26z" />
-      </svg>
-      <div>
-        MyMoment<small>我的时刻</small>
+    <div className="brand brandVault flex items-center" role="img" aria-label="MyMoment Vault" title="MyMoment Vault">
+      <img className="brandVaultMark" src={import.meta.env.BASE_URL + "brand/mymoment-vault-c-192.png"}
+        width={192} height={192} alt="" draggable={false} />
+      <div className="brandVaultWordmark">
+        <span>MyMoment Vault</span>
       </div>
     </div>
   );
 }
+
 export function Glyph({ game }: { game: Game }) {
   const [brokenFor, setBrokenFor] = useState<Game>();
   return (
@@ -193,7 +198,7 @@ export function Card({
   grouped: boolean;
   selected: boolean;
   batch: boolean;
-  open: () => void;
+  open: (trigger: HTMLElement) => void;
   toggle: () => void;
   star: () => void;
 }) {
@@ -209,7 +214,7 @@ export function Card({
       }
       data-game={v.game}
       data-linked={v.linked}
-      onClick={batch ? toggle : open}
+      onClick={(e) => batch ? toggle() : open(e.currentTarget)}
       tabIndex={0}
       aria-label={
         (batch ? (selected ? "取消选择 " : "选择 ") : "查看 ") + title(v)
@@ -220,7 +225,8 @@ export function Card({
           e.target === e.currentTarget
         ) {
           e.preventDefault();
-          (batch ? toggle : open)();
+          if (batch) toggle();
+          else open(e.currentTarget);
         }
       }}
     >
@@ -365,6 +371,7 @@ export function Player({
   const validMarks = marks.filter(
     (m) => duration > 0 && m.ms >= 0 && m.ms <= duration && m.type in markNames,
   );
+  const score = matchScore(v);
   const silent = muted || volume === 0;
   const volumePercent = silent ? 0 : Math.round(volume * 100);
   const muteLabel = silent ? "取消静音" : "静音";
@@ -454,18 +461,13 @@ export function Player({
       : box.current?.requestFullscreen();
     if (attempt)
       void attempt.catch(() =>
-        setPlayerMessage("未能进入全屏，仍可在侧栏播放。"),
+        setPlayerMessage("未能进入全屏，仍可在窗口内播放。"),
       );
   };
   const portrait = matchArtwork(v.game, v.hero, undefined, v.heroEn).portrait;
   return (
-    <section className="inspector" aria-label="录像详情">
-      <div className="titleLine">
-        <h2>录像详情</h2>
-        <Button variant="icon" aria-label="关闭录像详情" onClick={close}>
-          <X />
-        </Button>
-      </div>
+    <div className="mm-playerColumns">
+      <div className="mm-playerMedia">
       <div
         className="viewer"
         ref={box}
@@ -612,7 +614,8 @@ export function Player({
           {playerMessage}
         </p>
       )}
-      <div className="inspectBody">
+        <div className="mm-playerClipSummary">
+          <div className="mm-playerClipActions">
         <div className="titleLine">
           <strong>{title(v)}</strong>
           <Button
@@ -653,6 +656,21 @@ export function Player({
             导出
           </Button>
         </div>
+          </div>
+        <div className="eventList clipDetails">
+          <div className="titleLine">
+            <h3>文件信息</h3>
+            <span>{status(v)}</span>
+          </div>
+          <span>
+            {v.w ? v.w + " × " + v.h + "　" : ""}
+            {[v.collection, ...v.tags].filter(Boolean).join(" · ")}
+          </span>
+          <p title={v.path}>{v.path}</p>
+        </div>
+        </div>
+      </div>
+      <div className="inspectBody">
         <div className="eventList">
           <div className="titleLine">
             <h3>对局信息</h3>
@@ -663,7 +681,7 @@ export function Player({
               <Face game={v.game} src={portrait} />
             </div>
             <div className="metaTitle">
-              <b>{v.hero || "未记录英雄"}</b>
+              <b>{heroLabel(v) || "未记录英雄"}</b>
               <span>
                 {v.kills == null
                   ? "未记录战绩"
@@ -678,9 +696,7 @@ export function Player({
               }
             >
               {v.won == null ? "胜负未确认" : v.won ? "胜利" : "失败"}
-              {v.game === "val" && v.forScore != null && v.againstScore != null
-                ? "  " + v.forScore + " : " + v.againstScore
-                : ""}
+              {score && <>{" "}<small className="score" title={matchScoreTitle(v.game)}>{score}</small></>}
             </span>
           </div>
           <dl className="infoGrid">
@@ -693,7 +709,7 @@ export function Player({
           </dl>
         </div>
         {validMarks.length > 0 && playable && (
-          <div className="eventList">
+          <div className="eventList mm-playerHighlights">
             <div className="titleLine">
               <h3>候选事件</h3>
               <span>提前 1.5 秒定位</span>
@@ -721,18 +737,7 @@ export function Player({
             </div>
           </div>
         )}
-        <div className="eventList clipDetails">
-          <div className="titleLine">
-            <h3>文件信息</h3>
-            <span>{status(v)}</span>
-          </div>
-          <span>
-            {v.w ? v.w + " × " + v.h + "　" : ""}
-            {[v.collection, ...v.tags].filter(Boolean).join(" · ")}
-          </span>
-          <p title={v.path}>{v.path}</p>
-        </div>
       </div>
-    </section>
+    </div>
   );
 }

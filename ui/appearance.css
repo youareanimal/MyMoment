@@ -106,93 +106,55 @@ html.mm-has-wallpaper .shell .stage > :is(main, .inspector) { background: transp
 .shell .search { background: var(--bg); border-color: var(--theme-line); }
 .shell .search input { color: var(--ink); }
 
+/* These surfaces no longer paint a separate tint over the background.
+   Keep interaction borders/indicators and leave regional scrims above unchanged. */
 .shell .accounts button,
 .shell .accountMatch,
 .shell .accountMatch.unmatched,
+.shell .accountMatch .stripe,
 .shell .card,
 .shell .usage,
 .shell .inspector .infoHero,
 .shell .panelList > section {
-  background: color-mix(in srgb, var(--panel2) var(--mm-surface-fill, 100%), transparent);
+  background: transparent;
   border-color: var(--theme-line);
 }
+.shell .accountMatch .stripe { border-color: transparent; }
 .shell .accounts button[aria-pressed="true"] {
-  background:
-    linear-gradient(112deg, color-mix(in srgb, rgb(var(--rgb) / .11) var(--mm-surface-fill, 100%), transparent), transparent 70%),
-    color-mix(in srgb, var(--panel) var(--mm-surface-fill, 100%), transparent);
   border-color: var(--accent);
   box-shadow: none;
 }
-.shell .accounts button:hover, .shell .usage:hover {
-  background-color: color-mix(in srgb, var(--panel) var(--mm-surface-fill, 100%), transparent);
-  border-color: var(--accent);
-}
+.shell .accounts button:hover, .shell .usage:hover { border-color: var(--accent); }
 .shell .usage:focus-visible { outline-offset: 3px; }
 .shell .usage[aria-current="page"] { border-color: var(--accent); }
-html.mm-has-wallpaper .shell .accountMatch {
-  background: rgb(var(--mm-base-rgb, 7 19 29) / calc(.64 * var(--mm-surface-fill, 100%)));
-}
-html.mm-has-wallpaper .shell .accounts button:not([aria-pressed="true"]) {
-  background: rgb(var(--mm-base-rgb, 7 19 29) / calc(.89 * var(--mm-surface-fill, 100%)));
-}
-.shell .accountMatch .stripe {
-  background: linear-gradient(111deg,
-    color-mix(in srgb, var(--panel) var(--mm-surface-fill, 100%), transparent),
-    color-mix(in srgb, var(--panel2) var(--mm-surface-fill, 100%), transparent) 72%);
-}
-html.mm-has-wallpaper .shell .accountMatch .stripe {
-  background: linear-gradient(100deg,
-    rgb(var(--mm-base-rgb, 7 19 29) / calc(.86 * var(--mm-surface-fill, 100%))),
-    rgb(var(--mm-base-rgb, 7 19 29) / calc(.81 * var(--mm-surface-fill, 100%))),
-    rgb(var(--mm-base-rgb, 7 19 29) / calc(.9 * var(--mm-surface-fill, 100%))));
-}
 .shell .accountMatch .cards { background: transparent; }
 .shell .accountMatch[data-expanded="true"]:has(.card.selected),
 .shell .card:is(:hover, .selected) { border-color: var(--accent); }
 
+/* A single poster slot keeps the stats aligned even when artwork is unavailable. */
 .shell .stripe .matchHeroBackdrop {
-  position: absolute;
-  inset: 0 auto 0 0;
+  flex: none;
   width: 26%;
+  align-self: stretch;
   pointer-events: none;
   overflow: hidden;
-  mask-image: linear-gradient(90deg, #000 35%, transparent 100%);
+  background: linear-gradient(106deg, rgb(var(--rgb) / .15), transparent 88%);
 }
-.shell .stripe .matchHeroBackdrop img {
+.shell .stripe .matchHeroBackdrop .matchHeroArt > img {
   display: block;
   visibility: hidden;
   width: 100%;
   height: 100%;
   object-fit: cover;
-  object-position: 42% 47%;
+  object-position: 42% top;
 }
-.shell .stripe .matchHeroBackdrop img[data-wide="true"] { visibility: visible; }
-.shell .stripe .matchHeroBackdrop img[data-full-pose="true"] {
+.shell .stripe .matchHeroBackdrop .matchHeroArt > img[data-wide="true"] { visibility: visible; }
+.shell .stripe .matchHeroBackdrop .matchHeroArt > img[data-full-pose="true"] {
   visibility: visible;
   object-fit: contain;
-  object-position: right center;
-  opacity: .72;
+  object-position: center top;
 }
-.shell .stripe .heroImage {
-  z-index: 1;
-  width: 26%;
-  position: relative;
-  display: grid;
-  place-items: center;
-  mask-image: none;
-  background: linear-gradient(106deg, rgb(var(--rgb) / .15), transparent 88%);
-}
-.shell .stripe .heroImage .face {
-  width: clamp(37px, 6.3vh, 68px);
-  min-width: 0;
-  aspect-ratio: 1;
-  border-radius: 4px;
-  justify-self: start;
-  margin-left: clamp(8px, 1.3vw, 18px);
-  overflow: hidden;
-}
-.shell .stripe .heroImage:has(img) .face { width: clamp(37px, 6.3vh, 68px); }
-.shell .stripe .heroImage .face img { object-fit: cover; transform: scale(1.13); }
+.shell .stripe .statline { margin-left: 0; padding-inline-start: clamp(8px, .85vw, 12px); }
 .shell .stripe .heroInfo { border-right: 1px solid var(--theme-line); padding-right: 8px; }
 .shell .stripe .statline strong { color: var(--ink); }
 .shell .stripe .statline span { color: var(--sub); }
@@ -217,13 +179,12 @@ html.mm-has-wallpaper .shell .accountMatch .stripe {
 }
 .shell[data-theme="val"] .accountMatch::after { width: 15px; height: 15px; opacity: .65; }
 
-html[data-appearance-typography="official"][data-appearance-game="lol"] {
-  --mm-font-display: "Beaufort for LOL", "BeaufortForLOL", Georgia, "Microsoft YaHei", "Noto Sans SC", serif;
-  --mm-font-body: Spiegel, Tahoma, "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif;
-}
-html[data-appearance-typography="official"][data-appearance-game="val"] {
+/* Both games intentionally use the VALORANT font stacks. This is local-only:
+   we do not bundle proprietary fonts or change the user's shared original preset. */
+html[data-appearance-typography="official"] {
   --mm-font-display: "Tungsten-Bold", "Tungsten Bold", Tungsten, "Bahnschrift SemiCondensed", Bahnschrift, "Noto Sans SC", "Microsoft YaHei", sans-serif;
   --mm-font-body: "DINNextW1G", "DIN Next W1G", Bahnschrift, "Noto Sans SC", "Microsoft YaHei", "PingFang SC", sans-serif;
+  font-family: var(--mm-font-body);
 }
 html[data-appearance-typography="official"] .shell,
 html[data-appearance-typography="official"] .shell :is(button, input, select, textarea) {
@@ -279,3 +240,79 @@ html[data-appearance-typography="official"] .shell :is(.brand, h1, h2, h3, h4, .
 .mm-appearance-range input[type="range"] { min-width: 0; width: 100%; accent-color: var(--accent); }
 .mm-appearance-range button { white-space: nowrap; min-width: 0; padding-inline: 6px; font-size: 11px; }
 .mm-appearance-status { margin-bottom: 0; }
+
+/* The approved C archive mark stays identical in both game themes. */
+.shell .brandVault { gap: clamp(5px, .58vw, 10px); min-width: 0; }
+.shell .brandVaultMark {
+  flex: 0 0 auto;
+  display: block;
+  width: clamp(31px, 2.8vw, 48px);
+  height: auto;
+  aspect-ratio: 1;
+  object-fit: contain;
+}
+.shell .brandVaultWordmark { flex: 1 1 0; min-width: 0; container-type: inline-size; }
+.shell .brandVaultWordmark > span {
+  display: block;
+  max-width: 100%;
+  white-space: nowrap;
+  font-size: clamp(12px, min(1.35vw, 16cqi), 24px);
+  line-height: 1.08;
+  letter-spacing: -.035em;
+}
+
+/* Keep the header controls subordinate to the recording list. */
+.shell > .workspace > header .gameTabs button::before,
+.shell > .workspace > header .gameTabs button[aria-pressed="true"]::before,
+.shell[data-theme="val"] > .workspace > header .gameTabs button[aria-pressed="true"]::before {
+  background: transparent;
+  border-color: transparent;
+}
+.shell > .workspace > header .gameTabs button:hover::before {
+  background: rgb(255 255 255 / .045);
+}
+.shell > .workspace > header .gameTabs button[aria-pressed="true"]::after {
+  inset-inline: 17%;
+  translate: none;
+  opacity: .82;
+}
+.shell > .workspace > header .search {
+  background: rgb(255 255 255 / .035);
+  border-color: rgb(255 255 255 / .12);
+}
+.shell > .workspace > header .search:focus-within {
+  border-color: rgb(var(--rgb) / .55);
+}
+.shell .accounts button {
+  border-color: transparent;
+}
+.shell .accounts button:hover {
+  background: rgb(255 255 255 / .045);
+  border-color: rgb(255 255 255 / .12);
+}
+.shell .accounts button[aria-pressed="true"] {
+  background: rgb(var(--rgb) / .075);
+  border-color: rgb(var(--rgb) / .34);
+}
+.shell .accounts button[aria-pressed="true"]::after {
+  content: none;
+}
+
+.shell .nav.active { box-shadow: none; }
+.shell[data-theme="val"] .nav.active::after { content: none; }
+
+/* Scale the sidebar glyphs with their labels and align the visible glyph/label
+   centers, not just the middle of the font's potentially asymmetric line box. */
+.shell > aside button.nav {
+  align-items:center;
+  line-height:1.2;
+}
+.shell > aside button.nav > svg.lucide {
+  display:block;
+  flex:none;
+  width:clamp(16px,1.25em,21px);
+  height:clamp(16px,1.25em,21px);
+  translate:0 -.035em;
+}
+.shell > aside button.nav > span { line-height:1.2; translate:0 .04em; }
+.shell > aside button.nav > small { flex:none; line-height:1.2; translate:0 .04em; }

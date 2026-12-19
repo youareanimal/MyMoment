@@ -1,0 +1,60 @@
+/* National-client inspired: one immersive banner behind the champion name, not
+   a second avatar or a postage-stamp panel. All pan/zoom geometry is fixed. */
+.shell .accountMatch[data-game="lol"] .stripe { container: lol-match-row / inline-size; }
+.shell .accountMatch[data-game="lol"] .stripe .matchHeroBackdrop {overflow:visible;}
+.shell .accountMatch[data-game="lol"] .stripe .matchHeroBackdrop .matchHeroArt {
+  inset:0 auto 0 0;
+  width:670px;
+  overflow:hidden;
+  background:none;
+  /* Protect type contrast in the name column, then return to full coverage at
+     the character. The terminal edge remains feathered even at strength = 0. */
+  --mmp-lol-safe-row:linear-gradient(90deg,#000 146px,rgb(0 0 0 / .44) 266px,rgb(0 0 0 / .53) 355px,#000 435px,#000 500px,rgb(0 0 0 / .86) 535px,rgb(0 0 0 / .46) 585px,rgb(0 0 0 / .08) 632px,transparent 100%);
+  --mmp-lol-user-row:linear-gradient(90deg,rgb(0 0 0 / var(--mmp-edge-a,0)) 0%,#000 var(--mmp-left-fade,65%));
+  -webkit-mask-image:var(--mmp-lol-user-row),var(--mmp-lol-safe-row);
+  mask-image:var(--mmp-lol-user-row),var(--mmp-lol-safe-row);
+  mask-size:100% 100%,100% 100%;
+  mask-repeat:no-repeat;
+  mask-composite:intersect;
+}
+.shell .accountMatch[data-game="lol"] .stripe:has(.matchHeroArt > img[data-wide="true"]) {
+  --mmp-poster-image-height:calc(var(--mmp-centered-height,196px) * var(--mmp-z,1.1));
+}
+.shell .accountMatch[data-game="lol"] .stripe .matchHeroBackdrop .matchHeroArt > img[data-wide="true"] {
+  height:var(--mmp-poster-image-height);
+  left:calc(502px + var(--mmp-x,0px));
+  top:calc(var(--mmp-anchor-y,45px) + var(--mmp-y,0px));
+  transform:translate(calc(0% - var(--mmp-face-x,50%)),calc(0% - var(--mmp-face-y,30%)));
+  /* Fade the actual image pixels too: extreme pan/zoom must not reveal a hard
+     source edge BEFORE the larger banner reaches its own terminal mask. */
+  --mmp-lol-source-edges:linear-gradient(90deg,transparent 0px,rgb(0 0 0 / .12) 9px,rgb(0 0 0 / .72) 26px,#000 55px,#000 calc(100% - 68px),rgb(0 0 0 / .73) calc(100% - 48px),rgb(0 0 0 / .28) calc(100% - 23px),rgb(0 0 0 / .055) calc(100% - 8px),transparent 100%);
+  -webkit-mask-image:var(--mmp-lol-source-edges);
+  mask-image:var(--mmp-lol-source-edges);
+}
+.shell .accountMatch[data-game="lol"] .stripe .statline {position:relative;z-index:1;}
+.shell .accountMatch[data-game="lol"] .stripe .mapStripe {z-index:2;}
+.shell .accountMatch[data-game="lol"] .stripe .heroInfo strong {text-shadow:0 1px 6px rgb(0 0 0 / .66);}
+.shell .accountMatch[data-game="lol"] .stripe .mapStripe[data-map-unknown="true"] {background:transparent;}
+.shell .accountMatch[data-game="lol"] .stripe .mapStripe[data-map-unknown="true"]::after {content:none;}
+.shell .accountMatch[data-game="lol"] .stripe .mapStripe[data-map-unknown="true"] b {
+  color:var(--sub);
+  font-size:.75rem;
+  letter-spacing:.025em;
+  font-weight:500;
+}
+@container lol-match-row (width < 1050px) {
+  .shell .accountMatch[data-game="lol"] .stripe .matchHeroBackdrop .matchHeroArt {display:none;}
+  .shell .accountMatch[data-game="lol"] .stripe .matchHeroBackdrop .matchHeroAvatar {display:grid;}
+}
+.shell:has(.posterEditingDock) .accountMatch[data-game="lol"] .stripe:has(.matchHeroArt[data-centered]) .statline {cursor:grab;}
+
+
+/* Align champion copy with the row's left padding when the art is a banner.
+   Keep the avatar reservation at narrow widths, plus the other columns. */
+@container lol-match-row (width >= 1050px) {
+  .shell .accountMatch[data-game="lol"] .stripe:has(.matchHeroArt[data-centered]) .statline .heroInfo {
+    position: relative;
+    inset-inline-start: calc(-1 * var(--mmp-frame-w, 240px));
+    text-align: start;
+  }
+}

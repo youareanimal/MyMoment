@@ -1,32 +1,38 @@
 import { createRoot } from "react-dom/client";
-import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
+import { RecordingUsage } from "./recording-usage";
+import { FloatingPlayerWindow } from "./floating-player";
+import { TabIconSettings, TopTabIcon } from "./tab-icons";
+import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   Archive,
   ArrowDownToLine,
   Check,
+  ChevronDown,
   ChevronRight,
   CircleUserRound,
   Clapperboard,
   Copy,
   Database,
   EyeOff,
-  Film,
   Folder,
   FolderPlus,
+  GripHorizontal,
   HardDrive,
   Heart,
   LayoutGrid,
+  Map as MapIcon,
+  Image,
+  Palette,
   LoaderCircle,
   Plus,
   RefreshCw,
   Search,
-  Settings2,
+  Settings,
   SlidersHorizontal,
   SquareCheckBig,
   Tags,
   TriangleAlert,
   X,
-  Layers3,
   Trash2,
   Undo2,
   FolderOpen,
@@ -53,6 +59,7 @@ import {
   accountGroup,
   groupVideos,
   matchDetails,
+  matchScoreTitle,
   matchGroup,
   matchIdentity,
   takeWholeGroups,
@@ -77,6 +84,16 @@ import { UpdatePanel } from "./update-panel";
 import "./style.css";
 import "./crimson.css";
 import "./appearance.css";
+import "./poster.css";
+import "./lol-client-banner.css";
+import "./clean-surfaces.css";
+import "./disclosure-motion.css";
+import { useDisclosurePresence, useTriggerDisclosureMotion } from "./disclosure-motion";
+import {PosterDock,usePosterLayout} from "./poster-desktop";
+import { applyPosterRightEdge } from "./poster-right-edge";
+import {centeredHero,centerPath,isFixtureMatch,matchLoLSkin} from "./centered-hero";
+import {canonicalChampionCode} from "./champion-names";
+import type {CSSProperties} from "react";
 import { AppearancePanel, useAppearance } from "./appearance-panel";
 const DISPLAY_BUILD_VERSION = import.meta.env.VITE_MYMOMENT_BUILD_VERSION || "0.2.7";
 const sections: Record<string, [string, LucideIcon]> = {
@@ -87,7 +104,7 @@ const sections: Record<string, [string, LucideIcon]> = {
   offline: ["离线录像", HardDrive],
   hidden: ["已隐藏", EyeOff],
   storage: ["存储管理", Database],
-  settings: ["设置中心", Settings2],
+  settings: ["设置", Settings],
 };
 const initials = {
   collections: [],
@@ -105,13 +122,26 @@ function readTheme(): Game {
     return "lol";
   }
 }
-const compactKey = "mymoment.compact-matches";
-function readCompact() {
+const libraryGameKey = "mymoment.last-library-game";
+const libraryAccountKey = (g: Game) => "mymoment.last-library-account." + g;
+function readLibraryGame(): Game {
   try {
-    return localStorage.getItem(compactKey) !== "off";
-  } catch {
-    return true;
-  }
+    const saved = localStorage.getItem(libraryGameKey);
+    if (saved === "lol" || saved === "val") return saved;
+  } catch { /* The library still works without local storage. */ }
+  return readTheme();
+}
+function readLibraryAccounts(): Record<Game, string> {
+  try {
+    return {
+      lol: localStorage.getItem(libraryAccountKey("lol")) ?? "",
+      val: localStorage.getItem(libraryAccountKey("val")) ?? "",
+    };
+  } catch { return { lol: "", val: "" }; }
+}
+function chooseLibraryAccount(videos: Video[], wanted: string): string {
+  if (wanted && videos.some(v => v.game + v.account === wanted)) return wanted;
+  return videos.length ? videos[0].game + videos[0].account : "";
 }
 function savePreference(key: string, value: string) {
   try {
@@ -124,6 +154,52 @@ function savePreference(key: string, value: string) {
 function dayKey(ms: number) {
   const d = new Date(ms);
   return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
+}
+
+// Move one decorative layer at most once per frame, outside React rendering.
+type MatchSpotlight = { stripe: HTMLDivElement; light: HTMLSpanElement; x: number; y: number };
+let matchSpotlight: MatchSpotlight | undefined;
+let matchSpotlightFrame = 0;
+function hideMatchSpotlight(stripe?: HTMLDivElement) {
+  if (!matchSpotlight || (stripe && matchSpotlight.stripe !== stripe)) return;
+  matchSpotlight.light.removeAttribute("data-active");
+  matchSpotlight = undefined;
+}
+function updateMatchSpotlight() {
+  if (!matchSpotlight || matchSpotlightFrame) return;
+  matchSpotlightFrame = requestAnimationFrame(() => {
+    matchSpotlightFrame = 0;
+    if (!matchSpotlight) return;
+    const { stripe, light, x, y } = matchSpotlight;
+    if (!stripe.isConnected || !stripe.matches(":hover")) return hideMatchSpotlight(stripe);
+    const box = stripe.getBoundingClientRect();
+    if (x < box.left || x >= box.right || y < box.top || y >= box.bottom) return hideMatchSpotlight(stripe);
+    light.style.transform = "translate3d(" + (x - box.left) + "px," + (y - box.top) + "px,0) translate(-50%,-50%)";
+    if (!light.hasAttribute("data-active")) light.setAttribute("data-active", "");
+  });
+}
+function trackMatchSpotlight(event: React.PointerEvent<HTMLDivElement>) {
+  const root = document.documentElement;
+  if (event.pointerType !== "mouse") {
+    root.setAttribute("data-match-spotlight-inert", "");
+    return hideMatchSpotlight();
+  }
+  root.removeAttribute("data-match-spotlight-inert");
+  if (root.dataset.appearanceMatchSpotlight === "off") return hideMatchSpotlight();
+  const stripe = event.currentTarget;
+  if (matchSpotlight?.stripe !== stripe) {
+    hideMatchSpotlight();
+    const light = stripe.querySelector<HTMLSpanElement>(".matchPointerGlow");
+    if (!light) return;
+    matchSpotlight = { stripe, light, x: event.clientX, y: event.clientY };
+  } else {
+    matchSpotlight.x = event.clientX;
+    matchSpotlight.y = event.clientY;
+  }
+  updateMatchSpotlight();
+}
+function leaveMatchSpotlight(event: React.PointerEvent<HTMLDivElement>) {
+  hideMatchSpotlight(event.currentTarget);
 }
 
 function MatchSection({
@@ -140,7 +216,67 @@ function MatchSection({
   toggle: () => void;
 }) {
   const clipListId = useId();
+  const [failedCentered,setFailedCentered]=useState<Set<string>>(()=>new Set());
+  const [failedPoster,setFailedPoster]=useState("");
   const showClips = !compact || expanded;
+  const clipRegion = useRef<HTMLDivElement>(null);
+  const clipMotion = useRef<Animation | null>(null);
+  const clipStart = useRef<{ height: number; opacity: number } | null>(null);
+  const [keepClips, setKeepClips] = useState(false);
+
+  useLayoutEffect(() => {
+    const region = clipRegion.current;
+    if (!region) return;
+    const start = clipStart.current;
+    clipStart.current = null;
+    if (!start) {
+      if (!showClips && !keepClips) {
+        clipMotion.current?.cancel();
+        clipMotion.current = null;
+        region.removeAttribute("data-moving");
+      }
+      return;
+    }
+    clipMotion.current?.cancel();
+    region.setAttribute("data-moving", "");
+    const endHeight = showClips ? region.getBoundingClientRect().height : 0;
+    const animation = region.animate([
+      { height: start.height + "px", opacity: start.opacity },
+      { height: endHeight + "px", opacity: showClips ? 1 : .28 },
+    ], { duration: showClips ? 230 : 200, easing: showClips ? "cubic-bezier(.22,.72,.27,1)" : "cubic-bezier(.4,0,.55,1)", fill: "both" });
+    clipMotion.current = animation;
+    animation.onfinish = () => {
+      if (clipMotion.current !== animation) return;
+      if (showClips) {
+        animation.cancel();
+        clipMotion.current = null;
+        region.removeAttribute("data-moving");
+      } else setKeepClips(false);
+    };
+  }, [showClips, keepClips]);
+
+  useLayoutEffect(() => () => { clipMotion.current?.cancel(); }, []);
+
+  function toggleWithFeedback(event: React.MouseEvent<HTMLButtonElement>) {
+    const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!reducedMotion) {
+      const region = clipRegion.current;
+      if (region) {
+        clipStart.current = {
+          height: region.getBoundingClientRect().height,
+          opacity: region.hidden ? .28 : Number(getComputedStyle(region).opacity),
+        };
+        setKeepClips(showClips);
+      }
+      const feedback = event.currentTarget.querySelector(".matchClickFeedback");
+      feedback?.getAnimations().forEach((previous) => previous.cancel());
+      feedback?.animate([{ opacity: .85 }, { opacity: 0 }], { duration: 180, easing: "ease-out" });
+    } else {
+      clipStart.current = null;
+      setKeepClips(false);
+    }
+    toggle();
+  }
   const kinds = new Map<string, number>();
   if (compact) {
     const labels: Record<string, string> = {
@@ -161,13 +297,34 @@ function MatchSection({
   const details = identity ? matchDetails(items) : undefined;
   const time = details?.time === undefined ? undefined : new Date(details.time);
   const game = items[0].game;
-  const { portrait, backdrop, splash } = matchArtwork(
+  const { backdrop, splash:fullArt, portrait } = matchArtwork(
     game,
     details?.hero,
     details?.map,
     details?.heroEn,
   );
-  const heading = details?.hero || (identity ? "已关联对局" : "未关联对局");
+  const code=game==='lol' ? canonicalChampionCode(details?.hero,details?.heroEn) : undefined;
+  let centered=import.meta.env.MODE === "public-release" ? undefined : centeredHero(items,code);
+  if(centered&&failedCentered.has(centerPath(centered)))centered=centeredHero(items,code,true);
+  if(centered&&failedCentered.has(centerPath(centered)))centered=undefined;
+  const resolvedArt=centered?centerPath(centered):fullArt;
+  const splash=resolvedArt===failedPoster?undefined:resolvedArt;
+  const artStyle=splash ? {
+    "--mmp-hero-bg-source":"url("+JSON.stringify(splash)+")",
+    ...(centered?{"--mmp-face-x":centered.faceX+"%","--mmp-face-y":centered.faceY+"%",
+      "--mmp-centered-height":centered.height+"px","--mmp-anchor-y":centered.anchorY+"px"}:{}),
+  } as CSSProperties : undefined;
+  const mapKey=details?.map?.normalize("NFKC").toLowerCase().replace(/[\p{P}\p{Z}\s]/gu,"");
+  const modeKey=details?.mode?.normalize("NFKC").toLowerCase()??"";
+  const aramBadge=typeof mapKey==="string"&&/^(?:嚎哭深渊|howlingabyss|屠夫之桥|butchersbridge|莲华桥|绽灵之桥|koeshincrossing)$/.test(mapKey)
+    ||/大乱斗|aram/.test(modeKey);
+  const riftBadge=typeof mapKey==="string"&&/^(?:召唤师峡谷(?:排位)?|summonersrift)$/.test(mapKey);
+  const mapBadge=game==="lol"?(riftBadge?"summoners-rift.png":aramBadge?"aram.png":undefined):undefined;
+  const hasConcreteMap = !!mapKey && !/^(?:未知|未确认|未识别|未知地图|地图(?:未知|未确认|未识别|未记录)|unknown(?:map)?|mapunknown|unconfirmed|unidentified|na)$/.test(mapKey);
+  const mapUnknown = game === "lol" && !!identity && !hasConcreteMap;
+  const aramIconOnly = mapBadge === "aram.png" && !hasConcreteMap;
+  const mapLabel = aramIconOnly ? "" : mapUnknown ? "地图未识别" : details?.map ?? "";
+  const heading = details?.heroLabel || details?.hero || (identity ? "已关联对局" : "未关联对局");
   const headingHint =
     identity && !identity.synthetic
       ? "对局 #" + identity.id.toUpperCase()
@@ -185,30 +342,58 @@ function MatchSection({
       data-game={game}
       data-expanded={showClips}
     >
-      <div className="stripe">
-        {splash && <div className="matchHeroBackdrop" aria-hidden="true">
-          <img key={splash} src={splash} alt="" loading="lazy" decoding="async"
-            onError={() => artworkFailed(splash)}
-            onLoad={(e) => {
-              const image = e.currentTarget;
-              // Official VAL full-body poses are transparent, not wide splash crops.
-              if (splash.startsWith("http://moment.localhost/art/val-splash-"))
-                image.dataset.fullPose = "true";
-              else if (image.naturalHeight && image.naturalWidth / image.naturalHeight >= 1.4)
-                image.dataset.wide = "true";
-            }} />
-        </div>}
-        <div className="heroImage">
-          <Face src={portrait} game={game} />
+      <div className="stripe" style={artStyle}
+        onPointerEnter={trackMatchSpotlight} onPointerMove={trackMatchSpotlight}
+        onPointerDown={trackMatchSpotlight} onPointerLeave={leaveMatchSpotlight}
+        onPointerCancel={leaveMatchSpotlight}>
+        <span className="matchPointerGlow" aria-hidden="true" />
+        {artStyle && <Fragment key={splash}>
+          <div className="matchAmbientExtension" aria-hidden="true" />
+          <div className="matchAmbientPosition" aria-hidden="true" style={artStyle} />
+          <button type="button" className="posterAmbientDrag" aria-label="拖动本条目海报背景"
+            title="拖动海报背景；不移动前景或地图"><GripHorizontal size={15} aria-hidden="true" /></button>
+        </Fragment>}
+        <div className="matchHeroBackdrop" data-no-poster={!splash||undefined} aria-hidden="true">
+          <div className="matchHeroArt" data-centered={centered?.file} data-skin-id={centered?.skinId} style={artStyle}>
+            {splash && (
+              <img
+                key={splash}
+                data-wide={centered ? "true" : undefined}
+                src={splash}
+                alt=""
+                loading="lazy"
+                decoding="async"
+                onError={() => {if(centered)setFailedCentered(old=>new Set([...old,splash])); else {setFailedPoster(splash);artworkFailed(splash);}}}
+                onLoad={(e) => {
+                  const image = e.currentTarget;
+                  image.dataset.loaded = "true";
+                  applyPosterRightEdge(image);
+                  if (image.naturalHeight) image.closest<HTMLElement>(".stripe")?.style.setProperty("--mmp-rear-aspect",String(image.naturalWidth/image.naturalHeight));
+                  // Official VAL full-body poses are transparent, not wide splash crops.
+                  if (splash.startsWith("http://moment.localhost/art/val-splash-") || (game === "val" && image.naturalHeight > image.naturalWidth && image.naturalWidth / image.naturalHeight < 0.95))
+                    image.dataset.fullPose = "true";
+                  else if (
+                    image.naturalHeight &&
+                    image.naturalWidth / image.naturalHeight >= 1.4
+                  )
+                    image.dataset.wide = "true";
+                }}
+              />
+            )}
+          </div>
+          <div className="matchHeroAvatar">
+            {/* At narrow widths show the official square champion avatar, not a crop of skin art. */}
+            <Face key={portrait ?? game} game={game} src={portrait} />
+          </div>
         </div>
         <div className="statline">
-          <div className="heroInfo">
-            <strong title={headingHint}>{heading}</strong>
+          <div className="heroInfo" data-poster-copy="hero">
+            <strong title={heading}>{heading}</strong>
             <span>
               {details?.kda || (identity ? "战绩未记录" : "未确认所属对局")}
             </span>
           </div>
-          <div className="resultText">
+          <div className="resultText" data-poster-copy="result">
             <strong
               className={
                 details?.won == null
@@ -220,7 +405,7 @@ function MatchSection({
             >
               {identity ? outcome : "独立录像"}
               {details?.score && (
-                <small className="score" title="我方 : 对方">
+                <small className="score" title={(isFixtureMatch(items)?"示例比分 · ":"")+matchScoreTitle(game)}>
                   {details.score}
                 </small>
               )}
@@ -229,7 +414,7 @@ function MatchSection({
               {details?.mode || (identity ? "模式未记录" : "")}
             </span>
           </div>
-          <div className="matchStamp">
+          <div className="matchStamp" data-poster-copy="time">
             <strong title={time?.toLocaleString()}>
               {time?.toLocaleTimeString("zh-CN", {
                 hour: "2-digit",
@@ -240,9 +425,12 @@ function MatchSection({
             <span title={kindSummary}>{locale(items.length)} 条录像</span>
           </div>
         </div>
-        <div className="mapStripe">
-          <Art src={backdrop} />
-          <b title={details?.map}>{details?.map || ""}</b>
+        <div className="mapStripe" data-map-unknown={mapUnknown||undefined}>
+          {!aramIconOnly && backdrop && <div className="matchStripeMapArt"><Art src={backdrop} /></div>}
+          <b data-poster-copy="map" title={aramIconOnly ? undefined : mapUnknown ? "当前录像资料没有记录具体地图" : details?.map}>
+            {mapBadge&&(import.meta.env.MODE === "public-release" ? <MapIcon className="matchMapBadge" role="img" aria-label={riftBadge?"召唤师峡谷":"大乱斗"} /> : <img className="matchMapBadge" src={"/game-art/lol/mode-badges/"+mapBadge} alt={riftBadge?"召唤师峡谷图标":"大乱斗模式图标"} loading="lazy" />)}
+            {mapLabel && <span className="matchMapName">{mapLabel}</span>}
+          </b>
         </div>
         {compact && (
           <button
@@ -259,15 +447,19 @@ function MatchSection({
             aria-expanded={showClips}
             aria-controls={clipListId}
             title={showClips ? "收起录像" : "展开录像"}
-            onClick={toggle}
+            onClick={toggleWithFeedback}
           >
+            <span className="matchClickFeedback" aria-hidden="true" />
             <ChevronRight aria-hidden="true" />
           </button>
         )}
       </div>
-      <div id={clipListId} hidden={!showClips}>
-        {showClips && (
-          <div className="cards">{items.map((v) => card(v, !!identity))}</div>
+      <div id={clipListId} ref={clipRegion} className="matchClipRegion"
+        hidden={!showClips && !keepClips} inert={!showClips}>
+        {(showClips || keepClips) && (
+          <div className="matchClipReveal">
+            <div className="cards">{items.map((v) => card(v, !!identity))}</div>
+          </div>
         )}
       </div>
     </section>
@@ -412,22 +604,109 @@ function FacetChips({
   );
 }
 
+function LibraryAccountHeading({ entries, selected, onSelect }: {
+  entries: { key: string; label: string; n: number }[];
+  selected: string;
+  onSelect: (key: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const accountMenu = useDisclosurePresence(open);
+  const id = useId();
+  const root = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const active = entries.find((entry) => entry.key === selected);
+  const close = () => {
+    setOpen(false);
+    trigger.current?.focus({ preventScroll: true });
+  };
+  useEffect(() => {
+    if (!open) return;
+    (menu.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]') ??
+      menu.current?.querySelector("button"))?.focus({ preventScroll: true });
+    const outside = (e: PointerEvent) => {
+      if (!root.current?.contains(e.target as Node)) {
+        const focused = document.activeElement;
+        if (focused instanceof HTMLElement && menu.current?.contains(focused)) focused.blur();
+        setOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", outside);
+    return () => document.removeEventListener("pointerdown", outside);
+  }, [open]);
+  if (!entries.length) return <h1>暂无账号</h1>;
+  return (
+    <div className="libraryAccountHeading" ref={root}
+      onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false); }}
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && open) { e.preventDefault(); e.stopPropagation(); close(); }
+        else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          if (!open) { setOpen(true); return; }
+          const buttons = Array.from(menu.current?.querySelectorAll("button") ?? []);
+          const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+          const direction = e.key === "ArrowDown" ? 1 : -1;
+          if (buttons.length) buttons[(index + direction + buttons.length) % buttons.length]?.focus();
+        }
+      }}
+    >
+      <h1>
+        <button type="button" ref={trigger} className="libraryAccountTrigger"
+          aria-expanded={open} aria-haspopup="menu" aria-controls={open ? id : undefined}
+          aria-label={"切换账号，当前：" + (active?.label ?? "选择账号")}
+          onClick={() => open ? close() : setOpen(true)}
+        >
+          <span title={active?.label}>{active?.label ?? "选择账号"}</span>
+          <ChevronDown aria-hidden="true" />
+        </button>
+      </h1>
+      {accountMenu.present && (
+        <div className="libraryAccountMenu" id={id} ref={menu} role="menu" aria-label="切换账号"
+          data-disclosure-motion={open ? "open" : "leaving"} aria-hidden={!open || undefined}
+          onTransitionEnd={accountMenu.finish} onPointerDownCapture={accountMenu.shield} onClickCapture={accountMenu.shield}>
+          {entries.map(({ key, label, n }) => (
+            <button key={key} type="button" role="menuitemradio" aria-checked={key === selected} inert={!open}
+              onClick={() => { onSelect(key); close(); }}>
+              <span className="libraryAccountMeta">
+                <b title={label}>{label}</b><small>{locale(n)} 条录像</small>
+              </span>
+              {key === selected && <Check aria-hidden="true" />}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const settingsSections = [
+  { id: "appearance", label: "外观", detail: "主题、布局和游戏图标", icon: Palette },
+  { id: "sources", label: "录像目录", detail: "添加目录、扫描状态", icon: FolderOpen },
+  { id: "recording", label: "录制设置", detail: "查看游戏账号的录制配置", icon: Clapperboard },
+  { id: "artwork", label: "游戏素材", detail: "下载与本地缓存", icon: Image },
+  { id: "updates", label: "更新与关于", detail: "版本和更新说明", icon: ArrowDownToLine },
+] as const;
+type SettingsSection = (typeof settingsSections)[number]["id"];
+
 function App() {
+  usePosterLayout();
   const artworkEpoch = useArtworkEpoch();
+  const [posterDock,setPosterDock]=useState(() => location.hostname === "127.0.0.1" && new URLSearchParams(location.search).get("edit") === "poster");
   const [lib, setLib] = useState<Library>(initials),
     [busy, setBusy] = useState(""),
     [toast, setToast] = useState(""),
     [report, setReport] = useState<Report>();
   const [records, setRecords] = useState<Recording[] | null>(null);
   const [page, setPage] = useState("all"),
-    [game, setGame] = useState<Game | "">(""),
+    [game, setGame] = useState<Game | "">(readLibraryGame),
     [theme, setTheme] = useState<Game>(readTheme),
     [search, setSearch] = useState(""),
-    [compact, setCompact] = useState(readCompact),
     [expandedMatches, setExpandedMatches] = useState<Set<string>>(
       () => new Set(),
     );
-  const [filters, setFilters] = useState(prefs),
+  const compact = true;
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>("appearance");
+  const [filterDraft, setFilters] = useState(prefs),
     [filtersOpen, setFiltersOpen] = useState(false),
     [dialog, setDialog] = useState(""),
     [val, setVal] = useState(""),
@@ -437,12 +716,17 @@ function App() {
     [limit, setLimit] = useState(48);
   const working = useRef(false),
     searchBox = useRef<HTMLInputElement>(null),
+    focusSearchPending = useRef(false),
+    playerTrigger = useRef<HTMLElement>(null),
     filterToggle = useRef<HTMLButtonElement>(null),
     filterPane = useRef<HTMLElement>(null),
     scroll = useRef<HTMLElement>(null),
     sentinel = useRef<HTMLDivElement>(null),
     sourcesHeading = useRef<HTMLHeadingElement>(null),
     requestedSources = useRef(false);
+  const lastLibraryGame = useRef<Game>(readLibraryGame());
+  const [initialLibraryAccounts] = useState(readLibraryAccounts);
+  const gameAccounts = useRef<Record<Game, string>>(initialLibraryAccounts);
   const selected = useMemo(() => new Set(selection), [selection]);
   const all = useMemo(() => lib.items, [lib.items]);
   const visible = useMemo(
@@ -477,6 +761,13 @@ function App() {
     () => (game ? list.filter((v) => v.game === game) : list),
     [game, list],
   );
+  const activeLibraryAccount = page === "all" && game
+    ? chooseLibraryAccount(gameScope, filterDraft.account || gameAccounts.current[game])
+    : filterDraft.account;
+  const filters = useMemo(
+    () => activeLibraryAccount === filterDraft.account ? filterDraft : { ...filterDraft, account: activeLibraryAccount },
+    [activeLibraryAccount, filterDraft],
+  );
   const scope = useMemo(
     () =>
       filters.account
@@ -502,7 +793,6 @@ function App() {
     () => groupVideos(filtered, duplicated ? (v) => v.hash : accountGroup),
     [filtered, duplicated],
   );
-  const gameAccounts = useRef<Record<Game, string>>({ lol: "", val: "" });
   const changeTheme = (g: Game) => {
     setTheme(g);
     savePreference(themeKey, g);
@@ -551,41 +841,44 @@ function App() {
     setBatch(false);
     setSelection([]);
   };
-  const resetFilters = () =>
-    setFilters((f) => ({ ...prefs, account: f.account }));
-  const clear = () => {
+  const resetFilters = () => {
     setSearch("");
+    setFilters((f) => ({ ...prefs, account: f.account }));
+  };
+  const clear = () => {
     resetFilters();
     clearBatch();
   };
-  const go = (p: string, nextGame: Game | "" = "") => {
+  const go = (p: string, nextGame?: Game) => {
+    const targetGame = p === "all" ? (nextGame ?? lastLibraryGame.current) : (nextGame ?? "");
+    if (p === "all" && targetGame) {
+      lastLibraryGame.current = targetGame;
+      savePreference(libraryGameKey, targetGame);
+    }
     setView(0);
     setFiltersOpen(false);
     setPage(p);
     setSearch("");
-    const remembered = nextGame ? gameAccounts.current[nextGame] : "";
     setFilters({
       ...prefs,
-      account:
-        remembered && pages.all.some((v) => v.game + v.account === remembered)
-          ? remembered
-          : "",
+      account: p === "all" && targetGame ? gameAccounts.current[targetGame] : "",
     });
     clearBatch();
-    setGame(nextGame);
-    if (nextGame) changeTheme(nextGame);
+    setGame(targetGame);
+    if (targetGame) changeTheme(targetGame);
     setDialog("");
   };
   const openSources = () => {
     requestedSources.current = true;
+    setSettingsSection("sources");
     go("settings");
   };
   useEffect(() => {
-    if (page !== "settings" || !requestedSources.current) return;
+    if (page !== "settings" || settingsSection !== "sources" || !requestedSources.current) return;
     requestedSources.current = false;
     sourcesHeading.current?.focus({ preventScroll: true });
     sourcesHeading.current?.scrollIntoView({ block: "start" });
-  }, [page]);
+  }, [page, settingsSection]);
   const reload = async () => setLib(await call<Library>("library"));
   useEffect(() => {
     if (page !== "settings") return;
@@ -700,18 +993,20 @@ function App() {
         void run("scan", [], "", true);
       }
     }, 2400);
+    return () => clearInterval(timer);
+  }, []);
+  useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.ctrlKey && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        searchBox.current?.focus();
-      }
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "k" || dialog) return;
+      e.preventDefault();
+      if (filtersOpen && searchBox.current) { searchBox.current.focus(); return; }
+      focusSearchPending.current = true;
+      if (page === "storage" || page === "settings") go("all");
+      setFiltersOpen(true);
     };
     document.addEventListener("keydown", key);
-    return () => {
-      clearInterval(timer);
-      document.removeEventListener("keydown", key);
-    };
-  }, []);
+    return () => document.removeEventListener("keydown", key);
+  });
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(""), 4800);
@@ -756,9 +1051,27 @@ function App() {
     setDialog(name);
     setVal("");
   };
+  const filterDisclosure = useDisclosurePresence(filtersOpen);
+  useTriggerDisclosureMotion({
+    open: filtersOpen, present: filterDisclosure.present, anchor: filterToggle, panel: filterPane,
+    scroll, keyboardRequested: focusSearchPending, scope: page, completeExit: filterDisclosure.completeExit,
+  });
   useEffect(() => {
-    if (filtersOpen) filterPane.current?.focus({ preventScroll: true });
-  }, [filtersOpen]);
+    if (!filtersOpen) return;
+    if (focusSearchPending.current) {
+      focusSearchPending.current = false;
+      searchBox.current?.focus({ preventScroll: true });
+    } else filterPane.current?.focus({ preventScroll: true });
+    const outside = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node) || filterPane.current?.contains(target) || filterToggle.current?.contains(target)) return;
+      const focused = document.activeElement;
+      if (focused instanceof HTMLElement && filterPane.current?.contains(focused)) focused.blur();
+      setFiltersOpen(false);
+    };
+    document.addEventListener("pointerdown", outside);
+    return () => document.removeEventListener("pointerdown", outside);
+  }, [filtersOpen, page]);
 
   const closeFilters = () => {
     setFiltersOpen(false);
@@ -767,11 +1080,15 @@ function App() {
   const activeFilters = (
     Object.entries(filters) as [keyof Filters, string][]
   ).filter(([key, value]) => key !== "account" && value);
-  const fcount = activeFilters.length;
+  const fcount = activeFilters.length + Number(Boolean(search.trim()));
   const ids = current ? [current.id] : selection;
   const field = (k: keyof Filters, value: string) => {
-    if (k === "account" && page === "all" && game)
+    if (k === "account" && page === "all" && game && value) {
       gameAccounts.current[game] = value;
+      savePreference(libraryAccountKey(game), value);
+      setView(0);
+      clearBatch();
+    }
     setFilters((prev) => {
       const next = { ...prev, [k]: value };
       if (k !== "account" || value === prev.account) return next;
@@ -792,6 +1109,10 @@ function App() {
       return next;
     });
   };
+  const returnGame = lastLibraryGame.current;
+  const returnVideos = pages.all.filter(v => v.game === returnGame);
+  const returnAccount = chooseLibraryAccount(returnVideos, gameAccounts.current[returnGame]);
+  const libraryBadgeCount = page === "all" ? scope.length : returnVideos.filter(v => v.game + v.account === returnAccount).length;
   const nav = (p: string) => {
     const [label, I] = sections[p] || [p.slice(2), Folder];
     const active = page === p;
@@ -806,7 +1127,7 @@ function App() {
       >
         <I />
         <span className="flex-1 truncate text-left">{label}</span>
-        {pages[p] && <small>{locale(pages[p].length)}</small>}
+        {pages[p] && <small>{locale(p === "all" ? libraryBadgeCount : pages[p].length)}</small>}
       </button>
     );
   };
@@ -855,6 +1176,7 @@ function App() {
       ? [game ? games[game] : "全部游戏", accountLabel].join(" · ")
       : accountLabel;
   const total = summary(visible);
+  const lolBytes = summary(visible.filter(v => v.game === "lol"));
   const canRecycle = (v: Video) => v.online && !v.hidden && !v.issue;
   const recycle = (v: Video) => {
     if (canRecycle(v)) void run("trash", [v.id]);
@@ -863,6 +1185,14 @@ function App() {
     batch && selection.length === 1
       ? batchClips.find((v) => v.id === selection[0] && canRecycle(v))
       : undefined;
+  const closePlayer = () => {
+    const trigger = playerTrigger.current;
+    setView(0);
+    requestAnimationFrame(() => {
+      if (trigger?.isConnected && !document.querySelector("[data-mm-player-window]"))
+        trigger.focus({preventScroll: true});
+    });
+  };
   const card = (v: Video, grouped = false) => (
     <Card
       key={v.id + "-" + v.mtime}
@@ -877,7 +1207,11 @@ function App() {
             : [...selection, v.id],
         )
       }
-      open={() => (page === "hidden" ? run("restore", [v.id]) : setView(v.id))}
+      open={(trigger) => {
+        if (page === "hidden") { void run("restore", [v.id]); return; }
+        playerTrigger.current = trigger;
+        setView(v.id);
+      }}
       star={() => run(v.star ? "unstar" : "star", [v.id])}
     />
   );
@@ -906,44 +1240,12 @@ function App() {
         return value;
     }
   };
-  const accountPicker = (
-    <div className="accounts" role="group" aria-label="选择账号">
-      {accountEntries.map(({ key, label, v, n }) => (
-        <button
-          key={key}
-          aria-pressed={filters.account === key}
-          aria-label={label}
-          onClick={() => field("account", key)}
-        >
-          <Face
-            game={v.game}
-            src={matchArtwork(v.game, v.hero, undefined, v.heroEn).portrait}
-          />
-          <span>
-            <b title={label}>{label}</b>
-            <small>{locale(n)} 条录像</small>
-          </span>
-          {filters.account === key && <Check className="accountCheck" />}
-        </button>
-      ))}
-      <button
-        aria-pressed={!filters.account}
-        className="everyone"
-        onClick={() => field("account", "")}
-      >
-        <CircleUserRound />
-        <span>
-          <b>全部账号</b>
-          <small>{locale(gameScope.length)} 条录像</small>
-        </span>
-      </button>
-    </div>
-  );
   const gameSegments = (
     <div className="seg">
       {(["", "lol", "val"] as const).map((g) => (
         <button
           className={game === g ? "chosen" : ""}
+          aria-pressed={game === g}
           key={g}
           onClick={() => {
             setView(0);
@@ -967,6 +1269,24 @@ function App() {
     </div>
   );
   const appearance = useAppearance(theme);
+  const playerArtwork = useMemo(() => {
+    if (!current) return undefined;
+    const items = matchIdentity(current)
+      ? scope.filter(v => v.game === current.game && v.account === current.account && matchGroup(v) === matchGroup(current))
+      : [current];
+    const code = current.game === "lol" ? canonicalChampionCode(current.hero, current.heroEn) : undefined;
+    const skin = matchLoLSkin(items, code);
+    const original = matchArtwork(current.game, current.hero, current.map, current.heroEn).splash;
+    const base = import.meta.env.MODE === "public-release" ? undefined : centeredHero(items, code, true);
+    return {
+      poster: skin?.banner || (base ? centerPath(base) : original),
+      fallback: skin?.banner && base ? centerPath(base) : original,
+      finalFallback: original,
+      skin: skin?.name,
+      hero: current.hero,
+    };
+  }, [current, scope, artworkEpoch]);
+
   const filterButton = (
     <Button
       ref={filterToggle}
@@ -984,6 +1304,7 @@ function App() {
     <div className="shell" data-theme={theme}>
       {appearance.image && <div className="mm-wallpaper" aria-hidden="true"
         style={{ backgroundImage: 'url("' + appearance.image + '")' }} />}
+      {posterDock&&page==="all"&&<PosterDock game={theme} close={()=>setPosterDock(false)} />}
       <aside>
         <div className="flag" aria-hidden="true">
           <Art src={themeArt.backdrop} />
@@ -1010,28 +1331,8 @@ function App() {
         </div>
         <div className="asideFoot">
           {nav("settings")}
-          <button type="button" className="usage" aria-label="本地录像：打开存储管理" aria-current={page === "storage" ? "page" : undefined} onClick={() => go("storage")}>
-            <div className="flex items-center justify-between">
-              <span>本地录像</span>
-              <b>{size(total)}</b>
-            </div>
-            <div className="meter">
-              <i
-                style={{
-                  width:
-                    (total
-                      ? (summary(visible.filter((v) => v.game === "lol")) /
-                          total) *
-                        100
-                      : 0) + "%",
-                }}
-              />
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="dot">英雄联盟</span>
-              <span className="dot valDot">无畏契约</span>
-            </div>
-          </button>
+          <RecordingUsage lol={lolBytes}
+            val={total - lolBytes} active={page === "storage"} onOpen={() => go("storage")} />
         </div>
       </aside>
       <div className="workspace">
@@ -1044,7 +1345,7 @@ function App() {
                 aria-label={games[g]}
                 onClick={() => go("all", g)}
               >
-                <Glyph game={g} />
+                <TopTabIcon game={g} />
                 <span>{games[g]}</span>
               </button>
             ))}
@@ -1052,26 +1353,6 @@ function App() {
           <div className="band" aria-hidden="true">
             <Art src={themeArt.portrait} />
           </div>
-          <div className="search">
-            <Search />
-            <input
-              ref={searchBox}
-              value={search}
-              onChange={(e) => {
-                if (["settings", "storage"].includes(page)) setPage("all");
-                setSearch(e.target.value);
-              }}
-              placeholder="搜索英雄、地图、模式或标签…"
-            />
-            {search ? (
-              <button title="清空" onClick={() => setSearch("")}>
-                <X />
-              </button>
-            ) : (
-              <kbd>Ctrl K</kbd>
-            )}
-          </div>
-
           <span className="sync" role="status">
             {busy ? (
               <>
@@ -1095,15 +1376,17 @@ function App() {
           </Button>
         </header>
         <div className="stage">
-          <main ref={scroll}>
-            {page === "all" && accountPicker}
+          <main ref={scroll} onScroll={updateMatchSpotlight}>
             <div
               className={
                 "pageTitle" + (page === "all" ? " unifiedLibraryToolbar" : "")
               }
               data-game={page === "all" && game ? game : undefined}
             >
-              <h1>{page === "all" ? "全部录像" : heading}</h1>
+              {page === "all" && game ? (
+                <LibraryAccountHeading key={game} entries={accountEntries}
+                  selected={filters.account} onSelect={(key) => field("account", key)} />
+              ) : <h1>{heading}</h1>}
               {!["storage", "settings"].includes(page) && (
                 <>
                   {page === "all" ? (
@@ -1136,24 +1419,9 @@ function App() {
                       检查重复
                     </Button>
                   )}
-                  {page !== "dup" && (
-                    <Button
-                      variant="quiet"
-                      className={compact ? "on" : ""}
-                      aria-pressed={compact}
-                      title={
-                        compact ? "返回完整录像视图" : "将各对局的录像折叠"
-                      }
-                      onClick={() => {
-                        setCompact(!compact);
-                        savePreference(compactKey, compact ? "off" : "on");
-                      }}
-                    >
-                      <Layers3 />
-                      紧凑模式
-                    </Button>
-                  )}
                   <Button
+                    className="batchToggle"
+                    aria-pressed={batch}
                     variant={batch ? "solid" : "default"}
                     onClick={() => {
                       setView(0);
@@ -1168,7 +1436,26 @@ function App() {
               )}
             </div>
             {page === "settings" ? (
-              <div className="panelList">
+              <div className="settingsLayout">
+                <nav className="settingsNavigation" aria-label="设置分类">
+                  {settingsSections.map(({ id, label, detail, icon: Icon }) => (
+                    <button key={id} type="button"
+                      aria-current={settingsSection === id ? "page" : undefined}
+                      aria-controls="settings-section"
+                      onClick={() => {
+                        if (settingsSection === id) return;
+                        setSettingsSection(id);
+                        scroll.current?.scrollTo({ top: 0 });
+                      }}
+                    >
+                      <Icon aria-hidden="true" />
+                      <span><b>{label}</b><small>{detail}</small></span>
+                    </button>
+                  ))}
+                </nav>
+                <div id="settings-section" className="panelList settingsContent" role="region"
+                  aria-label={settingsSections.find((section) => section.id === settingsSection)?.label}>
+                  {settingsSection === "sources" && <>
                 <section aria-labelledby="recording-sources">
                   <div className="sourceHead">
                     <h2
@@ -1210,31 +1497,6 @@ function App() {
                     </div>
                   ))}
                 </section>
-                <AppearancePanel game={theme} appearance={appearance}
-                  chooseGame={changeTheme} goToLibrary={() => go("all", theme)} />
-                <section>
-                  <h2>游戏素材</h2>
-                  <p>优先使用本地缓存，缺少的头像、原画和地图会在后台从 Riot 下载。</p>
-                  <label className="settingRow">
-                    <span className="flex-1">仅使用本地素材和缓存</span>
-                    <input type="checkbox" checked={localOnlyArtwork()}
-                      onChange={(event) => setLocalOnlyArtwork(event.currentTarget.checked)} />
-                  </label>
-                </section>
-                <RecordingSettings records={records} />
-                <UpdatePanel />
-                <section>
-                  <h2>副本归档</h2>
-                  <p>
-                    按照游戏和年月复制到归档目录，遇到同名文件停止。保留原录像和官方关联。
-                  </p>
-                  <div className="settingRow">
-                    <span className="flex-1 truncate">
-                      {lib.prefs.archive || "尚未设置归档目录"}
-                    </span>
-                    <Button onClick={() => run("archiveDir")}>选择目录</Button>
-                  </div>
-                </section>
                 <section>
                   <h2>扫描状态</h2>
                   <p>
@@ -1255,9 +1517,36 @@ function App() {
                     <p key={i}>{s}</p>
                   ))}
                 </section>
+                    <section className="settingsStorageLink">
+                      <div><h2>副本归档</h2><p>归档目录、重复检查和原片迁移统一在「存储空间」管理。</p></div>
+                      <Button onClick={() => go("storage")}>前往存储空间 <ChevronRight aria-hidden="true" /></Button>
+                    </section>
+                  </>}
+                  {settingsSection === "recording" && <RecordingSettings records={records} />}
+                  {settingsSection === "appearance" && <>
+                <AppearancePanel game={theme} appearance={appearance}
+                  chooseGame={changeTheme} goToLibrary={() => go("all", theme)}
+                  openPosterWorkspace={() => {go("all",theme);setPosterDock(true)}} />
+                    <TabIconSettings />
+                  </>}
+                  {settingsSection === "artwork" && <>
+                <section>
+                  <h2>游戏素材</h2>
+                  <p>优先使用本地缓存，缺少的头像、原画和地图会在后台从 Riot 下载。</p>
+                  <label className="settingRow">
+                    <span className="flex-1">仅使用本地素材和缓存</span>
+                    <input type="checkbox" checked={localOnlyArtwork()}
+                      onChange={(event) => setLocalOnlyArtwork(event.currentTarget.checked)} />
+                  </label>
+                </section>
+                  </>}
+                  {settingsSection === "updates" && <>
+                    <UpdatePanel />
                 <footer>
                   MyMoment {DISPLAY_BUILD_VERSION}　·　Your games. Your moments. One place.
                 </footer>
+                  </>}
+                </div>
               </div>
             ) : page === "storage" ? (
               <div className="panelList">
@@ -1274,10 +1563,7 @@ function App() {
                         <b>{size(summary(a))}</b>
                         <Button
                           variant="icon"
-                          onClick={() => {
-                            go("all");
-                            setGame(g);
-                          }}
+                          onClick={() => go("all", g)}
                         >
                           <ChevronRight />
                         </Button>
@@ -1395,21 +1681,25 @@ function App() {
                   </div>
                 )}
                 <div className="recordingLayout">
-                  {filtersOpen && (
+                  {filterDisclosure.present && (
                     <section
                       id="video-filters"
                       className="videoFilters"
                       ref={filterPane}
-                      tabIndex={-1}
+                      tabIndex={filtersOpen ? -1 : undefined}
+                      data-disclosure-motion={filtersOpen ? "open" : "leaving"}
+                      aria-hidden={!filtersOpen || undefined}
                       aria-labelledby="video-filter-title"
+                      onPointerDownCapture={filterDisclosure.shield}
+                      onClickCapture={filterDisclosure.shield}
                       onKeyDown={(e) => {
-                        if (!e.defaultPrevented && e.key === "Escape") {
+                        if (filtersOpen && !e.defaultPrevented && e.key === "Escape") {
                           e.preventDefault();
                           closeFilters();
                         }
                       }}
                     >
-                      <div className="videoFilterHead">
+                      <div className="videoFilterHead" inert={!filtersOpen}>
                         <div className="videoFilterHeading">
                           <SlidersHorizontal aria-hidden="true" />
                           <h2 id="video-filter-title">筛选录像</h2>
@@ -1427,7 +1717,24 @@ function App() {
                           <span>范围</span> {scopeLabel}
                         </p>
                       </div>
-                      <div className="videoFilterScroll">
+                      <div className="videoFilterScroll" inert={!filtersOpen}>
+                        <div className="search libraryFilterSearch">
+                          <Search />
+                          <input
+                            ref={searchBox}
+                            value={search}
+                            aria-label="搜索录像"
+                            onChange={(e) => setSearch(e.target.value)}
+                            placeholder="搜索英雄、地图、模式或标签…"
+                          />
+                          {search ? (
+                            <button type="button" aria-label="清空关键词" title="清空" onClick={() => { setSearch(""); searchBox.current?.focus(); }}>
+                              <X />
+                            </button>
+                          ) : (
+                            <kbd>Ctrl K</kbd>
+                          )}
+                        </div>
                         <p className="facetCaption">
                           数字为当前范围内的录像数。
                         </p>
@@ -1504,7 +1811,7 @@ function App() {
                           </div>
                         </fieldset>
                       </div>
-                      <div className="videoFilterFoot">
+                      <div className="videoFilterFoot" inert={!filtersOpen}>
                         <span role="status">
                           显示 {locale(filtered.length)} /{" "}
                           {locale(scope.length)} 条
@@ -1678,36 +1985,17 @@ function App() {
               </>
             )}
           </main>
-          {current ? (
-            <Player
-              key={current.id + "-" + current.mtime}
-              v={current}
-              blocked={!!dialog || filtersOpen}
-              close={() => setView(0)}
-              manage={() => open("manage")}
-              recycle={
-                !busy && canRecycle(current)
-                  ? () => recycle(current)
-                  : undefined
-              }
-              run={run}
-            />
-          ) : !batch &&
-            ["all", "star"].includes(page) &&
-            filtered.length > 0 ? (
-            <section className="inspector unselected" aria-label="录像详情">
-              <div className="titleLine">
-                <h2>录像详情</h2>
-              </div>
-              <div className="empty-inspector">
-                <Film />
-                <b>选择一条录像</b>
-                <span>在此播放，并查看对局和候选事件。</span>
-              </div>
-            </section>
-          ) : null}
         </div>
       </div>
+      {current && (
+        <FloatingPlayerWindow clip={current.id} artwork={playerArtwork} caption={current.kind || "对局片段"}
+          close={closePlayer} blocked={!!dialog || filtersOpen} concealed={filtersOpen}>
+          <Player key={current.id + "-" + current.mtime} v={current}
+            blocked={!!dialog || filtersOpen} close={closePlayer} manage={() => open("manage")}
+            recycle={!busy && canRecycle(current) ? () => recycle(current) : undefined}
+            run={run} />
+        </FloatingPlayerWindow>
+      )}
       {page === "settings" && dialog === "add" && (
         <Modal name="添加录像目录" close={() => open("")}>
           <p>

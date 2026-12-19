@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  appearanceFormat, defaultAppearance, defaultPair, isRasterData,
+  appearanceFormat, appearanceRevision, defaultAppearance, defaultConfig, defaultMatchSpotlight,
+  defaultMatchSpotlightOpacity, defaultPair, isRasterData,
   parseAppearance, serializeAppearance, wallpaperSource,
 } from "../ui/appearance-model.ts";
 
@@ -24,11 +25,11 @@ test("retains three independent zero scrims and independent panel alpha", () => 
 });
 
 test("migrates legacy shading; a missing panel control preserves existing fill", () => {
-  const { profiles, replacedLegacyWallpaper } = parseAppearance(doc({ shade: 56, paper: "C", typography: "original", font: 117 }, { paper: "off" }, 2));
+  const { profiles, layout, replacedLegacyWallpaper } = parseAppearance(doc({ shade: 56, paper: "C", typography: "original", font: 117 }, { paper: "off" }, 2));
   assert.deepEqual([profiles.lol.sidebarScrim, profiles.lol.headerScrim, profiles.lol.workspaceScrim], [81, 84, 64]);
   assert.equal(profiles.lol.panelOpacity, 100);
-  assert.equal(profiles.lol.typography, "original");
-  assert.equal(profiles.lol.font, 117);
+  assert.equal(layout.typography, "original");
+  assert.equal(layout.font, 117);
   assert.equal(replacedLegacyWallpaper, true);
   assert.equal(profiles.lol.paper, "builtin");
   assert.equal(wallpaperSource("val", profiles.val), "");
@@ -41,17 +42,79 @@ test("safe validation and bounds, no external image or injected style", () => {
   assert.throws(() => parseAppearance(doc({ custom: "file:///C:/test.png" }, {})), /不支持/);
   assert.throws(() => parseAppearance(doc({}, {}, 100)), /更新/);
   assert.throws(() => parseAppearance("x".repeat(2_000_001)), /2 MB/);
-  const { profiles } = parseAppearance(doc({ panelOpacity: -1, spacing: 1000, base: "url(https://example.com/track)" }, {}));
+  const { profiles, layout } = parseAppearance(doc({ panelOpacity: -1, spacing: 1000, base: "url(https://example.com/track)" }, {}));
   assert.equal(profiles.lol.panelOpacity, 0);
-  assert.equal(profiles.lol.spacing, 140);
+  assert.equal(layout.spacing, 140);
   assert.equal(profiles.lol.base, defaultAppearance("lol").base);
 });
 
 test("user changes, colors and custom image survive a local round trip", () => {
-  const p = defaultPair();
-  p.lol = { ...p.lol, accent: "#767d4c", spacing: 90, panelOpacity: 4, typography: "original" };
+  const p = defaultConfig();
+  p.layout = { typography: "original", font: 118, spacing: 90 };
+  p.panelBlur = 17;
+  p.profiles.lol = { ...p.profiles.lol, accent: "#767d4c", panelOpacity: 4 };
   const one = "data:image/webp;base64,UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA";
-  p.val = { ...p.val, paper: "personal", custom: one, brightness: 72, workspaceScrim: 0 };
-  assert.deepEqual(parseAppearance(serializeAppearance(p)).profiles, p);
-  assert.equal(wallpaperSource("val", p.val), one);
+  p.profiles.val = { ...p.profiles.val, paper: "personal", custom: one, brightness: 72, workspaceScrim: 0 };
+  const raw = serializeAppearance(p);
+  const { profiles, layout, panelBlur, migratedLayout } = parseAppearance(raw, "val");
+  assert.deepEqual({ profiles, layout, panelBlur }, p);
+  assert.equal(migratedLayout, false);
+  assert.equal(wallpaperSource("val", profiles.val), one);
+  const saved = JSON.parse(raw);
+  assert.equal(saved.revision, appearanceRevision);
+  assert.deepEqual(saved.layout, p.layout);
+  for (const style of Object.values(saved.games))
+    for (const key of ["typography", "font", "spacing"]) assert.equal(Object.hasOwn(style, key), false);
+});
+
+test("an older configuration keeps the active game's layout; themes remain independent", () => {
+  const raw = doc(
+    { font: 93, spacing: 87, typography: "original", accent: "#7a7c9d", paper: "off" },
+    { font: 117, spacing: 122, typography: "official", accent: "#a23344", workspaceScrim: 0 }
+  );
+  const lol = parseAppearance(raw, "lol");
+  const val = parseAppearance(raw, "val");
+  assert.equal(lol.migratedLayout, true);
+  assert.deepEqual(lol.layout, { typography: "original", font: 93, spacing: 87 });
+  assert.deepEqual(val.layout, { typography: "official", font: 117, spacing: 122 });
+  assert.deepEqual(lol.profiles, val.profiles);
+  assert.equal(val.profiles.lol.accent, "#7a7c9d");
+  assert.equal(val.profiles.lol.paper, "off");
+  assert.equal(val.profiles.val.workspaceScrim, 0);
+  assert.deepEqual(parseAppearance(serializeAppearance(val), "lol").layout, val.layout);
+});
+
+test("shared layout is authoritative and safely bounded on import", () => {
+  const config = JSON.parse(doc({ font: 100, typography: "original" }, { spacing: 100 }, appearanceRevision));
+  assert.throws(() => parseAppearance(JSON.stringify(config)), /缺少两款游戏共用/);
+  config.layout = { font: 401, spacing: -5, typography: "malformed" };
+  const legacyIgnored = parseAppearance(JSON.stringify(config), "val");
+  assert.deepEqual(legacyIgnored.layout, { typography: "official", font: 118, spacing: 75 });
+});
+
+test("match hover highlight range is shared, optional in old configs, and bounded", () => {
+  const base = defaultConfig();
+  assert.equal(parseAppearance(serializeAppearance(base)).layout.matchSpotlight ?? defaultMatchSpotlight, 184);
+  for (const [value, expected] of [[0, 0], [70, 70], [200, 200], [290, 200], [-6, 0], [63.4, 63]]) {
+    const raw = serializeAppearance({ ...base, layout: { ...base.layout, matchSpotlight: value } });
+    const json = JSON.parse(raw);
+    assert.equal(json.layout.matchSpotlight, value);
+    assert.equal(Object.hasOwn(json.games.lol, "matchSpotlight"), false);
+    assert.equal(Object.hasOwn(json.games.val, "matchSpotlight"), false);
+    for (const game of ["lol", "val"]) assert.equal(parseAppearance(raw, game).layout.matchSpotlight, expected);
+  }
+});
+
+test("match hover opacity is shared, compatible with old exports, and independent of radius", () => {
+  const config = defaultConfig();
+  const legacy = parseAppearance(serializeAppearance(config));
+  assert.equal(legacy.layout.matchSpotlightOpacity ?? defaultMatchSpotlightOpacity, 35);
+  for (const [value, expected] of [[0, 0], [35, 35], [100, 100], [175, 100], [-8, 0], [62.6, 63]]) {
+    const raw = serializeAppearance({ ...config, layout: { ...config.layout, matchSpotlight: 91, matchSpotlightOpacity: value } });
+    for (const game of ["lol", "val"]) {
+      const { layout } = parseAppearance(raw, game);
+      assert.equal(layout.matchSpotlightOpacity, expected);
+      assert.equal(layout.matchSpotlight, 91);
+    }
+  }
 });

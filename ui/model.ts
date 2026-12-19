@@ -1,3 +1,4 @@
+import { nationalChampionName, championSearchTerms } from "./champion-names";
 import { invoke } from "@tauri-apps/api/core";
 export type Game = "lol" | "val";
 export type Video = {
@@ -27,6 +28,14 @@ export type Video = {
   hero?: string;
   historical?: boolean;
   heroEn?: string;
+  // Provider-supplied equipped LoL skin, not inferred from the champion.
+  skinId?: number;
+  skinBanner?: string;
+  skinPortrait?: string;
+  skinName?: string;
+  skinArtBase?: boolean;
+  // Preview fixtures only; real rows never use this field.
+  previewSkinNum?: number;
   map?: string;
   mode?: string;
   won?: boolean;
@@ -124,12 +133,18 @@ export const status = (v: Video) =>
         : v.historical
           ? "历史对局"
           : "仅文件";
-export const title = (v: Video) =>
-  v.hero
-    ? v.hero + " · " + v.kind
+export function heroLabel(v: Pick<Video,"game"|"hero"|"heroEn">) {
+  const raw = knownText(v.hero), code = knownText(v.heroEn);
+  return v.game === "lol" ? nationalChampionName(raw, code) : raw ?? code;
+}
+export const title = (v: Video) => {
+  const hero = heroLabel(v);
+  return hero
+    ? hero + " · " + v.kind
     : v.match
       ? v.kind + " #" + v.match.slice(-6).toUpperCase()
       : v.kind + " · " + date(v).slice(11);
+};
 export const source = (v: Video, kind: "cover" | "video") =>
   "http://moment.localhost/" + kind + "/" + v.id + "?v=" + v.mtime;
 export const unique = (a: (string | undefined)[]) =>
@@ -155,9 +170,7 @@ export const facetKeys = ["hero", "map", "mode"] as const;
 export type FacetKey = (typeof facetKeys)[number];
 
 export function facetValue(v: Video, key: FacetKey) {
-  return (
-    knownText(v[key]) ?? (key === "hero" ? knownText(v.heroEn) : undefined)
-  );
+  return key === "hero" ? heroLabel(v) : knownText(v[key]);
 }
 
 export function testFilter(v: Video, f: Filters, search: string) {
@@ -168,7 +181,8 @@ export function testFilter(v: Video, f: Filters, search: string) {
   )
     return false;
   if (
-    facetKeys.some((key) => f[key] && facetValue(v, key) !== f[key]) ||
+    facetKeys.some((key) => f[key] && facetValue(v, key) !==
+      (key === "hero" && v.game === "lol" ? nationalChampionName(f[key]) : f[key])) ||
     (f.win && String(v.won) !== f.win)
   )
     return false;
@@ -194,6 +208,8 @@ export function testFilter(v: Video, f: Filters, search: string) {
     v.path,
     v.hero,
     v.heroEn,
+    heroLabel(v),
+    v.game === "lol" ? championSearchTerms(v.hero, v.heroEn) : "",
     v.map,
     v.mode,
     v.kind,
@@ -276,6 +292,16 @@ function matchStat(value: unknown) {
     : undefined;
 }
 
+/** Match total (our team first), never the player's own kills or a partial pair. */
+export function matchScore(v: Video) {
+  if (v.game !== "lol" && v.game !== "val") return;
+  const ours = matchStat(v.forScore);
+  const theirs = matchStat(v.againstScore);
+  if (ours !== undefined && theirs !== undefined) return ours + " : " + theirs;
+}
+export const matchScoreTitle = (game: Game) =>
+  game === "lol" ? "双方队伍总击杀 · 我方 : 对方" : "我方 : 对方";
+
 export function matchDetails(items: readonly Video[]) {
   // Don't pick an arbitrary conflicting value, or add up the same score from clips.
   const common = <T>(from: (v: Video) => T | undefined): T | undefined => {
@@ -297,14 +323,9 @@ export function matchDetails(items: readonly Video[]) {
     mode: common((v) => knownText(v.mode)),
     hero: common((v) => knownText(v.hero) ?? knownText(v.heroEn)),
     heroEn: common((v) => knownText(v.heroEn)),
+    heroLabel: common(heroLabel),
     won: common((v) => (typeof v.won === "boolean" ? v.won : undefined)),
-    score: common((v) => {
-      if (v.game !== "val") return;
-      const ours = matchStat(v.forScore);
-      const theirs = matchStat(v.againstScore);
-      if (ours !== undefined && theirs !== undefined)
-        return ours + " : " + theirs;
-    }),
+    score: common(matchScore),
     kda: kda.some((n) => n !== undefined)
       ? kda.map((n) => (n === undefined ? "—" : String(n))).join(" / ")
       : undefined,

@@ -133,7 +133,7 @@ const lolMaps = uniqueArtAliases(lolIndex.backdrop, lolMapId);
 const valLookup = (local: Record<string, string>, catalog: Record<string, string>, kind: "agent" | "map") => {
   const byName = uniqueArtAliases(catalog, (val) => val);
   const byLocalPath = uniqueArtAliases(Object.fromEntries(Object.entries(local).flatMap(([label, path]) => {
-    const canonical = path.split("/").at(-1)?.match(new RegExp("^" + kind + "-([a-z0-9-]+)\\.webp$"))?.[1];
+    const canonical = path.split("/").at(-1)?.match(new RegExp("^" + (kind === "map" ? "(?:map|scene)" : kind) + "-([a-z0-9-]+)\\.webp$"))?.[1];
     // Also retain the existing localized labels when the official catalog supports the same asset.
     const key = canonical ? byName.get(keyFor(canonical)) : undefined;
     return key ? [[label, key]] : [];
