@@ -122,7 +122,12 @@ fn image_file(path: &Path) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-fn trim_cache(folder: &Path, incoming: u64, destination: &Path) -> Result<()> {
+fn trim_cache_with_limit(
+    folder: &Path,
+    incoming: u64,
+    destination: &Path,
+    limit: u64,
+) -> Result<()> {
     fs::create_dir_all(folder)?;
     let mut entries = Vec::new();
     let mut total = 0u64;
@@ -141,12 +146,12 @@ fn trim_cache(folder: &Path, incoming: u64, destination: &Path) -> Result<()> {
         let modified = metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH);
         entries.push((modified, size, path));
     }
-    if total.saturating_add(incoming) <= MAX_CACHE_BYTES {
+    if total.saturating_add(incoming) <= limit {
         return Ok(());
     }
     entries.sort_by_key(|(modified, _, _)| *modified);
     for (_, size, path) in entries {
-        if total.saturating_add(incoming) <= MAX_CACHE_BYTES {
+        if total.saturating_add(incoming) <= limit {
             break;
         }
         if fs::remove_file(path).is_ok() {
@@ -154,6 +159,10 @@ fn trim_cache(folder: &Path, incoming: u64, destination: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn trim_cache(folder: &Path, incoming: u64, destination: &Path) -> Result<()> {
+    trim_cache_with_limit(folder, incoming, destination, MAX_CACHE_BYTES)
 }
 
 fn write_image(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -572,17 +581,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let old = dir.path().join("old.img");
         let new = dir.path().join("new.img");
-        std::fs::File::create(&old)
-            .unwrap()
-            .set_len(400 * 1024 * 1024)
-            .unwrap();
+        std::fs::write(&old, b"old").unwrap();
         std::thread::sleep(std::time::Duration::from_millis(20));
-        std::fs::File::create(&new)
-            .unwrap()
-            .set_len(400 * 1024 * 1024)
-            .unwrap();
+        std::fs::write(&new, b"new").unwrap();
 
-        trim_cache(dir.path(), 1, &dir.path().join("incoming.img")).unwrap();
+        trim_cache_with_limit(dir.path(), 1, &dir.path().join("incoming.img"), 5).unwrap();
 
         assert!(!old.exists());
         assert!(new.exists());
