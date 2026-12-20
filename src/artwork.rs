@@ -12,10 +12,12 @@ use std::{
         atomic::{AtomicU64, Ordering},
         LazyLock, Mutex,
     },
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 const MAX_IMAGE: usize = 12_000_000;
+/// Total artwork cache budget per game directory. Oldest cached images are evicted first.
+const MAX_CACHE_BYTES: u64 = 512 * 1024 * 1024;
 const DDRAGON: &str = "https://ddragon.leagueoflegends.com";
 const CDRAGON: &str = "https://raw.communitydragon.org/latest";
 const VAL_CATALOG: &str =
@@ -120,9 +122,36 @@ fn image_file(path: &Path) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-fn write_image(path: &Path, bytes: &[u8]) -> Result<()> {
+fn trim_cache_with_limit(root: &Path, incoming: u64, destination: &Path, limit: u64) -> Result<()> {
+    fs::create_dir_all(root)?;
+    let mut entries = Vec::new();
+    let mut total = 0u64;
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        let path = entry.path();
+        let metadata = entry.metadata()?;
+        if !metadata.is_file() || path == destination || path.extension().and_then(|v| v.to_str()) != Some("img") { continue; }
+        let size = metadata.len();
+        total = total.saturating_add(size);
+        entries.push((metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH), size, path));
+    }
+    if total.saturating_add(incoming) <= limit { return Ok(()); }
+    entries.sort_by_key(|(modified, _, _)| *modified);
+    for (_, size, path) in entries {
+        if total.saturating_add(incoming) <= limit { break; }
+        if fs::remove_file(path).is_ok() { total = total.saturating_sub(size); }
+    }
+    Ok(())
+}
+
+fn trim_cache(root: &Path, incoming: u64, destination: &Path) -> Result<()> {
+    trim_cache_with_limit(root, incoming, destination, MAX_CACHE_BYTES)
+}
+
+fn write_image(path: &Path, bytes: &[u8], cache_root: &Path) -> Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let folder = path.parent().context("art cache directory")?;
+    trim_cache(cache_root, bytes.len() as u64, path)?;
     let ancestor = folder
         .ancestors()
         .find(|p| p.symlink_metadata().is_ok())
@@ -231,7 +260,7 @@ impl ArtworkCache {
         match fetch(key, &mut provider) {
             Ok(Some(bytes)) if bytes.len() <= MAX_IMAGE && image_mime(&bytes).is_some() => {
                 provider.missing.remove(key);
-                let _ = write_image(&path, &bytes);
+                let _ = write_image(&path, &bytes, &folder);
                 Some(bytes)
             }
             Ok(_) => {
@@ -528,6 +557,26 @@ mod tests {
                 .unwrap(),
             JPEG
         );
+    }
+
+    #[test]
+    fn cache_eviction_respects_each_game_budget() {
+        let dir = tempfile::tempdir().unwrap();
+        let lol = dir.path().join("lol");
+        let val = dir.path().join("val");
+        std::fs::create_dir_all(&lol).unwrap();
+        std::fs::create_dir_all(&val).unwrap();
+        let old = lol.join("old.img");
+        let new = lol.join("new.img");
+        let val_file = val.join("kept.img");
+        std::fs::write(&old, b"old").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&new, b"new").unwrap();
+        std::fs::write(&val_file, b"val").unwrap();
+        trim_cache_with_limit(&lol, 1, &lol.join("incoming.img"), 5).unwrap();
+        assert!(!old.exists());
+        assert!(new.exists());
+        assert!(val_file.exists());
     }
 
     #[test]
