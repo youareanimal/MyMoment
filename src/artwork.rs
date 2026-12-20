@@ -584,17 +584,22 @@ mod tests {
     fn cache_eviction_respects_each_game_budget() {
         let dir = tempfile::tempdir().unwrap();
         let lol = dir.path().join("lol");
+        let val = dir.path().join("val");
         std::fs::create_dir_all(&lol).unwrap();
+        std::fs::create_dir_all(&val).unwrap();
         let old = lol.join("old.img");
         let new = lol.join("new.img");
+        let val_file = val.join("kept.img");
         std::fs::write(&old, b"old").unwrap();
         std::thread::sleep(std::time::Duration::from_millis(20));
         std::fs::write(&new, b"new").unwrap();
+        std::fs::write(&val_file, b"val").unwrap();
 
-        trim_cache_with_limit(dir.path(), 1, &dir.path().join("incoming.img"), 5).unwrap();
+        trim_cache_with_limit(&lol, 1, &lol.join("incoming.img"), 5).unwrap();
 
         assert!(!old.exists());
         assert!(new.exists());
+        assert!(val_file.exists());
     }
 
     #[test]
