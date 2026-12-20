@@ -164,7 +164,7 @@ pub fn list_library(db: &Connection) -> Result<Value> {
         if item["game"] == "lol" {
             if let Some(id) = item["skinId"]
                 .as_i64()
-                .filter(|id| crate::lol_skins::valid_skin_id(*id))
+                .filter(|id| crate::lol_skins::accepted_skin_id(*id))
             {
                 // Only the predefined same-origin artwork route is exposed. The
                 // native cache maps chroma IDs to their verified parent splash.

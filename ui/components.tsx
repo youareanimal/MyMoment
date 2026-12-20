@@ -9,6 +9,7 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -203,10 +204,31 @@ export function Card({
   star: () => void;
 }) {
   const [bad, setBad] = useState(false);
+  const frameRef = useRef<HTMLDivElement>(null);
+  const [coverVisible, setCoverVisible] = useState(false);
   const portrait =
     v.game === "lol"
       ? matchArtwork(v.game, v.hero, undefined, v.heroEn).portrait
       : undefined;
+  useLayoutEffect(() => {
+    if (coverVisible || typeof IntersectionObserver === "undefined") {
+      setCoverVisible(true);
+      return;
+    }
+    const frame = frameRef.current;
+    if (!frame) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setCoverVisible(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "600px 0px" },
+    );
+    observer.observe(frame);
+    return () => observer.disconnect();
+  }, [coverVisible]);
   return (
     <article
       className={
@@ -230,8 +252,8 @@ export function Card({
         }
       }}
     >
-      <div className="frame">
-        {v.online && !v.issue && !bad ? (
+      <div className="frame" ref={frameRef}>
+        {v.online && !v.issue && !bad && coverVisible ? (
           <img
             src={source(v, "cover")}
             onError={() => setBad(true)}
@@ -239,6 +261,8 @@ export function Card({
             loading="lazy"
             decoding="async"
           />
+        ) : v.online && !v.issue && !bad ? (
+          <span className="coverPending" aria-hidden="true" />
         ) : (
           <span className="fallback">
             {v.issue ? <TriangleAlert /> : <Film />}

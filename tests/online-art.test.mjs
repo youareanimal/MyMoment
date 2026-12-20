@@ -58,3 +58,21 @@ test("embedded window controls keep their required Tauri permissions", () => {
   assert.match(app, /className="windowControls"[^>]+data-tauri-drag-region="false"/);
   assert.match(rail, /data-tauri-drag-region="deep"/);
 });
+
+test("LoL map badges use bundled official logos and VAL keeps local pose fallback", () => {
+  const map = readFileSync(new URL("../ui/match-map.ts", import.meta.url), "utf8");
+  assert.match(map, /summoners-rift-logo\.png/);
+  assert.match(map, /howling-abyss-logo\.png/);
+  const gameArt = readFileSync(new URL("../ui/game-art.ts", import.meta.url), "utf8");
+  assert.match(gameArt, /const splashFallback = game === "val" \? \(localSplash \?\? localPortrait\) : localPortrait;/);
+  assert.match(gameArt, /splash: online\.splash \?\? splashFallback/);
+  for (const file of [
+    "../public/game-art/lol/maps/summoners-rift-logo.png",
+    "../public/game-art/lol/maps/howling-abyss-logo.png",
+  ]) assert.ok(readFileSync(new URL(file, import.meta.url)).length > 1000, file);
+  const val = JSON.parse(readFileSync(new URL("../ui/val-art.json", import.meta.url), "utf8"));
+  for (const path of new Set(Object.values(val.splash))) {
+    assert.ok(path.startsWith("/game-art/val/posters/"), path);
+    assert.ok(readFileSync(new URL("../public" + path, import.meta.url)).length > 1000, path);
+  }
+});

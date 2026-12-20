@@ -37,8 +37,13 @@ function privateSkinAsset(value:unknown,id:number,championBase:number,artBase:bo
   if(typeof value!=="string")return;
   const match=
     /^\/__real\/lol-skin\/([1-9]\d{0,7})(-portrait)?\.jpg$/.exec(value) ??
-    /^http:\/\/moment\.localhost\/art\/lol-skin-([1-9]\d{0,7})(-portrait)?(?:\?v=\d+)?$/.exec(value);
+    /^http:\/\/moment\.localhost\/art\/lol-skin-([1-9]\d{0,7})(-portrait)?(?:\?v=\d+)?$/.exec(value) ??
+    /^\/__preview\/art\/lol-skin-([1-9]\d{0,7})(-portrait)?(?:\?v=\d+)?$/.exec(value) ??
+    (typeof window !== "undefined" && "__mymomentPreview" in window
+      ? /^\/game-art\/lol\/(?:portraits\/[A-Za-z0-9]+\.webp|preview-[a-z0-9-]+\.jpg)$/.exec(value)
+      : undefined);
   if(!match||match[0]!==value||Boolean(match[2])!==portrait)return;
+  if (match[0].startsWith("/game-art/")) return value;
   const imageId=Number(match[1]);
   // A separately verified chroma base image can have the parent skin's number.
   if(imageId===id||(artBase&&imageId>championBase&&imageId<championBase+1000))return value;
@@ -55,7 +60,7 @@ export function matchLoLSkin(items:readonly Video[],code?:string):LoLSkin|undefi
       (id!==undefined&&v.skinId!==id))return;
     id=v.skinId;
   }
-  if(id===undefined||id===championBase)return;
+  if(id===undefined)return;
   const selected=id;
   const matched=items.filter(v=>v.skinId===selected);
   const artBase=consensus(matched,(v)=>typeof v.skinArtBase==="boolean"?v.skinArtBase:undefined)===true;

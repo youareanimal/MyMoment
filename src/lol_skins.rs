@@ -46,6 +46,9 @@ static PUUID: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\bPUUID\(([a-z0-9_-]{8,128})\)").unwrap());
 static GAME_ID: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\bGameID[=(](\d{5,18})").unwrap());
+static RIOT_ID: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"'([^'#\p{Cc}\p{Cf}]{1,48})#([A-Za-z0-9]{3,8})'").unwrap()
+});
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SkinFact {
@@ -53,6 +56,7 @@ pub(crate) struct SkinFact {
     pub game: String,
     pub code: String,
     pub skin_id: i64,
+    pub riot_id: Option<String>,
 }
 
 pub(crate) type Facts = HashMap<(String, String), Option<SkinFact>>;
@@ -78,6 +82,7 @@ fn token<'a>(regex: &Regex, line: &'a str) -> Option<&'a str> {
 fn parse_log(text: &str) -> Option<SkinFact> {
     let mut game = String::new();
     let mut local: Option<SkinFact> = None;
+    let mut riot_ids = std::collections::BTreeSet::new();
     for line in text.lines() {
         if line.len() > MAX_LINE_BYTES {
             continue;
@@ -85,6 +90,14 @@ fn parse_log(text: &str) -> Option<SkinFact> {
         let Some(tag) = line.split('|').nth(2).map(str::trim) else {
             continue;
         };
+        if tag == "ROST" && line.contains("CONNECTION READY") && line.contains("**LOCAL**") {
+            for capture in RIOT_ID.captures_iter(line) {
+                let name = capture.get(1)?.as_str().trim();
+                if !name.is_empty() {
+                    riot_ids.insert(format!("{}#{}", name, capture.get(2)?.as_str()));
+                }
+            }
+        }
         if tag == "ROST" && line.contains("CONNECTION READY") && line.contains("**LOCAL**") {
             let champion = token(&CHAMPION, line)
                 .and_then(|name| CHAMPIONS.get(&name.to_ascii_lowercase()))
@@ -104,6 +117,7 @@ fn parse_log(text: &str) -> Option<SkinFact> {
                 game: String::new(),
                 code,
                 skin_id,
+                riot_id: None,
             };
             if local
                 .as_ref()
@@ -131,6 +145,9 @@ fn parse_log(text: &str) -> Option<SkinFact> {
         }
     }
     let mut fact = local?;
+    if riot_ids.len() == 1 {
+        fact.riot_id = riot_ids.into_iter().next();
+    }
     if game.is_empty() {
         return None;
     }
@@ -399,6 +416,22 @@ pub(crate) fn apply(db: &rusqlite::Connection, facts: &Facts) -> anyhow::Result<
     }
     update_table(db, "matches", true, facts)?;
     update_table(db, "lol_history", false, facts)?;
+    for fact in facts.values().flatten() {
+        let Some(name) = fact.riot_id.as_deref() else {
+            continue;
+        };
+        crate::aclos::save_display(
+            db,
+            "lol",
+            &fact.account,
+            name,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0),
+            true,
+        )?;
+    }
     Ok(())
 }
 
@@ -410,6 +443,12 @@ pub(crate) fn valid_skin_id(skin_id: i64) -> bool {
     CHAMPIONS
         .get(&champion.to_string())
         .is_some_and(|(_, base)| *base == champion * 1000)
+}
+
+/// Base skins are real equipped skins. They do not need a separate downloaded
+/// image: the bundled champion artwork remains their verified poster.
+pub(crate) fn accepted_skin_id(skin_id: i64) -> bool {
+    skin_id > 0 && valid_skin_id(skin_id)
 }
 
 #[cfg(test)]
@@ -432,7 +471,20 @@ mod tests {
                 game: "301110646876".into(),
                 code: "Yone".into(),
                 skin_id: 777044,
+                riot_id: None,
             })
+        );
+    }
+
+    #[test]
+    fn parses_the_local_riot_id_on_either_side_of_the_marker() {
+        let text = format!(
+            "x| y | ROST| CONNECTION READY | TeamOrder 0) 'Me#45536' **LOCAL** - Champion(Yone) SkinID(44) PUUID({ACCOUNT})\n\
+             x| y | CONN| GameStartData GameID=00000301110646876 | ok"
+        );
+        assert_eq!(
+            parse_log(&text).and_then(|fact| fact.riot_id).as_deref(),
+            Some("Me#45536")
         );
     }
 
@@ -487,6 +539,7 @@ mod tests {
             game: "301110646876".into(),
             code: "Yone".into(),
             skin_id: 777044,
+            riot_id: None,
         };
         let mut facts = Facts::new();
         facts.insert((ACCOUNT.into(), fact.game.clone()), Some(fact));

@@ -37,6 +37,7 @@ export type Video = {
   skinArtBase?: boolean;
   // Preview fixtures only; real rows never use this field.
   previewSkinNum?: number;
+  previewSplash?: string;
   map?: string;
   mode?: string;
   won?: boolean;
@@ -127,7 +128,7 @@ const baseAccount = (v: Video) =>
 export const account = (v: Video) => {
   const verified = v.verifiedRiotId;
   return v.game === "lol" && v.account && typeof verified === "string" &&
-    /^[^#\p{Cc}\p{Cf}]{1,48}#[0-9]{5}$/u.test(verified)
+    /^[^#\p{Cc}\p{Cf}]{1,48}#[A-Za-z0-9]{3,8}$/u.test(verified)
     ? verified
     : baseAccount(v);
 };
@@ -154,7 +155,9 @@ export const title = (v: Video) => {
       : v.kind + " · " + date(v).slice(11);
 };
 export const source = (v: Video, kind: "cover" | "video") =>
-  "http://moment.localhost/" + kind + "/" + v.id + "?v=" + v.mtime;
+  typeof window !== "undefined" && "__mymomentPreview" in window
+    ? "/__preview/" + kind + "/" + v.id + "?v=" + v.mtime
+    : "http://moment.localhost/" + kind + "/" + v.id + "?v=" + v.mtime;
 export const unique = (a: (string | undefined)[]) =>
   Array.from(new Set(a.filter((s): s is string => !!s))).sort((a, b) =>
     a.localeCompare(b, "zh-CN"),
@@ -213,6 +216,7 @@ export function testFilter(v: Video, f: Filters, search: string) {
     v.account,
     baseAccount(v),
     account(v),
+    v.verifiedRiotId,
     v.match,
     v.path,
     v.hero,
