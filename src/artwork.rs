@@ -12,10 +12,12 @@ use std::{
         atomic::{AtomicU64, Ordering},
         LazyLock, Mutex,
     },
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 const MAX_IMAGE: usize = 12_000_000;
+/// Total artwork cache budget. Oldest cached images are evicted before a new image is written.
+const MAX_CACHE_BYTES: u64 = 512 * 1024 * 1024;
 const DDRAGON: &str = "https://ddragon.leagueoflegends.com";
 const CDRAGON: &str = "https://raw.communitydragon.org/latest";
 const VAL_CATALOG: &str =
@@ -120,9 +122,44 @@ fn image_file(path: &Path) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
+fn trim_cache(folder: &Path, incoming: u64, destination: &Path) -> Result<()> {
+    fs::create_dir_all(folder)?;
+    let mut entries = Vec::new();
+    let mut total = 0u64;
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        let path = entry.path();
+        if path == destination || path.extension().and_then(|v| v.to_str()) != Some("img") {
+            continue;
+        }
+        let metadata = entry.metadata()?;
+        if !metadata.is_file() {
+            continue;
+        }
+        let size = metadata.len();
+        total = total.saturating_add(size);
+        let modified = metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+        entries.push((modified, size, path));
+    }
+    if total.saturating_add(incoming) <= MAX_CACHE_BYTES {
+        return Ok(());
+    }
+    entries.sort_by_key(|(modified, _, _)| *modified);
+    for (_, size, path) in entries {
+        if total.saturating_add(incoming) <= MAX_CACHE_BYTES {
+            break;
+        }
+        if fs::remove_file(path).is_ok() {
+            total = total.saturating_sub(size);
+        }
+    }
+    Ok(())
+}
+
 fn write_image(path: &Path, bytes: &[u8]) -> Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let folder = path.parent().context("art cache directory")?;
+    trim_cache(folder, bytes.len() as u64, path)?;
     let ancestor = folder
         .ancestors()
         .find(|p| p.symlink_metadata().is_ok())
