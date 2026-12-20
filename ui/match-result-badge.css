@@ -23,7 +23,13 @@
   display: block;
   width: var(--badge-cap);
   height: var(--badge-cap);
-  object-fit: contain;
+  object-fit: cover;
+  object-position: center;
+}
+.shell .stripe .matchResultMapSpacer {
+  grid-column: 1;
+  grid-row: 1 / 3;
+  display: block;
 }
 .shell .stripe .matchResultWithMap > :is(strong,span) {
   grid-column: 2;
@@ -40,7 +46,6 @@
   gap: .35em;
 }
 .shell .stripe .matchResultWithMap > strong > .score {padding-inline-start:0; white-space:nowrap;}
-html[data-poster-hidden~="map"] .shell .stripe .matchResultMapBadge {visibility:hidden;}
 @container lol-match-row (width < 1050px) {
   .shell .stripe .matchResultWithMap {
     --badge-cap: 38px;

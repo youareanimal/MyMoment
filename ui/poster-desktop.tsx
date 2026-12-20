@@ -232,31 +232,74 @@ function useArtDrag(active:boolean,game:Game,backdropSelected:boolean,onDraft:(p
   };
  },[active,game]);
 }
-const sliderLabels={zoom:"缩放",panX:"水平位置",panY:"垂直位置",fadeWidth:"渐隐宽度",fadeStrength:"渐隐强度"} as const;
+const sliderLabels={zoom:"缩放",panX:"水平位置",panY:"垂直位置"} as const;
 
 export function PosterSettings({onLive,game,live=false}:{onLive?:()=>void;game:Game;live?:boolean}){
  const ref=useRef<HTMLInputElement>(null), [msg,setMsg]=useState(""), [profiles,setProfiles]=useState(readPosterProfiles);
+ const profilesRef=useRef(profiles), frameRef=useRef(0), saveTimerRef=useRef<number|undefined>(undefined), pendingRef=useRef<PosterProfiles|undefined>(undefined);
  const look=posterFor(profiles,game);
  const gameName=game==="val"?"无畏契约":"英雄联盟";
  const [selectedCopy,setSelectedCopy]=useState<TextPart>("hero");
  const [dragBackdrop,setDragBackdrop]=useState(false);
  const backgroundShown=backdropShown(game,look);
  useArtDrag(live,game,dragBackdrop&&backgroundShown,(p,part)=>{
-  setProfiles(previous=>updatePosterProfile(previous,game,p));
+  const next=updatePosterProfile(profilesRef.current,game,p);
+  profilesRef.current=next;
+  setProfiles(next);
   if(textParts.includes(part as TextPart))setSelectedCopy(part as TextPart);
  });
  useEffect(()=>{setDragBackdrop(false);setMsg("");},[game]);
  useEffect(()=>{
-  const update=()=>setProfiles(readPosterProfiles());
+  const update=()=>{
+   const next=readPosterProfiles();
+   profilesRef.current=next;
+   setProfiles(next);
+  };
   window.addEventListener(eventName,update);
   window.addEventListener("storage",update);
   return()=>{window.removeEventListener(eventName,update);window.removeEventListener("storage",update)};
  },[]);
- const commit=(p:PosterProfiles,m?:string)=>{
-  if(saveProfiles(p)){setProfiles(p); if(m)setMsg(m);}else setMsg("当前无法保存构图设置。");
+ useEffect(()=>()=>{
+  if(saveTimerRef.current!==undefined){clearTimeout(saveTimerRef.current);saveTimerRef.current=undefined;}
+  if(frameRef.current){cancelAnimationFrame(frameRef.current);frameRef.current=0;}
+  const pending=pendingRef.current;pendingRef.current=undefined;
+  if(pending){try{localStorage.setItem(posterProfileKey,encodePosterProfiles(pending));window.dispatchEvent(new Event(eventName));}catch{}}
+ },[]);
+ const persist=(p:PosterProfiles)=>{
+  try{
+   localStorage.setItem(posterProfileKey,encodePosterProfiles(p));
+   window.dispatchEvent(new Event(eventName));
+   return true;
+  }catch{return false;}
  };
- const applySetting=(p:ArtworkLayout,m?:string)=>commit(updatePosterProfile(readPosterProfiles(),game,p),m);
+ const flushPending=()=>{
+  if(saveTimerRef.current!==undefined){clearTimeout(saveTimerRef.current);saveTimerRef.current=undefined;}
+  if(frameRef.current){cancelAnimationFrame(frameRef.current);frameRef.current=0;}
+  const pending=pendingRef.current;pendingRef.current=undefined;
+  if(pending){apply(pending);if(!persist(pending))setMsg("当前无法保存构图设置。");}
+ };
+ const commit=(p:PosterProfiles,m?:string)=>{
+  profilesRef.current=p;
+  setProfiles(p);
+  pendingRef.current=p;
+  if(m){flushPending();setMsg(m);return;}
+  if(frameRef.current)cancelAnimationFrame(frameRef.current);
+  frameRef.current=requestAnimationFrame(()=>{
+   frameRef.current=0;
+   const latest=pendingRef.current;
+   if(latest)apply(latest);
+  });
+  if(saveTimerRef.current!==undefined)clearTimeout(saveTimerRef.current);
+  saveTimerRef.current=window.setTimeout(()=>{
+   saveTimerRef.current=undefined;
+   const latest=pendingRef.current;
+   pendingRef.current=undefined;
+   if(latest&&!persist(latest))setMsg("当前无法保存构图设置。");
+  },120);
+ };
+ const applySetting=(p:ArtworkLayout,m?:string)=>commit(updatePosterProfile(profilesRef.current,game,p),m);
  const exportConfig=()=>{
+  flushPending();
   const url=URL.createObjectURL(new Blob([encodePosterProfiles(readPosterProfiles())],{type:"application/json"}));
   const a=document.createElement("a");a.href=url;a.download="MyMoment-两款游戏条目构图.json";a.click();
   setTimeout(()=>URL.revokeObjectURL(url),1000);
@@ -356,7 +399,7 @@ export function PosterSettings({onLive,game,live=false}:{onLive?:()=>void;game:G
         value={value} onChange={e=>applySetting({...look,heroBackdrop:{...b,[k]:e.currentTarget.valueAsNumber} as HeroBackdrop})} />
     </label>;
   })}
-  {fadeControls("��������",look.heroBackdrop??initialBackdrop,fade=>applySetting({...look,heroBackdrop:{...(look.heroBackdrop??initialBackdrop),fade}}))}
+  {fadeControls("海报背景",look.heroBackdrop??initialBackdrop,fade=>applySetting({...look,heroBackdrop:{...(look.heroBackdrop??initialBackdrop),fade}}))}
   <label className="posterRange"><span>分身间距<output>{look.heroBackdrop?.ambientCopiesSpacing??ambientCopiesSpacingDefault}px</output></span>
     <input type="range" min={ambientCopiesSpacingRange[0]} max={ambientCopiesSpacingRange[1]} step={1} value={look.heroBackdrop?.ambientCopiesSpacing??ambientCopiesSpacingDefault} aria-label="VAL 分身间距"
       onChange={e=>applySetting({...look,heroBackdrop:{...(look.heroBackdrop??initialBackdrop),ambientCopiesSpacing:e.currentTarget.valueAsNumber}})} />

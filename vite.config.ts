@@ -1,8 +1,9 @@
-// @ts-expect-error The Vite configuration runs in Node; the app has no Node type dependency.
 import { readFileSync } from "node:fs";
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+// @ts-expect-error The preview middleware is plain Node JavaScript without a declaration file.
+import { previewLibrary } from "./scripts/preview-library.mjs";
 
 const publicReleaseWallpapers = ["lol-default.webp", "val-default.webp"] as const;
 
@@ -27,6 +28,7 @@ export default defineConfig(({ mode }) => ({
   plugins: [
     react(),
     tailwindcss(),
+    previewLibrary(),
     ...(mode === "public-release" ? [publicReleaseArtwork()] : []),
   ],
   publicDir: "public",

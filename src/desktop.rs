@@ -426,6 +426,32 @@ fn art_queue(state: Arc<Runtime>, name: &str) -> SyncSender<ArtJob> {
     sender
 }
 
+#[cfg(windows)]
+fn square_window_corners(window: &tauri::WebviewWindow) {
+    use std::ffi::c_void;
+    use windows_sys::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
+    };
+
+    let Ok(hwnd) = window.hwnd() else {
+        return;
+    };
+    let preference = DWMWCP_DONOTROUND;
+    // Windows 11 rounds every top-level frame by default, even when the
+    // WebView and CSS are square. Ask DWM to keep the real window square.
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd.0,
+            DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+            (&preference as *const i32).cast::<c_void>(),
+            std::mem::size_of_val(&preference) as u32,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+fn square_window_corners(_window: &tauri::WebviewWindow) {}
+
 fn main() {
     #[cfg(not(feature = "smoke"))]
     let home = default_home().expect("无法获取用户目录");
@@ -479,6 +505,7 @@ fn main() {
             #[cfg(not(feature = "smoke"))]
             {
                 win.show()?;
+                square_window_corners(&win);
             }
             #[cfg(feature = "smoke")]
             {

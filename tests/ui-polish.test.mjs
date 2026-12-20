@@ -4,15 +4,16 @@ import {readFileSync} from "node:fs";
 import {fileURLToPath} from "node:url";
 import {buildSync} from "esbuild";
 import {defaultConfig,parseAppearance,serializeAppearance} from "../ui/appearance-model.ts";
-import {initial,initialMap,initialBackdrop,variables,backdropVariables,encode,decode,decodePair,isMoved,placementOffset,backdropPlacementVariables,placementPercent,backdropMode} from "../ui/poster-prefs.ts";
+import {initial,initialMap,initialBackdrop,variables,backdropVariables,encode,decode,decodePair,isMoved,placementOffset,backdropPlacementVariables,placementPercent,backdropMode,defaultPosterProfiles,posterFor} from "../ui/poster-prefs.ts";
 
 const base = fileURLToPath(new URL("../",import.meta.url));
 const compiled=buildSync({stdin:{contents:`
 export { nationalChampionName, nationalChampionTitle, championSearchTerms } from "./ui/champion-names";
 export { centeredHero,centerPath,isFixtureMatch,matchLoLSkin } from "./ui/centered-hero";
-export { heroLabel, facetValue, testFilter, prefs, title, matchDetails, matchScore } from "./ui/model";
+export { matchMapView } from "./ui/match-map";
+export { heroLabel, facetValue, testFilter, prefs, title, matchDetails, matchScore, source } from "./ui/model";
 `,resolveDir:base},bundle:true,write:false,format:"esm",platform:"node"}).outputFiles[0].text;
-const {nationalChampionName,nationalChampionTitle,championSearchTerms,heroLabel,facetValue,testFilter,prefs,title,matchDetails,matchScore,centeredHero,centerPath,isFixtureMatch,matchLoLSkin}=await import("data:text/javascript;base64,"+Buffer.from(compiled).toString("base64"));
+const {nationalChampionName,nationalChampionTitle,championSearchTerms,heroLabel,facetValue,testFilter,prefs,title,matchDetails,matchScore,source,centeredHero,centerPath,isFixtureMatch,matchLoLSkin,matchMapView}=await import("data:text/javascript;base64,"+Buffer.from(compiled).toString("base64"));
 const catalog=JSON.parse(readFileSync(new URL("../ui/lol-zh-cn.json",import.meta.url),"utf-8"));
 
 test("all pinned official CN names resolve by champion ID and numeric key",()=>{
@@ -149,7 +150,7 @@ test("real equipped LoL skin uses a same-origin verified artwork path and origin
   assert.equal(centeredHero([real,conflict],"Syndra").skinId,undefined);
   assert.equal(centeredHero([{...real,skinId:777006}],"Syndra").skinId,undefined);
   assert.equal(matchLoLSkin([{...real,game:"val"}],"Syndra"),undefined);
-  assert.equal(matchLoLSkin([{...real,skinId:134000}],"Syndra"),undefined);
+  assert.equal(matchLoLSkin([{...real,skinId:134000}],"Syndra")?.id,134000);
 });
 
 test("desktop skin artwork uses the native artwork route and accepts square corners globally",()=>{
@@ -171,6 +172,128 @@ test("desktop skin artwork uses the native artwork route and accepts square corn
   const main=readFileSync(new URL("../ui/main.tsx",import.meta.url),"utf8");
   const imports=[...main.matchAll(/^import\s+"(\.\/[^"]+\.css)";$/gm)].map(m=>m[1]);
   assert.equal(imports.at(-1),"./square-corners.css");
+  const mainSource=readFileSync(new URL("../ui/main.tsx",import.meta.url),"utf8");
+  assert.ok(mainSource.indexOf("const skinArt") < mainSource.indexOf("const candidates"));
+  assert.match(mainSource,/const candidates = \[\s*skinArt,\s*centeredArt \? centerPath\(centeredArt\) : undefined/);
+});
+
+test("web preview serves real local media and equipped skin routes without the Tauri host",()=>{
+  globalThis.window={__mymomentPreview:true};
+  try{
+    const real={game:"lol",id:42,mtime:123,match:"actual-match",hash:"actual-hash",
+      skinId:875056,skinBanner:"/__preview/art/lol-skin-875056?v=0"};
+    assert.equal(centerPath(centeredHero([real],"Sett")),real.skinBanner);
+    assert.equal(source(real,"cover"),"/__preview/cover/42?v=123");
+    assert.equal(source(real,"video"),"/__preview/video/42?v=123");
+  }finally{delete globalThis.window;}
+  const desktop={game:"lol",id:42,mtime:123};
+  assert.equal(source(desktop,"video"),"http://moment.localhost/video/42?v=123");
+});
+
+test("all known LoL maps use the inline logo position and preview keeps poster geometry adjustable",()=>{
+  assert.equal(matchMapView("lol","召唤师峡谷","排位模式",true).inlineMapBadge,"/game-art/lol/maps/summoners-rift-logo.png");
+  assert.equal(matchMapView("lol","嚎哭深渊","大乱斗",true).inlineMapBadge,"/game-art/lol/maps/howling-abyss-logo.png");
+  assert.equal(matchMapView("lol","","海克斯大乱斗",true).inlineMapBadge,"/game-art/lol/maps/howling-abyss-logo.png");
+  const css=readFileSync(new URL("../ui/style.css",import.meta.url),"utf8");
+  assert.match(css,/@media \(min-width: 1051px\) \{\s*html\[data-web-preview\]/);
+  assert.doesNotMatch(css,/html\[data-web-preview\][^{}]*\{[^}]*(?:left: 0 !important|transform: none !important)/);
+  assert.doesNotMatch(css,/html\[data-web-preview\][^{}]*matchHeroArt::before[^{}]*\{[^}]*display: none/);
+});
+
+test("Valorant default poster stores the user-adjusted strip framing",()=>{
+  const val=posterFor(defaultPosterProfiles(),"val");
+  assert.equal(val.layout.zoom,170);
+  assert.equal(val.layout.panX,-139);
+  assert.equal(val.layout.panY,-29);
+  assert.equal(val.layout.fadeWidth,0);
+  assert.equal(val.layout.fadeStrength,100);
+  assert.deepEqual(val.layout.fade,{minOpacity:0,start:100,end:100,angle:90,direction:"right",reverse:false});
+});
+
+test("map-name visibility leaves map logos alone and VAL result text follows the left rail",()=>{
+  const badgeCss=readFileSync(new URL("../ui/match-result-badge.css",import.meta.url),"utf8");
+  assert.doesNotMatch(badgeCss,/data-poster-hidden~="map"[^{}]*matchResultMapBadge/);
+  const posterCss=readFileSync(new URL("../ui/poster.css",import.meta.url),"utf8");
+  assert.match(posterCss,/--mmp-val-rear-pad:\s*min\(/);
+  assert.match(posterCss,/--mmp-val-rear-pad-left:\s*var\(--mmp-val-rear-pad\)/);
+  assert.match(posterCss,/\.shell \.stripe \.mapStripe:after\s*\{content:none;background:none;\}/);
+  assert.doesNotMatch(posterCss,/mapStripe:after[^{}]*linear-gradient\(0deg/);
+  const styleCss=readFileSync(new URL("../ui/style.css",import.meta.url),"utf8");
+  assert.match(styleCss,/accountMatch\[data-game="val"\][^{}]*resultText[\s\S]*text-align:\s*start/);
+});
+
+test("poster fade controls expose one effective fade panel per target",()=>{
+  const panel=readFileSync(new URL("../ui/poster-desktop.tsx",import.meta.url),"utf8");
+  assert.match(panel,/const sliderLabels=\{zoom:"缩放",panX:"水平位置",panY:"垂直位置"\} as const;/);
+  assert.doesNotMatch(panel,/fadeWidth:"渐隐宽度"/);
+  assert.match(panel,/fadeControls\("海报背景"/);
+  assert.match(panel,/profilesRef=useRef\(profiles\)/);
+  assert.match(panel,/requestAnimationFrame\(\(\)=>/);
+  assert.match(panel,/saveTimerRef/);
+  const posterCss=readFileSync(new URL("../ui/poster.css",import.meta.url),"utf8");
+  assert.match(posterCss,/matchHeroArt\[data-centered\][\s\S]*var\(--mmp-profile-hero-user-mask/);
+});
+
+test("Valorant ambient copies use the backdrop zoom variable",()=>{
+  const posterCss=readFileSync(new URL("../ui/poster.css",import.meta.url),"utf8");
+  const left=/\.matchAmbientCopy--left\s*\{([^}]*)\}/s.exec(posterCss)?.[1]??"";
+  const center=/\.matchAmbientCopy--center\s*\{([^}]*)\}/s.exec(posterCss)?.[1]??"";
+  const right=/\.matchAmbientCopy--right\s*\{([^}]*)\}/s.exec(posterCss)?.[1]??"";
+  for(const css of [left,center,right]){
+    assert.match(css,/scale\(var\(--mmp-hero-bg-zoom,1\)\)/);
+  }
+  assert.deepEqual(backdropVariables({blur:4,opacity:53,zoom:300})["--mmp-hero-bg-zoom"],"3");
+});
+
+test("base LoL skin keeps the verified champion artwork instead of hiding the poster",()=>{
+  const base={game:"lol",match:"actual-match",hash:"actual-hash",skinId:134000};
+  const skin=matchLoLSkin([base],"Syndra");
+  assert.equal(skin?.id,134000);
+  assert.equal(centeredHero([base],"Syndra")?.file,"134000");
+  assert.equal(centerPath(centeredHero([base],"Syndra")),"/game-art/lol/centered/134000.jpg");
+  const preview={...base,skinBanner:"/__preview/art/lol-skin-134000?v=0"};
+  globalThis.window={__mymomentPreview:true};
+  try{
+    assert.equal(centerPath(centeredHero([preview],"Syndra")),preview.skinBanner);
+  }finally{delete globalThis.window;}
+});
+
+test("base LoL skin poster prefers the client select banner over a splash fallback",()=>{
+  const preview=readFileSync(new URL("../scripts/preview-library.mjs",import.meta.url),"utf8");
+  assert.match(preview,/id % 1000 === 0/);
+  assert.match(preview,/value\?\.banner === true/);
+  assert.match(preview,/value\?\.base === true/);
+  assert.match(preview,/findCachedArtwork\(`lol-centered-\$\{champion\}`\)/);
+  assert.match(preview,/const CDRAGON = "https:\/\/raw\.communitydragon\.org/);
+  assert.match(preview,/const DDRAGON = "https:\/\/ddragon\.leagueoflegends\.com"/);
+  assert.match(preview,/async function onlineLolSkin\(/);
+  assert.match(preview,/const online = await onlineLolSkin\(key, champion, id\)/);
+});
+
+test("match expansion keeps all clips mounted without deferred rendering",()=>{
+  const main=readFileSync(new URL("../ui/main.tsx",import.meta.url),"utf8");
+  assert.doesNotMatch(main,/\buseExpandedCards\b/);
+  assert.match(main,/\{items\.map\(\(v\) => card\(v, !!identity\)\)\}/);
+  assert.doesNotMatch(main,/const MatchSection = memo\(/);
+  assert.doesNotMatch(main,/const AccountSection = memo\(/);
+  const style=readFileSync(new URL("../ui/style.css",import.meta.url),"utf8");
+  assert.match(style,/\.accountMatch\[data-game="val"\] \.matchClipRegion\[data-moving\] \{[^}]*contain:\s*layout paint/s);
+});
+
+test("account groups load progressively instead of mounting the whole library",()=>{
+  const main=readFileSync(new URL("../ui/main.tsx",import.meta.url),"utf8");
+  assert.match(main,/const \[visibleLimit, setVisibleLimit\] = useState\(32\)/);
+  assert.match(main,/visibleGrouped\.map\(\(\{ key, items \}\)/);
+  assert.match(main,/setVisibleLimit\(\(k\) => k \+ 32\)/);
+});
+
+test("clip covers wait for viewport visibility before requesting images",()=>{
+  const components=readFileSync(new URL("../ui/components.tsx",import.meta.url),"utf8");
+  assert.match(components,/const \[coverVisible, setCoverVisible\] = useState\(false\)/);
+  assert.match(components,/new IntersectionObserver\(/);
+  assert.match(components,/v\.online && !v\.issue && !bad && coverVisible \? \(/);
+  const style=readFileSync(new URL("../ui/style.css",import.meta.url),"utf8");
+  assert.match(style,/\.shell \.card \.frame \.coverPending/);
 });
 
 test("chroma uses only the verified same champion's parent skin artwork and keeps played ID",()=>{
