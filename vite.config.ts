@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
-// @ts-expect-error The preview middleware is plain Node JavaScript without a declaration file.
+// @ts-expect-error The local preview middleware is plain Node JavaScript without a declaration file.
 import { previewLibrary } from "./scripts/preview-library.mjs";
 
 const publicReleaseWallpapers = ["lol-default.webp", "val-default.webp"] as const;
