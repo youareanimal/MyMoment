@@ -31,7 +31,7 @@ export default defineConfig(({ mode }) => ({
     previewLibrary(),
     ...(mode === "public-release" ? [publicReleaseArtwork()] : []),
   ],
-  publicDir: "public",
+  publicDir: mode === "public-release" ? false : "public",
   clearScreen: false,
 }));
 
