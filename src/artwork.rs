@@ -123,28 +123,32 @@ fn image_file(path: &Path) -> Option<Vec<u8>> {
 }
 
 fn trim_cache_with_limit(
-    folder: &Path,
+    root: &Path,
     incoming: u64,
     destination: &Path,
     limit: u64,
 ) -> Result<()> {
-    fs::create_dir_all(folder)?;
+    fs::create_dir_all(root)?;
+    let mut stack = vec![root.to_path_buf()];
     let mut entries = Vec::new();
     let mut total = 0u64;
-    for entry in fs::read_dir(folder)? {
-        let entry = entry?;
-        let path = entry.path();
-        if path == destination || path.extension().and_then(|v| v.to_str()) != Some("img") {
-            continue;
+    while let Some(folder) = stack.pop() {
+        for entry in fs::read_dir(folder)? {
+            let entry = entry?;
+            let path = entry.path();
+            let metadata = entry.metadata()?;
+            if metadata.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            if path == destination || path.extension().and_then(|v| v.to_str()) != Some("img") {
+                continue;
+            }
+            let size = metadata.len();
+            total = total.saturating_add(size);
+            let modified = metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+            entries.push((modified, size, path));
         }
-        let metadata = entry.metadata()?;
-        if !metadata.is_file() {
-            continue;
-        }
-        let size = metadata.len();
-        total = total.saturating_add(size);
-        let modified = metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH);
-        entries.push((modified, size, path));
     }
     if total.saturating_add(incoming) <= limit {
         return Ok(());
@@ -161,14 +165,14 @@ fn trim_cache_with_limit(
     Ok(())
 }
 
-fn trim_cache(folder: &Path, incoming: u64, destination: &Path) -> Result<()> {
-    trim_cache_with_limit(folder, incoming, destination, MAX_CACHE_BYTES)
+fn trim_cache(root: &Path, incoming: u64, destination: &Path) -> Result<()> {
+    trim_cache_with_limit(root, incoming, destination, MAX_CACHE_BYTES)
 }
 
-fn write_image(path: &Path, bytes: &[u8]) -> Result<()> {
+fn write_image(path: &Path, bytes: &[u8], cache_root: &Path) -> Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let folder = path.parent().context("art cache directory")?;
-    trim_cache(folder, bytes.len() as u64, path)?;
+    trim_cache(cache_root, bytes.len() as u64, path)?;
     let ancestor = folder
         .ancestors()
         .find(|p| p.symlink_metadata().is_ok())
@@ -277,7 +281,7 @@ impl ArtworkCache {
         match fetch(key, &mut provider) {
             Ok(Some(bytes)) if bytes.len() <= MAX_IMAGE && image_mime(&bytes).is_some() => {
                 provider.missing.remove(key);
-                let _ = write_image(&path, &bytes);
+                let _ = write_image(&path, &bytes, &self.root);
                 Some(bytes)
             }
             Ok(_) => {
