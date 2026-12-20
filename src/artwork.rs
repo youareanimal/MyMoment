@@ -568,6 +568,27 @@ mod tests {
     }
 
     #[test]
+    fn cache_eviction_removes_oldest_entries_before_new_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("old.img");
+        let new = dir.path().join("new.img");
+        std::fs::File::create(&old)
+            .unwrap()
+            .set_len(400 * 1024 * 1024)
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::File::create(&new)
+            .unwrap()
+            .set_len(400 * 1024 * 1024)
+            .unwrap();
+
+        trim_cache(dir.path(), 1, &dir.path().join("incoming.img")).unwrap();
+
+        assert!(!old.exists());
+        assert!(new.exists());
+    }
+
+    #[test]
     fn misses_are_deduplicated_and_network_errors_back_off() {
         let home = tempfile::tempdir().unwrap();
         let cache = ArtworkCache::new(home.path());
