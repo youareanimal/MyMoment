@@ -379,7 +379,7 @@ function MatchSection({
   const details = identity ? matchDetails(items) : undefined;
   const time = details?.time === undefined ? undefined : new Date(details.time);
   const game = items[0].game;
-  const { backdrop, portrait } = matchBannerArtwork(
+  const { backdrop, splash:fullArt, splashFallback, portrait } = matchBannerArtwork(
     game,
     details?.hero,
     details?.map,
@@ -394,11 +394,18 @@ function MatchSection({
   if(centered&&failedCentered.has(centerPath(centered)))centered=undefined;
   const skinArt = centered?.skinId !== undefined ? centerPath(centered) : undefined;
   const baseCentered = centered?.skinId !== undefined ? centeredHero(items,code,true) : centered;
-  const candidates = [
-    skinArt,
-    baseCentered ? centerPath(baseCentered) : undefined,
-    portrait,
-  ]
+  const candidates = (game === "lol"
+    ? [
+        skinArt,
+        baseCentered ? centerPath(baseCentered) : undefined,
+        portrait,
+      ]
+    : [
+        fullArt,
+        previewSplash,
+        splashFallback,
+        portrait,
+      ])
     .filter((value): value is string => !!value && !failedArtwork.has(value));
   const splash = candidates[0];
   const activeCentered=baseCentered&&splash===centerPath(baseCentered)?baseCentered:undefined;
@@ -1533,10 +1540,13 @@ function App() {
     const artwork = matchArtwork(current.game, current.hero, current.map, current.heroEn);
     const base = centeredHero(items, code, true);
     const basePath = base ? centerPath(base) : undefined;
+    const fallback = current.game === "lol"
+      ? basePath || artwork.portrait
+      : artwork.splash || artwork.portrait;
     return {
-      poster: skin?.banner || basePath || artwork.portrait,
-      fallback: basePath || artwork.portrait,
-      finalFallback: basePath || artwork.portrait,
+      poster: skin?.banner || fallback,
+      fallback,
+      finalFallback: fallback,
       skin: skin?.name,
       hero: current.hero,
     };
