@@ -583,8 +583,12 @@ mod tests {
     #[test]
     fn cache_eviction_removes_oldest_entries_before_new_writes() {
         let dir = tempfile::tempdir().unwrap();
-        let old = dir.path().join("old.img");
-        let new = dir.path().join("new.img");
+        let lol = dir.path().join("lol");
+        let val = dir.path().join("val");
+        std::fs::create_dir_all(&lol).unwrap();
+        std::fs::create_dir_all(&val).unwrap();
+        let old = lol.join("old.img");
+        let new = val.join("new.img");
         std::fs::write(&old, b"old").unwrap();
         std::thread::sleep(std::time::Duration::from_millis(20));
         std::fs::write(&new, b"new").unwrap();
