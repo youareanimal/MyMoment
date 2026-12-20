@@ -281,7 +281,7 @@ impl ArtworkCache {
         match fetch(key, &mut provider) {
             Ok(Some(bytes)) if bytes.len() <= MAX_IMAGE && image_mime(&bytes).is_some() => {
                 provider.missing.remove(key);
-                let _ = write_image(&path, &bytes, &self.root);
+                let _ = write_image(&path, &bytes, &folder);
                 Some(bytes)
             }
             Ok(_) => {
@@ -581,14 +581,12 @@ mod tests {
     }
 
     #[test]
-    fn cache_eviction_removes_oldest_entries_before_new_writes() {
+    fn cache_eviction_respects_each_game_budget() {
         let dir = tempfile::tempdir().unwrap();
         let lol = dir.path().join("lol");
-        let val = dir.path().join("val");
         std::fs::create_dir_all(&lol).unwrap();
-        std::fs::create_dir_all(&val).unwrap();
         let old = lol.join("old.img");
-        let new = val.join("new.img");
+        let new = lol.join("new.img");
         std::fs::write(&old, b"old").unwrap();
         std::thread::sleep(std::time::Duration::from_millis(20));
         std::fs::write(&new, b"new").unwrap();
