@@ -97,6 +97,7 @@ import { useDisclosurePresence, useTriggerDisclosureMotion } from "./disclosure-
 import {PosterDock,usePosterLayout} from "./poster-desktop";
 import { applyPosterRightEdge } from "./poster-right-edge";
 import {centeredHero,centerPath,isFixtureMatch,matchLoLSkin} from "./centered-hero";
+import { matchMapView } from "./match-map";
 import {canonicalChampionCode,nationalChampionTitle} from "./champion-names";
 import type {CSSProperties} from "react";
 import { AppearancePanel, useAppearance } from "./appearance-panel";
@@ -144,6 +145,50 @@ const initials = {
   prefs: {},
   moves: [],
 } as Library;
+const webPreview = typeof window !== "undefined" &&
+  !("__TAURI_INTERNALS__" in window) &&
+  (new URLSearchParams(window.location.search).has("preview") ||
+    (import.meta.env.DEV &&
+      (location.hostname === "127.0.0.1" || location.hostname === "localhost")));
+if (webPreview && typeof window !== "undefined") {
+  (window as Window & { __mymomentPreview?: boolean }).__mymomentPreview = true;
+  document.documentElement.dataset.webPreview = "1";
+}
+const previewVideo = (video: Partial<Video> & Pick<Video, "id" | "game" | "account" | "match" | "hero">): Video => ({
+  kind: "精彩集锦", path: "", size: 1280 * 1024 * 1024, mtime: Date.now(),
+  duration: 92_000, w: 1920, h: 1080, issue: "", online: true, hidden: false,
+  star: false, collection: "", hash: "preview-" + video.id, linked: true, award: "",
+  tags: [], alias: "", mode: "排位模式", map: "召唤师峡谷", won: true,
+  kills: 12, deaths: 4, assists: 8, ...video,
+});
+const previewLibrary: Library = {
+  collections: [], sources: [], prefs: {}, moves: [],
+  items: [
+    previewVideo({
+      id: 1, game: "lol", account: "preview-lol", match: "preview-match-1",
+      hero: "瑟提", heroEn: "Sett", skinId: 875038,
+      skinBanner: "/game-art/lol/preview-sett-spirit-blossom.jpg",
+      skinName: "灵魂莲华 瑟提",
+    }),
+    previewVideo({
+      id: 5, game: "lol", account: "preview-lol", match: "preview-match-5",
+      hero: "时光守护者", heroEn: "Zilean", map: "", mode: "海克斯大乱斗",
+      previewSplash: "/game-art/lol/preview-zilean.jpg",
+    }),
+    previewVideo({
+      id: 2, game: "val", account: "preview-val", match: "preview-match-2",
+      hero: "Miks", map: "Ascent", mode: "竞技模式", won: false,
+    }),
+    previewVideo({
+      id: 3, game: "val", account: "preview-val", match: "preview-match-3",
+      hero: "Waylay", map: "Bind", mode: "竞技模式",
+    }),
+    previewVideo({
+      id: 4, game: "val", account: "preview-val", match: "preview-match-4",
+      hero: "Veto", map: "Haven", mode: "竞技模式",
+    }),
+  ],
+};
 const locale = (n: number) => n.toLocaleString("en-US");
 const themeFollowKey = "mymoment.theme-follow-game";
 const manualThemeKey = "mymoment.manual-theme";
@@ -261,13 +306,12 @@ function MatchSection({
 }) {
   const clipListId = useId();
   const [failedCentered,setFailedCentered]=useState<Set<string>>(()=>new Set());
-  const [failedPoster,setFailedPoster]=useState("");
+  const [failedArtwork,setFailedArtwork]=useState<Set<string>>(()=>new Set());
   const showClips = !compact || expanded;
   const clipRegion = useRef<HTMLDivElement>(null);
   const clipMotion = useRef<Animation | null>(null);
   const clipStart = useRef<{ height: number; opacity: number } | null>(null);
   const [keepClips, setKeepClips] = useState(false);
-
   useLayoutEffect(() => {
     const region = clipRegion.current;
     if (!region) return;
@@ -335,39 +379,45 @@ function MatchSection({
   const details = identity ? matchDetails(items) : undefined;
   const time = details?.time === undefined ? undefined : new Date(details.time);
   const game = items[0].game;
-  const { backdrop, splash:fullArt, portrait } = matchBannerArtwork(
+  const { backdrop, splash:fullArt, splashFallback, portrait } = matchBannerArtwork(
     game,
     details?.hero,
     details?.map,
     details?.heroEn,
   );
   const code=game==='lol' ? canonicalChampionCode(details?.hero,details?.heroEn) : undefined;
+  const previewSplash = typeof window !== "undefined" && "__mymomentPreview" in window
+    ? items[0].previewSplash
+    : undefined;
   let centered=centeredHero(items,code);
   if(centered&&failedCentered.has(centerPath(centered)))centered=centeredHero(items,code,true);
   if(centered&&failedCentered.has(centerPath(centered)))centered=undefined;
-  const resolvedArt=fullArt??(centered?centerPath(centered):undefined);
-  const splash=resolvedArt===failedPoster?undefined:resolvedArt;
-  const activeCentered=centered&&splash===centerPath(centered)?centered:undefined;
+  // An equipped skin is the most specific artwork available. The generic
+  // champion splash is only a fallback when the skin route is absent.
+  const skinArt = centered?.skinId !== undefined ? centerPath(centered) : undefined;
+  const centeredArt = centered && centered.skinId === undefined
+    ? { ...centered, src: previewSplash ?? fullArt ?? splashFallback ?? centered.src }
+    : centered;
+  const candidates = [
+    skinArt,
+    centeredArt ? centerPath(centeredArt) : undefined,
+    fullArt,
+    previewSplash,
+    splashFallback,
+    centered ? centerPath(centered) : undefined,
+  ]
+    .filter((value): value is string => !!value && !failedArtwork.has(value));
+  const splash = candidates[0];
+  const activeCentered=centeredArt&&splash===centerPath(centeredArt)?centeredArt:undefined;
+  const localPose = !!splash && splash.startsWith("/game-art/") &&
+    !splash.startsWith("/game-art/lol/preview-");
   const artStyle=splash ? {
     "--mmp-hero-bg-source":"url("+JSON.stringify(splash)+")",
     ...(activeCentered?{"--mmp-face-x":activeCentered.faceX+"%","--mmp-face-y":activeCentered.faceY+"%",
       "--mmp-centered-height":activeCentered.height+"px","--mmp-anchor-y":activeCentered.anchorY+"px"}:{}),
   } as CSSProperties : undefined;
-  const mapKey=details?.map?.normalize("NFKC").toLowerCase().replace(/[\p{P}\p{Z}\s]/gu,"");
-  const modeKey=details?.mode?.normalize("NFKC").toLowerCase()??"";
-  // Records from different clients use both 嚎哭 and 嗥哭. A queue alone does
-  // not identify the map (several ARAM maps share its badge).
-  const abyssMap = /^(?:[嚎嗥]哭深渊|howlingabyss)$/.test(mapKey ?? "");
-  const aramBadge=abyssMap || /^(?:屠夫之桥|butchersbridge|莲华桥|绽灵之桥|koeshincrossing)$/.test(mapKey ?? "")
-    ||/大乱斗|aram/.test(modeKey);
-  const riftBadge=typeof mapKey==="string"&&/^(?:召唤师峡谷(?:排位)?|summonersrift)$/.test(mapKey);
-  const mapBadge=game==="lol"?(riftBadge?"/game-art/lol/maps/summoners-rift.webp":aramBadge?"/game-art/lol/maps/howling-abyss.webp":undefined):undefined;
-  const hasConcreteMap = !!mapKey && !/^(?:未知|未确认|未识别|未知地图|地图(?:未知|未确认|未识别|未记录)|unknown(?:map)?|mapunknown|unconfirmed|unidentified|na)$/.test(mapKey);
-  const mapUnknown = game === "lol" && !!identity && !hasConcreteMap;
-  const aramIconOnly = !!mapBadge && aramBadge && !hasConcreteMap;
-  const inlineMapBadge = riftBadge || abyssMap || aramIconOnly ? mapBadge : undefined;
-  const inlineMapLabel = riftBadge ? "召唤师峡谷" : abyssMap ? "嚎哭深渊" : "大乱斗";
-  const mapLabel = aramIconOnly ? "" : mapUnknown ? "地图未识别" : details?.map ?? "";
+  const { mapUnknown, aramIconOnly, inlineMapBadge, inlineMapLabel, mapLabel } =
+    matchMapView(game, details?.map, details?.mode, !!identity);
   const championTitle = game === "lol" ? nationalChampionTitle(details?.hero ?? details?.heroLabel, details?.heroEn) : undefined;
   const heading = championTitle || details?.heroLabel || details?.hero || (identity ? "已关联对局" : "未关联对局");
   const headingHint =
@@ -430,18 +480,28 @@ function MatchSection({
               <img
                 key={splash}
                 data-wide={activeCentered ? "true" : undefined}
+                data-full-pose={localPose ? "true" : undefined}
                 src={splash}
                 alt=""
                 loading="lazy"
                 decoding="async"
-                onError={() => {if(activeCentered)setFailedCentered(old=>new Set([...old,splash])); else {setFailedPoster(splash);artworkFailed(splash);}}}
+                onError={() => {
+                  if (activeCentered) setFailedCentered(old => new Set([...old, splash]));
+                  setFailedArtwork(old => new Set([...old, splash]));
+                  artworkFailed(splash);
+                }}
                 onLoad={(e) => {
                   const image = e.currentTarget;
                   image.dataset.loaded = "true";
                   applyPosterRightEdge(image);
                   if (image.naturalHeight) image.closest<HTMLElement>(".stripe")?.style.setProperty("--mmp-rear-aspect",String(image.naturalWidth/image.naturalHeight));
-                  // Official VAL full-body poses are transparent, not wide splash crops.
-                  if (splash.startsWith("http://moment.localhost/art/val-splash-") || (game === "val" && image.naturalHeight > image.naturalWidth && image.naturalWidth / image.naturalHeight < 0.95))
+                  // Official full-body poses and bundled fallbacks are not wide crops.
+                  if (
+                    splash.startsWith("http://moment.localhost/art/val-splash-") ||
+                    splash.includes("/game-art/val/posters/") ||
+                    (game === "lol" && splash.startsWith("/game-art/lol/portraits/")) ||
+                    (game === "val" && image.naturalHeight > image.naturalWidth && image.naturalWidth / image.naturalHeight < 0.95)
+                  )
                     image.dataset.fullPose = "true";
                   else if (
                     image.naturalHeight &&
@@ -465,13 +525,15 @@ function MatchSection({
             </span>
           </div>
           <div className="resultText" data-poster-copy="result">
-            {inlineMapBadge ? (
-              <div className="matchResultWithMap">
+            <div className="matchResultWithMap">
+              {inlineMapBadge ? (
                 <img className="matchResultMapBadge" src={inlineMapBadge}
                   alt={inlineMapLabel} title={inlineMapLabel} width={28} height={28} loading="lazy" />
-                {resultLines}
-              </div>
-            ) : resultLines}
+              ) : (
+                <i className="matchResultMapSpacer" aria-hidden="true" />
+              )}
+              {resultLines}
+            </div>
           </div>
           <div className="matchStamp" data-poster-copy="time">
             <strong title={time?.toLocaleString()}>
@@ -487,8 +549,7 @@ function MatchSection({
         </div>
         <div className="mapStripe" data-map-unknown={mapUnknown||undefined}>
           {!aramIconOnly && backdrop && <div className="matchStripeMapArt"><Art src={backdrop} /></div>}
-          {!inlineMapBadge && <b data-poster-copy="map" title={aramIconOnly ? undefined : mapUnknown ? "当前录像资料没有记录具体地图" : details?.map}>
-            {mapBadge&&<img className="matchMapBadge" src={mapBadge} alt={riftBadge?"召唤师峡谷图标":"大乱斗模式图标"} loading="lazy" />}
+          {!aramIconOnly && (mapLabel || mapUnknown) && <b data-poster-copy="map" title={mapUnknown ? "当前录像资料没有记录具体地图" : details?.map}>
             {mapLabel && <span className="matchMapName">{mapLabel}</span>}
           </b>}
         </div>
@@ -784,6 +845,7 @@ function App() {
     [batch, setBatch] = useState(false),
     [limit, setLimit] = useState(48);
   const [firstPaint, setFirstPaint] = useState<{ rows: number }>();
+  const [visibleLimit, setVisibleLimit] = useState(32);
   const working = useRef(false),
     searchBox = useRef<HTMLInputElement>(null),
     focusSearchPending = useRef(false),
@@ -990,8 +1052,46 @@ function App() {
     sourcesHeading.current?.focus({ preventScroll: true });
     sourcesHeading.current?.scrollIntoView({ block: "start" });
   }, [page, settingsSection]);
-  const reload = async () => setLib(await call<Library>("library"));
+  const reload = async () => {
+    if (webPreview) {
+      const response = await fetch("/__preview/library", { cache: "no-store" });
+      if (!response.ok) throw new Error("真实录像库不可用");
+      const data = await response.json() as Library;
+      if (!Array.isArray(data.items)) throw new Error("真实录像库格式异常");
+      setLib(data);
+      const previewRecords: Recording[] = [];
+      const seen = new Set<string>();
+      for (const item of data.items) {
+        if (!item.account) continue;
+        const key = item.game + "\0" + item.account;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        previewRecords.push({
+          game: item.game,
+          account: item.account,
+          accountLabel: item.alias || item.displayName || item.account,
+          scope: "account",
+          write: false,
+          reason: "Web 预览只读取录像索引，未读取录制设置日志。",
+          snapshot: null,
+        });
+      }
+      setRecords(previewRecords);
+      setReport({
+        total: data.items.length,
+        linked: data.items.filter((item) => item.linked).length,
+        reused: 0,
+        pending: 0,
+        warnings: [],
+        offline_sources: data.sources.filter((source) => !source.online).length,
+        unreadable: data.items.filter((item) => item.issue).length,
+      });
+      return;
+    }
+    setLib(await call<Library>("library"));
+  };
   useEffect(() => {
+    if (webPreview) return;
     if (page !== "settings") return;
     let ignore = false;
     call<Recording[]>("recordSettings")
@@ -1009,6 +1109,28 @@ function App() {
     value = "",
     silent = false,
   ) {
+    if (webPreview) {
+      if (working.current) {
+        if (!silent) setToast("请等待当前任务完成");
+        return;
+      }
+      if (op === "scan") {
+        working.current = true;
+        if (!silent) setBusy("正在读取本机真实录像库");
+        try {
+          await reload();
+          if (!silent) setToast("已重新读取本机真实录像库");
+        } catch {
+          setToast("本机真实录像库暂时不可用");
+        } finally {
+          setBusy("");
+          working.current = false;
+        }
+        return;
+      }
+      if (!silent) setToast("Web 预览为只读模式，请在桌面版中执行此操作");
+      return;
+    }
     if (working.current) {
       if (!silent) setToast("请等待当前任务完成");
       return;
@@ -1088,6 +1210,16 @@ function App() {
     }
   }
   useEffect(() => {
+    if (webPreview) {
+      setBusy("正在读取本机真实录像库");
+      reload()
+        .catch(() => {
+          setLib(previewLibrary);
+          setToast("本机真实录像库暂时不可用，当前显示预览数据");
+        })
+        .finally(() => setBusy(""));
+      return;
+    }
     reload()
       .catch(() => setToast("本地索引暂时不可用"))
       .finally(() => run("scan", [], "", true));
@@ -1160,14 +1292,26 @@ function App() {
     if (!sentinel.current) return;
     const io = new IntersectionObserver(
       (es) => {
-        if (es[0].isIntersecting)
+        if (es[0].isIntersecting) {
           setLimit((k) => Math.max(k, duplicateClips) + 48);
+          setVisibleLimit((k) => k + 32);
+        }
       },
       { root: scroll.current, rootMargin: "350px" },
     );
     io.observe(sentinel.current);
     return () => io.disconnect();
-  }, [page, limit, filtered.length, duplicateClips]);
+  }, [page, limit, filtered.length, duplicateClips, grouped.length]);
+  const visibleGrouped = useMemo(
+    () => visibleLimit >= grouped.length
+      ? grouped
+      : grouped.slice(0, visibleLimit),
+    [grouped, visibleLimit],
+  );
+  const moreGroups = grouped.length - visibleGrouped.length;
+  useEffect(() => {
+    setVisibleLimit(32);
+  }, [page, game, search, filters]);
   const open = (name: string) => {
     setDialog(name);
     setVal("");
@@ -2119,7 +2263,7 @@ function App() {
                         </div>
                       ))
                     ) : (
-                      grouped.map(({ key, items }) => (
+                      visibleGrouped.map(({ key, items }) => (
                         <AccountSection
                           key={
                             page +
@@ -2137,7 +2281,9 @@ function App() {
                         />
                       ))
                     )}
-                    {duplicatePage && filtered.length > duplicateClips && (
+                    {(duplicatePage
+                      ? filtered.length > duplicateClips
+                      : moreGroups > 0) && (
                       <div ref={sentinel} className="sentinel" />
                     )}
                   </div>

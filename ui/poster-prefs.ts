@@ -244,7 +244,34 @@ export function migratePosterProfiles(p: ArtworkLayout): PosterProfiles {
   // Separate copies, even when both games originally used the exact same values.
   return { games:{lol:fieldsForArt(p),val:fieldsForArt(p)}, shared:fieldsForShared(p) };
 }
-export const defaultPosterProfiles = () => migratePosterProfiles(defaults());
+export const defaultPosterProfiles = () => {
+  const profiles = migratePosterProfiles(defaults());
+  return {
+    ...profiles,
+    games: {
+      ...profiles.games,
+      val: {
+        ...profiles.games.val,
+        visibility: { ...profiles.games.val.visibility, backdrop: true },
+        layout: {
+          zoom: 170,
+          panX: -139,
+          panY: -29,
+          fadeWidth: 0,
+          fadeStrength: 100,
+          fade: {
+            minOpacity: 0,
+            start: 100,
+            end: 100,
+            angle: 90,
+            direction: "right" as const,
+            reverse: false,
+          },
+        },
+      },
+    },
+  };
+};
 export function posterFor(p: PosterProfiles, game: PosterGame): ArtworkLayout {
   const art=p.games[game], shared=p.shared;
   const matchPlacement={

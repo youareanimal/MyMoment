@@ -54,15 +54,13 @@ svg {
 }
 .shell > .workspace > header { cursor: default; }
 .windowControls {
-  align-self: stretch;
-  display: flex;
-  flex: none;
-  margin-left: auto;
-  margin-right: calc(var(--gut, 0px) * -1);
+  display: contents;
 }
 .shell > .workspace > header .windowControls button {
-  width: 46px;
-  height: 100%;
+  width: 40px;
+  height: 40px;
+  align-self: center;
+  flex: none;
   margin: 0;
   padding: 0;
   border: 0;
@@ -73,9 +71,46 @@ svg {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
 }
+.shell > .workspace > header .windowControls button:first-child {
+  margin-left: auto;
+}
+/* The wide in-app preview keeps poster crops visible. At narrow widths the
+   existing responsive avatar fallback remains authoritative. */
+@media (min-width: 1051px) {
+html[data-web-preview] .shell .stripe .matchHeroBackdrop {
+  width: min(240px, 42%);
+}
+html[data-web-preview] .shell .stripe .matchHeroBackdrop .matchHeroArt {
+  display: block !important;
+}
+html[data-web-preview] .shell .stripe .matchHeroBackdrop .matchHeroAvatar {
+  display: none !important;
+}
+}
 .shell > .workspace > header .windowControls button:hover {
   color: var(--ink, #fff);
   background: rgb(255 255 255 / .09) !important;
+}
+/* VAL follows the LoL result-column typography rail. */
+.shell .accountMatch[data-game="val"] .stripe .resultText,
+.shell .accountMatch[data-game="val"] .stripe .resultText > strong,
+.shell .accountMatch[data-game="val"] .stripe .resultText > span {
+  text-align: start;
+}
+.shell .accountMatch[data-game="val"] .stripe .resultText > strong:has(.score) {
+  justify-content: flex-start;
+}
+.accountMatch[data-game="val"] .matchClipRegion[data-moving] {
+  contain: layout paint;
+  content-visibility: visible;
+  contain-intrinsic-size: auto;
+}
+.accountMatch[data-game="val"] .matchClipRegion[data-moving] .matchClipReveal {
+  will-change: opacity;
+}
+.shell .card .frame .coverPending {
+  position:absolute;inset:0;
+  background:linear-gradient(105deg,#171b24 0%,#202633 45%,#171b24 100%);
 }
 .shell > .workspace > header .windowControls button:last-child:hover {
   color: #fff;

@@ -9,6 +9,7 @@ import { artKey as keyFor, artworkUrl, uniqueArtAliases, lolMapId, lolPortraitCo
 type Index = {
   portrait: Record<string, string>;
   backdrop: Record<string, string>;
+  splash?: Record<string, string>;
 };
 
 const manifests: Record<string, Index> = import.meta.glob<Index>("./*-art.json", {
@@ -39,6 +40,7 @@ const tables = (["lol", "val"] as const).map((game) => {
   return {
     game,
     portraits: table(data?.portrait),
+    splashes: table(data?.splash),
     maps: table(data?.backdrop),
   };
 });
@@ -54,12 +56,19 @@ export function matchArtwork(
   const byCode =
     game === "lol" && heroEn ? table?.portraits.get(keyFor(heroEn)) : undefined;
   const online = fetchArtwork(game, hero, map, heroEn);
+  const localPortrait = hero ? table?.portraits.get(keyFor(hero)) : undefined;
+  const localSplash =
+    (hero ? table?.splashes.get(keyFor(hero)) : undefined) ??
+    (heroEn ? table?.splashes.get(keyFor(heroEn)) : undefined);
+  const splashFallback = game === "val" ? (localSplash ?? localPortrait) : localPortrait;
   return {
     portrait: byCode ?? (hero ? table?.portraits.get(keyFor(hero)) : undefined) ?? online.portrait,
     backdrop: (map ? table?.maps.get(keyFor(map)) : undefined) ?? online.backdrop,
-    // Match splashes are intentionally not bundled. Always resolve them from
-    // the cache/custom protocol instead of a stale public asset path.
-    splash: online.splash,
+    // Newer VAL agents can have a local pose before the public catalog gains a
+    // matching wide splash. Keep the recording visible with that verified
+    // bundled pose instead of leaving an empty poster slot.
+    splash: online.splash ?? splashFallback,
+    splashFallback,
   };
 }
 

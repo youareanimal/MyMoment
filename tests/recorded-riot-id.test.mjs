@@ -17,6 +17,8 @@ const session = (account = a, start = 1000) => ({ account, start });
 test("parse only a complete quoted local ID tied to the same verified PUUID", () => {
   const x = parseLocalRiotId(record("Example#00017", a) + "\n" + record("Another#99999", b, false), session());
   assert.deepEqual(x, { account: a, at: 1000, fullId: "Example#00017" });
+  const afterMarker = "000002.000| ALWAYS| ROST| CONNECTION READY | TeamOrder 0) 'Example#00017' **LOCAL** - Champion(Sett) PUUID(" + a + ")";
+  assert.deepEqual(parseLocalRiotId(afterMarker, session()), { account: a, at: 1000, fullId: "Example#00017" });
   assert.equal(parseLocalRiotId(record("Another#99999", b), session()), undefined);
   assert.equal(parseLocalRiotId(record("Another#99999", b, false), session(b)), undefined);
   assert.equal(parseLocalRiotId(record("No Tag", a), session()), undefined);
@@ -76,4 +78,5 @@ test("shared display uses one exact suffix, preserves identity keys and old alia
   assert.equal(account({ ...verified, game: "val" }), "My Nick");
   assert.ok(testFilter(verified, prefs, "My Nick"));
   assert.ok(testFilter(verified, prefs, "#54739"));
+  assert.ok(testFilter(verified, prefs, "NewName#54739"));
 });

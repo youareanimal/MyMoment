@@ -138,7 +138,7 @@ html[data-poster-profile-scope] .shell .accountMatch[data-game="val"] {
  mask-composite:intersect;
 }
 .shell .accountMatch[data-game="lol"] .stripe .matchHeroArt[data-centered] {
- --mmp-hero-user-mask:linear-gradient(90deg,rgb(0 0 0 / var(--mmp-edge-a,0)) 0%,#000 var(--mmp-left-fade,65%));
+ --mmp-hero-user-mask:var(--mmp-profile-hero-user-mask,linear-gradient(90deg,rgb(0 0 0 / var(--mmp-edge-a,0)) 0%,#000 var(--mmp-left-fade,65%)));
 }
 .shell .accountMatch[data-game="lol"] .stripe .matchHeroArt[data-centered]>img[data-wide="true"] {
  height:calc(var(--mmp-centered-height,145px) * var(--mmp-z,1.1));
@@ -176,7 +176,7 @@ html[data-poster-profile-scope][data-poster-backdrop-games~="val"] .shell .accou
  -webkit-mask-image:linear-gradient(90deg,transparent 0px,rgb(0 0 0 / .10) 5px,rgb(0 0 0 / .40) 12px,#000 25px);
  mask-image:linear-gradient(90deg,transparent 0px,rgb(0 0 0 / .10) 5px,rgb(0 0 0 / .40) 12px,#000 25px);
 }
-.shell .stripe .mapStripe:after {background-image:linear-gradient(0deg,#000000d6,transparent 68%);-webkit-mask-image:var(--mmp-map-seam);mask-image:var(--mmp-map-seam)}
+.shell .stripe .mapStripe:after {content:none;background:none;}
 .shell .stripe .heroInfo :is(.previewSkinLabel,.matchSkinLabel) {color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:.7em}
 /* The score and outcome share the same centerline as the mode below. */
 .shell .stripe .resultText > strong:has(.score) {display:flex;align-items:baseline;justify-content:center;gap:.35em;flex-wrap:wrap}
@@ -551,11 +551,13 @@ html[data-poster-profile-scope][data-poster-backdrop-games~="val"]
     + var(--mmp-val-rear-slot) * .5 * min(0,var(--mmp-val-rear-x)));
   --mmp-val-rear-radius: calc(var(--mmp-val-rear-zoom-surplus) *
     max(var(--mmp-val-rear-slot),calc(var(--mmp-poster-image-height,145px) * var(--mmp-rear-aspect,1.7))) * .5);
-  --mmp-val-rear-pad-left: clamp(0px,var(--mmp-val-rear-radius),var(--mmp-val-rear-left));
-  --mmp-val-rear-pad-right: clamp(0px,var(--mmp-val-rear-radius),
-    calc(100cqw - var(--mmp-val-rear-left) - var(--mmp-val-rear-slot)));
-  left: calc(var(--mmp-val-rear-left) - var(--mmp-val-rear-pad-left));
-  width: calc(var(--mmp-val-rear-slot) + var(--mmp-val-rear-pad-left) + var(--mmp-val-rear-pad-right));
+  --mmp-val-rear-pad: min(var(--mmp-val-rear-radius),
+    max(0px,var(--mmp-val-rear-left)),
+    max(0px,calc(100cqw - var(--mmp-val-rear-left) - var(--mmp-val-rear-slot))));
+  --mmp-val-rear-pad-left: var(--mmp-val-rear-pad);
+  --mmp-val-rear-pad-right: var(--mmp-val-rear-pad);
+  left: calc(var(--mmp-val-rear-left) - var(--mmp-val-rear-pad));
+  width: calc(var(--mmp-val-rear-slot) + var(--mmp-val-rear-pad) * 2);
 }
 html[data-poster-profile-scope][data-poster-backdrop-games~="val"]
   .shell .accountMatch[data-game="val"] .stripe .matchAmbientPosition::before {
@@ -583,13 +585,15 @@ html[data-poster-profile-scope][data-poster-ambient-copies-games~="val"]
 }
 html[data-poster-profile-scope][data-poster-ambient-copies-games~="val"]
   .shell .accountMatch[data-game="val"] .stripe .matchAmbientCopy--left {
-  transform:translateX(calc(-100% - var(--mmp-copy-gap))) scaleX(-1);
+  transform:translateX(calc(-100% - var(--mmp-copy-gap))) scaleX(-1) scale(var(--mmp-hero-bg-zoom,1));
 }
 html[data-poster-profile-scope][data-poster-ambient-copies-games~="val"]
-  .shell .accountMatch[data-game="val"] .stripe .matchAmbientCopy--center { transform:none; }
+  .shell .accountMatch[data-game="val"] .stripe .matchAmbientCopy--center {
+  transform:scale(var(--mmp-hero-bg-zoom,1));
+}
 html[data-poster-profile-scope][data-poster-ambient-copies-games~="val"]
   .shell .accountMatch[data-game="val"] .stripe .matchAmbientCopy--right {
-  transform:translateX(calc(100% + var(--mmp-copy-gap))) scaleX(-1);
+  transform:translateX(calc(100% + var(--mmp-copy-gap))) scaleX(-1) scale(var(--mmp-hero-bg-zoom,1));
 }
 .shell .posterFadeControls { border:1px solid color-mix(in srgb,var(--theme-line) 55%,transparent); padding:6px 8px; display:grid; gap:2px; }
 .shell .posterFadeControls legend { color:var(--sub); font-size:11px; padding-inline:3px; }

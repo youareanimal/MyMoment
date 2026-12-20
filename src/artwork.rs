@@ -164,6 +164,7 @@ struct Provider {
     missing: HashMap<String, Instant>,
     lol_version: Option<String>,
     skin_bases: HashMap<i64, Option<i64>>,
+    skin_paths: HashMap<i64, String>,
 }
 
 pub struct ArtworkCache {
@@ -282,12 +283,28 @@ impl ArtworkCache {
         let url = if let Some(mode) = badge {
             format!("https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/content/src/leagueclient/gamemodeassets/{mode}/img/game-select-icon-active.png")
         } else if let Some(hero) = key.strip_prefix("lol-splash-") {
+            if let Some((champion, _)) = CHAMPION_BASES
+                .iter()
+                .find(|(_, code)| code.eq_ignore_ascii_case(hero))
+            {
+                let base = champion * 1000;
+                if let Some(url) = self.skin_splash(provider, base, base)? {
+                    if let Some(bytes) = self.fetch_image(&url)? {
+                        return Ok(Some(bytes));
+                    }
+                }
+            }
             format!("{DDRAGON}/cdn/img/champion/splash/{hero}_0.jpg")
         } else if let Some(skin_id) = skin_id(key) {
             let champion = skin_id / 1000;
             let code = CHAMPION_BASES
                 .get(&champion)
                 .context("unknown LoL skin champion")?;
+            if let Some(url) = self.skin_splash(provider, champion, skin_id)? {
+                if let Some(bytes) = self.fetch_image(&url)? {
+                    return Ok(Some(bytes));
+                }
+            }
             let number = skin_id - champion * 1000;
             let direct =
                 format!("{DDRAGON}/cdn/img/champion/splash/{code}_{number}.jpg");
@@ -332,6 +349,25 @@ impl ArtworkCache {
         self.fetch_image(&url)
     }
 
+    fn skin_splash(
+        &self,
+        provider: &mut Provider,
+        champion: i64,
+        skin_id: i64,
+    ) -> Result<Option<String>> {
+        if !provider.skin_bases.contains_key(&skin_id) {
+            self.skin_base(provider, champion, skin_id)?;
+        }
+        let Some(base) = provider.skin_bases.get(&skin_id).copied().flatten() else {
+            return Ok(None);
+        };
+        Ok(provider
+            .skin_paths
+            .get(&skin_id)
+            .or_else(|| provider.skin_paths.get(&base))
+            .cloned())
+    }
+
     fn fetch_image(&self, url: &str) -> Result<Option<Vec<u8>>> {
         match self.client.get(url).call() {
             Ok(response) if response.status() == 200 => {
@@ -372,10 +408,27 @@ impl ArtworkCache {
                 continue;
             };
             provider.skin_bases.insert(base, Some(base));
+            let splash = skin["splashPath"]
+                .as_str()
+                .or_else(|| skin["uncenteredSplashPath"].as_str())
+                .or_else(|| skin["loadScreenPath"].as_str())
+                .and_then(|path| path.strip_prefix("/lol-game-data/assets/"))
+                .map(|path| {
+                    format!(
+                        "{CDRAGON}/plugins/rcp-be-lol-game-data/global/default/assets/{}",
+                        path.to_ascii_lowercase()
+                    )
+                });
+            if let Some(url) = splash.clone() {
+                provider.skin_paths.insert(base, url);
+            }
             if let Some(chromas) = skin["chromas"].as_array() {
                 for chroma in chromas {
                     if let Some(id) = chroma["id"].as_i64() {
                         provider.skin_bases.insert(id, Some(base));
+                        if let Some(url) = &splash {
+                            provider.skin_paths.insert(id, url.clone());
+                        }
                     }
                 }
             }
