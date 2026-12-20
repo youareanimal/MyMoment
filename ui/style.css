@@ -1888,3 +1888,10 @@ main {
 }
 
 
+
+
+/* Keep large recording libraries responsive: browsers skip layout/paint for off-screen match groups. */
+.accountMatch {
+  content-visibility: auto;
+  contain-intrinsic-size: 0 180px;
+}
