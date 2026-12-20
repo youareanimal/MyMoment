@@ -379,7 +379,7 @@ function MatchSection({
   const details = identity ? matchDetails(items) : undefined;
   const time = details?.time === undefined ? undefined : new Date(details.time);
   const game = items[0].game;
-  const { backdrop, splash:fullArt, splashFallback, portrait } = matchBannerArtwork(
+  const { backdrop, portrait } = matchBannerArtwork(
     game,
     details?.hero,
     details?.map,
@@ -392,23 +392,16 @@ function MatchSection({
   let centered=centeredHero(items,code);
   if(centered&&failedCentered.has(centerPath(centered)))centered=centeredHero(items,code,true);
   if(centered&&failedCentered.has(centerPath(centered)))centered=undefined;
-  // An equipped skin is the most specific artwork available. The generic
-  // champion splash is only a fallback when the skin route is absent.
   const skinArt = centered?.skinId !== undefined ? centerPath(centered) : undefined;
-  const centeredArt = centered && centered.skinId === undefined
-    ? { ...centered, src: previewSplash ?? fullArt ?? splashFallback ?? centered.src }
-    : centered;
+  const baseCentered = centered?.skinId !== undefined ? centeredHero(items,code,true) : centered;
   const candidates = [
     skinArt,
-    centeredArt ? centerPath(centeredArt) : undefined,
-    fullArt,
-    previewSplash,
-    splashFallback,
-    centered ? centerPath(centered) : undefined,
+    baseCentered ? centerPath(baseCentered) : undefined,
+    portrait,
   ]
     .filter((value): value is string => !!value && !failedArtwork.has(value));
   const splash = candidates[0];
-  const activeCentered=centeredArt&&splash===centerPath(centeredArt)?centeredArt:undefined;
+  const activeCentered=baseCentered&&splash===centerPath(baseCentered)?baseCentered:undefined;
   const localPose = !!splash && splash.startsWith("/game-art/") &&
     !splash.startsWith("/game-art/lol/preview-");
   const artStyle=splash ? {
@@ -1537,13 +1530,13 @@ function App() {
       : [current];
     const code = current.game === "lol" ? canonicalChampionCode(current.hero, current.heroEn) : undefined;
     const skin = matchLoLSkin(items, code);
-    const original = matchArtwork(current.game, current.hero, current.map, current.heroEn).splash;
+    const artwork = matchArtwork(current.game, current.hero, current.map, current.heroEn);
     const base = centeredHero(items, code, true);
     const basePath = base ? centerPath(base) : undefined;
     return {
-      poster: skin?.banner || original || basePath,
-      fallback: original || basePath,
-      finalFallback: original || basePath,
+      poster: skin?.banner || basePath || artwork.portrait,
+      fallback: basePath || artwork.portrait,
+      finalFallback: basePath || artwork.portrait,
       skin: skin?.name,
       hero: current.hero,
     };
