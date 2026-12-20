@@ -1,7 +1,7 @@
 // Only the local player's own displayed name; never a nickname lookup.
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const MARK = "**LOCAL**";
-const RECORD = /'([^'#\p{Cc}\p{Cf}]{1,48})#([0-9]{5})'[ \t]+\*\*LOCAL\*\*(?=\s|$)/u;
+const RECORD = /'([^'#\p{Cc}\p{Cf}]{1,48})#([0-9]{5})'(?:[ \t]+\*\*LOCAL\*\*)?(?=\s|$)/u;
 const FULL = /^[^#\p{Cc}\p{Cf}]{1,48}#[0-9]{5}$/u;
 function uuid(value) {
   return typeof value === "string" && UUID.test(value) ? value.toLowerCase() : undefined;
@@ -23,7 +23,10 @@ export function parseLocalRiotId(text, session) {
     const tail = line.slice(marker + MARK.length);
     const accounts = [...tail.matchAll(/\bPUUID\(([a-z0-9_-]{8,128})\)/gi)];
     if (accounts.length !== 1 || uuid(accounts[0][1]) !== owner) return;
-    const found = RECORD.exec(line);
+    // The quoted Riot ID can appear immediately before or after the local marker.
+    const before = line.slice(0, marker);
+    const candidates = [...before.matchAll(/'([^'#\p{Cc}\p{Cf}]{1,48})#([0-9]{5})'/gu)];
+    const found = candidates.at(-1) ?? RECORD.exec(line);
     if (found && found[1] === found[1].trim()) ids.add(found[1] + "#" + found[2]);
   }
   if (!ids.size) return;

@@ -1,6 +1,6 @@
 [package]
 name = "mymoment"
-version = "0.2.7"
+version = "0.2.9"
 edition = "2021"
 default-run = "MyMoment"
 
@@ -46,7 +46,7 @@ dunce = "1"
 base64 = "0.23"
 flate2 = "1"
 junction = "1"
-windows-sys = {version="0.61",features=["Win32_Storage_FileSystem","Win32_Foundation","Win32_System_Diagnostics_ToolHelp","Win32_System_Registry"]}
+windows-sys = {version="0.61",features=["Win32_Storage_FileSystem","Win32_Foundation","Win32_System_Diagnostics_ToolHelp","Win32_System_Registry","Win32_Graphics_Dwm"]}
 ureq = { version = "2.12.1", features = ["json"] }
 
 [target.'cfg(windows)'.dependencies]
