@@ -392,20 +392,13 @@ function MatchSection({
   let centered=centeredHero(items,code);
   if(centered&&failedCentered.has(centerPath(centered)))centered=centeredHero(items,code,true);
   if(centered&&failedCentered.has(centerPath(centered)))centered=undefined;
+  // An equipped skin is the most specific artwork available. The generic
+  // champion splash is only a fallback when the skin route is absent.
   const skinArt = centered?.skinId !== undefined ? centerPath(centered) : undefined;
   const baseCentered = centered?.skinId !== undefined ? centeredHero(items,code,true) : centered;
   const candidates = (game === "lol"
-    ? [
-        skinArt,
-        baseCentered ? centerPath(baseCentered) : undefined,
-        portrait,
-      ]
-    : [
-        fullArt,
-        previewSplash,
-        splashFallback,
-        portrait,
-      ])
+    ? [skinArt, baseCentered ? centerPath(baseCentered) : undefined, portrait]
+    : [fullArt, previewSplash, splashFallback, portrait])
     .filter((value): value is string => !!value && !failedArtwork.has(value));
   const splash = candidates[0];
   const activeCentered=baseCentered&&splash===centerPath(baseCentered)?baseCentered:undefined;
