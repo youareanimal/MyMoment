@@ -82,6 +82,8 @@ import {
   Player,
 } from "./components";
 import { artworkFailed, localOnlyArtwork, matchArtwork, matchBannerArtwork, setLocalOnlyArtwork, useArtworkEpoch } from "./game-art";
+import { ArtworkStatusHint, type ArtworkHintControl } from "./artwork-status-hint";
+import { artworkCandidates } from "./artwork-status";
 import { RecordingSettings } from "./recording-settings";
 import { UpdatePanel } from "./update-panel";
 import "./style.css";
@@ -306,13 +308,13 @@ function MatchSection({
   toggle: () => void;
 }) {
   const clipListId = useId();
-  const [failedCentered,setFailedCentered]=useState<Set<string>>(()=>new Set());
+  const artworkHintControl = useRef<ArtworkHintControl>(null);
+  const artworkStatusId = clipListId + "-artwork";
   const [failedArtwork,setFailedArtwork]=useState<Set<string>>(()=>new Set());
   const artworkEpoch = useArtworkEpoch();
   useEffect(() => {
     // The native cache may recover after its cooldown or an online event;
     // retry all previously failed candidates on the next artwork epoch.
-    setFailedCentered(new Set());
     setFailedArtwork(new Set());
   }, [artworkEpoch]);
   const showClips = !compact || expanded;
@@ -397,20 +399,16 @@ function MatchSection({
   const previewSplash = typeof window !== "undefined" && "__mymomentPreview" in window
     ? items[0].previewSplash
     : undefined;
-  let centered=centeredHero(items,code);
+  const centered=centeredHero(items,code);
   const centerSrc = (value: Parameters<typeof centerPath>[0]) => centerPath(value, artworkEpoch, localOnlyArtwork());
-  if(centered&&failedCentered.has(centerSrc(centered)))centered=centeredHero(items,code,true);
-  if(centered&&failedCentered.has(centerSrc(centered)))centered=undefined;
   // LoL poster priority is skin Center IMG -> base champion Center IMG ->
   // Portrait. The skin splash patch is metadata only and never outranks the
   // verified centered art.
   const skinArt = centered?.skinId !== undefined ? centerSrc(centered) : undefined;
   const baseCentered = centered?.skinId !== undefined ? centeredHero(items,code,true) : centered;
-  const candidates = (game === "lol"
-    ? [skinArt, baseCentered ? centerSrc(baseCentered) : undefined, portrait]
-    : [fullArt, previewSplash, splashFallback, portrait])
-    .filter((value): value is string => !!value && !failedArtwork.has(value));
-  const splash = candidates[0];
+  const candidates = artworkCandidates(game, {skin: skinArt, base: baseCentered ? centerSrc(baseCentered) : undefined,
+    full: fullArt, preview: previewSplash, alternate: splashFallback, portrait});
+  const splash = candidates.find(({src}) => !failedArtwork.has(src))?.src;
   const activeCentered=baseCentered&&splash===centerSrc(baseCentered)?baseCentered:undefined;
   const localPose = !!splash && splash.startsWith("/game-art/") &&
     !splash.startsWith("/game-art/lol/preview-");
@@ -428,6 +426,7 @@ function MatchSection({
     identity && !identity.synthetic
       ? "对局 #" + identity.id.toUpperCase()
       : heading;
+  const inspectArtwork = !!(candidates.length || portrait || details?.hero || details?.heroEn);
 
   const outcome =
     details?.won === undefined ? "胜负未确认" : details.won ? "胜利" : "失败";
@@ -464,9 +463,20 @@ function MatchSection({
       data-expanded={showClips}
     >
       <div className="stripe" style={artStyle}
-        onPointerEnter={trackMatchSpotlight} onPointerMove={trackMatchSpotlight}
-        onPointerDown={trackMatchSpotlight} onPointerLeave={leaveMatchSpotlight}
-        onPointerCancel={leaveMatchSpotlight}>
+        onPointerEnter={trackMatchSpotlight} onPointerMove={event => {
+          trackMatchSpotlight(event);
+          artworkHintControl.current?.pointer(event.currentTarget, event.clientX, event.clientY, event.pointerType);
+        }}
+        onPointerDown={trackMatchSpotlight} onPointerLeave={event => {
+          leaveMatchSpotlight(event);
+          artworkHintControl.current?.leave();
+        }}
+        onPointerCancel={event => {
+          leaveMatchSpotlight(event);
+          artworkHintControl.current?.leave();
+        }}>
+        {inspectArtwork && <ArtworkStatusHint control={artworkHintControl} id={artworkStatusId}
+          candidates={candidates} active={splash} portrait={portrait} />}
         <span className="matchPointerGlow" aria-hidden="true" />
         {artStyle && <Fragment key={splash}>
           <div className="matchAmbientExtension" aria-hidden="true" />
@@ -478,7 +488,15 @@ function MatchSection({
           <button type="button" className="posterAmbientDrag" aria-label="拖动本条目海报背景"
             title="拖动海报背景；不移动前景或地图"><GripHorizontal size={15} aria-hidden="true" /></button>
         </Fragment>}
-        <div className="matchHeroBackdrop" data-no-poster={!splash||undefined} aria-hidden="true">
+        <div className="matchHeroBackdrop" data-no-poster={!splash||undefined}
+          aria-hidden={compact || !inspectArtwork ? true : undefined}
+          role={!compact && inspectArtwork ? "group" : undefined}
+          aria-label={!compact && inspectArtwork ? "英雄素材状态" : undefined}
+          aria-describedby={!compact && inspectArtwork ? artworkStatusId : undefined}
+          tabIndex={!compact && inspectArtwork ? 0 : undefined}
+          onFocus={event => { if (!compact && event.currentTarget.matches(":focus-visible"))
+            artworkHintControl.current?.focus(event.currentTarget.parentElement ?? undefined); }}
+          onBlur={() => artworkHintControl.current?.focus()}>
           <div className="matchHeroArt" data-centered={activeCentered?.file} data-skin-id={activeCentered?.skinId} style={artStyle}>
             {splash && (
               <img
@@ -490,7 +508,6 @@ function MatchSection({
                 loading="lazy"
                 decoding="async"
                 onError={() => {
-                  if (activeCentered) setFailedCentered(old => new Set([...old, splash]));
                   setFailedArtwork(old => new Set([...old, splash]));
                   artworkFailed(splash);
                 }}
@@ -571,6 +588,10 @@ function MatchSection({
             }
             aria-expanded={showClips}
             aria-controls={clipListId}
+            aria-describedby={inspectArtwork ? artworkStatusId : undefined}
+            onFocus={event => { if (event.currentTarget.matches(":focus-visible"))
+              artworkHintControl.current?.focus(event.currentTarget.parentElement ?? undefined); }}
+            onBlur={() => artworkHintControl.current?.focus()}
             title={showClips ? "收起录像" : "展开录像"}
             onClick={toggleWithFeedback}
           >
