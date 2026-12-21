@@ -1,6 +1,7 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { markNames } from "./model";
-import { artworkFailed, hasLocalArtwork, matchArtwork } from "./game-art";
+import { artworkFailed, hasLocalArtwork, localOnlyArtwork, matchArtwork, useArtworkEpoch } from "./game-art";
+import { artworkUrl } from "./online-art";
 import { cva, type VariantProps } from "class-variance-authority";
 import { twMerge } from "tailwind-merge";
 import { Slot } from "@radix-ui/react-slot";
@@ -165,22 +166,38 @@ export function Logo() {
 
 export function Glyph({ game }: { game: Game }) {
   const [brokenFor, setBrokenFor] = useState<Game>();
+  const artworkEpoch = useArtworkEpoch();
+  const online = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window &&
+    import.meta.env.MODE === "public-release"
+    ? artworkUrl("game-icon-" + game, artworkEpoch, localOnlyArtwork())
+    : undefined;
+  useEffect(() => setBrokenFor(undefined), [artworkEpoch]);
+  // Public releases do not bundle game logos. Use an explicit text mark there
+  // instead of emitting a broken /game-art URL; the local preview keeps the
+  // existing verified artwork for visual review.
+  const source = online ?? (import.meta.env.BASE_URL + "game-art/icons/" + game + ".webp");
+  const textMark = import.meta.env.MODE === "public-release"
+    ? !online || brokenFor === game
+    : !source || !hasLocalArtwork || brokenFor === game;
   return (
     <span className={"glyph " + game} role="img" aria-label={games[game]}>
-      {!hasLocalArtwork || brokenFor === game ? (
+      {textMark ? (
         <span className="gameStamp" aria-hidden="true">
           {game === "lol" ? "L" : "V"}
         </span>
       ) : (
         <img
           className="gameClientIcon"
-          src={import.meta.env.BASE_URL + "game-art/icons/" + game + ".webp"}
+          src={source}
           alt=""
           width={20}
           height={20}
           decoding="async"
           draggable={false}
-          onError={() => setBrokenFor(game)}
+          onError={() => {
+            setBrokenFor(game);
+            if (online) artworkFailed(online);
+          }}
         />
       )}
     </span>
