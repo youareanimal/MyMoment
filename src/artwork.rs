@@ -520,7 +520,10 @@ impl ArtworkCache {
                 let champion_id = skin_id / 1000;
                 let champion = CHAMPION_BASES.get(&champion_id)
                     .context("unknown centered skin champion")?;
-                (champion.as_str(), skin_id - champion_id * 1000)
+                // CommunityDragon marks chromas in the public champion JSON. Resolve
+                // their parent skin before constructing the centered RAW filename.
+                let parent_id = self.skin_base(provider, champion_id, skin_id)?.unwrap_or(skin_id);
+                (champion.as_str(), parent_id - champion_id * 1000)
             } else {
                 (code, 0)
             };
