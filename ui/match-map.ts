@@ -7,8 +7,10 @@ export type MatchMapView = {
   mapLabel: string;
 };
 
-const RIFT_BADGE = "/game-art/lol/maps/summoners-rift-logo.png";
-const ARAM_BADGE = "/game-art/lol/maps/howling-abyss-logo.png";
+// Public releases do not bundle game art. These keys are resolved by the
+// native artwork cache to the official/local League client source.
+const RIFT_BADGE = "lol-badge-rift";
+const ARAM_BADGE = "lol-badge-aram";
 
 export function matchMapView(
   game: "lol" | "val",
