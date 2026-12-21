@@ -33,7 +33,7 @@ jobs:
         run: npm ci
 
       - name: Test appearance and artwork configuration
-        run: node --experimental-strip-types --test tests/appearance.test.mjs tests/online-art.test.mjs
+        run: node --experimental-strip-types --test tests/appearance.test.mjs tests/online-art.test.mjs tests/portable-update.test.mjs
 
       - name: Build frontend
         run: npm run build -- --mode public-release
@@ -77,12 +77,17 @@ jobs:
         if: github.event_name == 'pull_request'
         run: cargo build --locked --release --bins
 
+      - name: Test Windows portable updater restart and rollback
+        if: github.event_name == 'pull_request'
+        shell: pwsh
+        run: ./tests/portable-update-e2e.ps1
+
       - name: Stage Windows review package
         if: github.event_name == 'pull_request'
         shell: pwsh
         run: |
           $package = New-Item -ItemType Directory -Path review-artifact
-          Copy-Item target/release/MyMoment.exe, target/release/moment-scan.exe -Destination $package.FullName
+          Copy-Item target/release/MyMoment.exe, target/release/moment-scan.exe, target/release/updater.exe -Destination $package.FullName
           $zip = Join-Path $PWD 'MyMoment-windows-review.zip'
           Compress-Archive -Path (Join-Path $package.FullName '*.exe') -DestinationPath $zip
           $sha = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
