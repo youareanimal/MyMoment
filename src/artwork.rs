@@ -108,9 +108,10 @@ fn val_map_slug(key: &str) -> Option<&str> {
     val_slug(key, "val-map-page-")
 }
 
+const LOL_GAME_ICON: &str = "https://cmsassets.rgpub.io/sanity/images/dsfx7636/content_organization_live/fe7ae6c859e8c5a66324d6eea597f23bdc1f354a-104x104.png?accountingTag=LoL";
+
 fn game_icon_page(key: &str) -> Option<&'static str> {
     match key {
-        "game-icon-lol" => Some("https://www.leagueoflegends.com/en-us/"),
         "game-icon-val" => Some("https://playvalorant.com/en-us/"),
         _ => None,
     }
@@ -134,6 +135,7 @@ fn accepted(key: &str) -> bool {
             || centered_skin_id(key).is_some()
             || val_agent_slug(key).is_some()
             || val_map_slug(key).is_some()
+            || key == "game-icon-lol"
             || game_icon_page(key).is_some()
             || skin_id(key).is_some())
 }
@@ -317,7 +319,9 @@ impl ArtworkCache {
         }
         let val = key.starts_with("val-") || key == "game-icon-val";
         let folder = self.root.join(if val { "val" } else { "lol" });
-        let path = folder.join(format!("{key}.img"));
+        // Keep the public key stable, but never reuse the old LoL share banner.
+        let cache_key = if key == "game-icon-lol" { "game-icon-lol-square-v1" } else { key };
+        let path = folder.join(format!("{cache_key}.img"));
         let cached = || {
             crate::safe_directory(&folder)
                 .then(|| image_file(&path))
@@ -389,6 +393,9 @@ impl ArtworkCache {
         // The public catalog is updated manually and can lag new agents. Use
         // the official agent page as a bounded fallback so a clean release
         // still shows newer agents (for example Miks, Waylay, and Veto).
+        if key == "game-icon-lol" {
+            return self.fetch_image(LOL_GAME_ICON);
+        }
         if let Some(page) = game_icon_page(key) {
             let mut response = self.client.get(page).call()?;
             if matches!(response.status(), 301 | 302 | 307 | 308) {
@@ -688,6 +695,21 @@ mod tests {
     fn cdragon_splash_path_preserves_case_and_parent_path() {
         let raw = "https://raw.communitydragon.org/pbe/plugins/rcp-be-lol-game-data/global/default/assets/ASSETS/Characters/Yone/Skins/Skin01/Images/yone_splash_centered_1.jpg";
         assert_eq!(cdragon_raw_path(raw).unwrap(), "/plugins/rcp-be-lol-game-data/global/default/assets/ASSETS/Characters/Yone/Skins/Skin01/Images/yone_splash_centered_1.jpg");
+    }
+
+    #[test]
+    fn lol_game_icon_does_not_reuse_old_share_banner() {
+        let home = tempfile::tempdir().unwrap();
+        let cache = ArtworkCache::new(home.path());
+        let folder = home.path().join("artwork-cache/lol");
+        fs::create_dir_all(&folder).unwrap();
+        let stale = folder.join("game-icon-lol.img");
+        fs::write(&stale, JPEG).unwrap();
+        assert!(cache.get_with("game-icon-lol", false, |_, _| unreachable!()).is_none());
+        assert!(cache.get_with("game-icon-lol", true, |_, _| Ok(Some(JPEG.to_vec()))).is_some());
+        assert!(folder.join("game-icon-lol-square-v1.img").exists());
+        assert_eq!(fs::read(stale).unwrap(), JPEG);
+        assert!(game_icon_page("game-icon-lol").is_none());
     }
 
     #[test]
