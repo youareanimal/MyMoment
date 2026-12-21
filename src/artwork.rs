@@ -514,21 +514,18 @@ impl ArtworkCache {
         let url = if let Some(mode) = badge {
             format!("https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/content/src/leagueclient/gamemodeassets/{mode}/img/game-select-icon-active.png")
         } else if let Some(code) = key.strip_prefix("lol-centered-") {
-            let (champion, skin) = code.strip_prefix("skin-")
-                .map(|id| (None, Some(id)))
-                .unwrap_or((Some(code), None));
-            let champion = champion.unwrap_or_else(|| {
-                CHAMPION_BASES.iter().find(|(_, name)| name.eq_ignore_ascii_case(code))
-                    .map(|(_, name)| name.as_str()).unwrap_or(code)
-            });
-            let skin_segment = skin.map(|id| {
-                let base = CHAMPION_BASES.iter().find(|(_, name)| name.eq_ignore_ascii_case(champion))
-                    .map(|(id, _)| *id).unwrap_or(0);
-                let number = id.parse::<i64>().unwrap_or(base) - base;
-                if number == 0 { "base".to_owned() } else { format!("skin{number:02}") }
-            }).unwrap_or_else(|| "base".to_owned());
-            let file = format!("{champion}/{skin_segment}/{champion}_{skin_segment}_splash_centered_0.jpg");
-            format!("{CDRAGON}/plugins/rcp-be-lol-game-data/global/default/assets/characters/{file}")
+            let (champion, skin_number) = if let Some(id) = code.strip_prefix("skin-") {
+                let skin_id = id.parse::<i64>().context("invalid centered skin id")?;
+                let champion_id = skin_id / 1000;
+                let champion = CHAMPION_BASES.get(&champion_id)
+                    .context("unknown centered skin champion")?;
+                (champion.as_str(), skin_id - champion_id * 1000)
+            } else {
+                (code, 0)
+            };
+            let folder = if skin_number == 0 { "base".to_owned() } else { format!("skin{skin_number}") };
+            let file = format!("{champion}_splash_centered_{skin_number}.jpg");
+            format!("{CDRAGON}/plugins/rcp-be-lol-game-data/global/default/assets/characters/{champion}/skins/{folder}/images/{file}")
         } else if let Some(hero) = key.strip_prefix("lol-splash-") {
             if let Some((champion, _)) = CHAMPION_BASES
                 .iter()
