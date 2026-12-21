@@ -7,6 +7,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeSet, HashMap},
+    fmt,
     fs::{self, File, OpenOptions},
     hash::Hash,
     io::{Read, Write},
@@ -160,10 +161,25 @@ pub fn image_mime(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
+#[derive(Debug)]
+struct InvalidPayload(&'static str);
+
+impl fmt::Display for InvalidPayload {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str(self.0)
+    }
+}
+
+impl std::error::Error for InvalidPayload {}
+
+fn invalid_payload(error: &anyhow::Error) -> bool {
+    error.is::<InvalidPayload>() || error.chain().any(|cause| cause.is::<InvalidPayload>())
+}
+
 fn capped<R: Read>(input: R, limit: usize) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     input.take((limit + 1) as u64).read_to_end(&mut bytes)?;
-    ensure!(bytes.len() <= limit, "artwork exceeds size limit");
+    ensure!(bytes.len() <= limit, InvalidPayload("artwork exceeds size limit"));
     Ok(bytes)
 }
 
@@ -286,7 +302,7 @@ fn write_image(path: &Path, bytes: &[u8], cache_root: &Path) -> Result<()> {
 #[derive(Default)]
 struct RetryState {
     cooldown: Option<Instant>,
-    missing: HashMap<String, Instant>,
+    deferred: HashMap<String, Instant>,
 }
 
 #[derive(Default)]
@@ -296,7 +312,22 @@ struct Provider {
     disk: Mutex<()>,
 }
 
-type MetadataFlight<T> = Arc<OnceLock<std::result::Result<Option<Arc<T>>, String>>>;
+#[derive(Clone, Debug)]
+struct MetadataFailure(Arc<anyhow::Error>);
+
+impl fmt::Display for MetadataFailure {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(out, "{:#}", self.0)
+    }
+}
+
+impl std::error::Error for MetadataFailure {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.0.as_ref().as_ref())
+    }
+}
+
+type MetadataFlight<T> = Arc<OnceLock<std::result::Result<Option<Arc<T>>, MetadataFailure>>>;
 
 struct SharedMetadata<K, T> {
     entries: Mutex<HashMap<K, MetadataFlight<T>>>,
@@ -312,7 +343,7 @@ impl<K: Copy + Eq + Hash, T> SharedMetadata<K, T> {
     fn load(&self, key: K, fetch: impl FnOnce() -> Result<Option<T>>) -> Result<Option<Arc<T>>> {
         let slot = self.entries.lock().expect("metadata index").entry(key).or_default().clone();
         // The index lock is gone before doing I/O; only callers for this metadata key wait.
-        let result = slot.get_or_init(|| fetch().map(|entry| entry.map(Arc::new)).map_err(|err| format!("{err:#}")));
+        let result = slot.get_or_init(|| fetch().map(|entry| entry.map(Arc::new)).map_err(|err| MetadataFailure(Arc::new(err))));
         if !matches!(result, Ok(Some(_))) {
             let mut entries = self.entries.lock().expect("metadata index");
             if entries.get(&key).is_some_and(|entry| Arc::ptr_eq(entry, &slot)) {
@@ -320,7 +351,7 @@ impl<K: Copy + Eq + Hash, T> SharedMetadata<K, T> {
                 entries.remove(&key);
             }
         }
-        result.as_ref().map(|value| value.clone()).map_err(|err| anyhow::anyhow!("{err}"))
+        result.as_ref().map(|value| value.clone()).map_err(|err| anyhow::Error::new(err.clone()))
     }
 }
 
@@ -439,29 +470,31 @@ impl ArtworkCache {
         {
             let mut retry = provider.retry.lock().ok()?;
             let now = Instant::now();
-            retry.missing.retain(|_, until| *until > now);
-            if retry.cooldown.is_some_and(|until| now < until) || retry.missing.contains_key(key) {
+            retry.deferred.retain(|_, until| *until > now);
+            if retry.cooldown.is_some_and(|until| now < until) || retry.deferred.contains_key(key) {
                 return None;
             }
         }
         // One flight per artwork key is admitted by the queue. No game-wide lock owns I/O.
-        match fetch(key) {
+        let delay = match fetch(key) {
             Ok(Some(bytes)) if bytes.len() <= MAX_IMAGE && image_mime(&bytes).is_some() => {
                 if let Ok(_write) = provider.disk.lock() {
                     let _ = write_image(&path, &bytes, &folder);
                 }
-                provider.retry.lock().ok()?.missing.remove(key);
-                Some(bytes)
+                provider.retry.lock().ok()?.deferred.remove(key);
+                return Some(bytes);
             }
-            Ok(None) => {
-                provider.retry.lock().ok()?.missing.insert(key.to_owned(), Instant::now() + MISSING);
-                None
-            }
-            Err(_) | Ok(Some(_)) => {
+            Ok(None) => MISSING,
+            // A bad response body is not evidence that the game CDN is offline.
+            Ok(Some(_)) => RETRY,
+            Err(err) if invalid_payload(&err) => RETRY,
+            Err(_) => {
                 provider.retry.lock().ok()?.cooldown = Some(Instant::now() + RETRY);
-                None
+                return None;
             }
-        }
+        };
+        provider.retry.lock().ok()?.deferred.insert(key.to_owned(), Instant::now() + delay);
+        None
     }
 
     fn download(&self, key: &str) -> Result<Option<Vec<u8>>> {
@@ -485,10 +518,11 @@ impl ArtworkCache {
                     && part
                         .header("Content-Encoding")
                         .is_none_or(|v| v.eq_ignore_ascii_case("identity")),
-                "Riot CDN did not return the exact catalog slice"
+                InvalidPayload("Riot CDN did not return the exact catalog slice")
             );
             let data = capped(part.into_reader(), packed)?;
-            return Ok(Some(decode_entry(entry, &data)?));
+            return Ok(Some(decode_entry(entry, &data)
+                .context(InvalidPayload("invalid Riot catalog artwork"))?));
         }
 
         // The public catalog is updated manually and can lag new agents. Use
@@ -901,6 +935,24 @@ mod tests {
     }
 
     #[test]
+    fn malformed_or_oversize_artwork_backoff_is_per_key() {
+        for capped_body in [false, true] {
+            let home = tempfile::tempdir().unwrap();
+            let cache = ArtworkCache::new(home.path());
+            let bad_key = "lol-portrait-Syndra";
+            assert!(cache.get_with(bad_key, true, |_| {
+                if capped_body {
+                    capped(&b"too large"[..], 2).map(Some)
+                } else {
+                    Ok(Some(b"not an image".to_vec()))
+                }
+            }).is_none());
+            assert!(cache.get_with(bad_key, true, |_| panic!("bad image was retried immediately")).is_none());
+            assert_eq!(cache.get_with("lol-portrait-Leona", true, |_| Ok(Some(JPEG.to_vec()))).unwrap(), JPEG);
+        }
+    }
+
+    #[test]
     fn concurrent_metadata_is_shared_by_key_and_failed_reads_are_retryable() {
         use std::sync::mpsc;
 
@@ -932,6 +984,8 @@ mod tests {
         assert!(Arc::ptr_eq(&left, &right));
 
         assert!(shared.load(60, || anyhow::bail!("temporary DNS failure")).is_err());
+        let cap = shared.load(60, || capped(&b"metadata"[..], 2).map(|_| Some(60034))).unwrap_err();
+        assert!(invalid_payload(&cap));
         assert!(shared.load(60, || Ok(None)).unwrap().is_none());
         assert_eq!(*shared.load(60, || Ok(Some(60034))).unwrap().unwrap(), 60034);
     }
