@@ -471,7 +471,7 @@ impl ArtworkCache {
             let file = format!("{champion}_splash_centered_{skin_number}.jpg");
             let path = provider.skin_paths.get(&parent_id).and_then(|url| url.strip_prefix(CDRAGON).map(str::to_owned)).unwrap_or_else(|| format!("/plugins/rcp-be-lol-game-data/global/default/assets/characters/{champion}/skins/{folder}/images/{file}"));
             let pbe = format!("{CDRAGON_PBE}{path}");
-            if let Some(bytes) = self.fetch_image(&pbe)? {
+            if let Some(bytes) = self.fetch_image(&pbe).unwrap_or(None) {
                 return Ok(Some(bytes));
             }
             format!("{CDRAGON}{path}")
@@ -609,7 +609,7 @@ impl ArtworkCache {
                 .map(|path| {
                     format!(
                         "{CDRAGON}/plugins/rcp-be-lol-game-data/global/default/assets/{}",
-                        path.to_ascii_lowercase()
+                        path
                     )
                 });
             if let Some(url) = splash.clone() {
