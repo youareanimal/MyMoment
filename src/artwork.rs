@@ -190,6 +190,12 @@ fn official_val_page_image(html: &str) -> Option<String> {
     None
 }
 
+fn cdragon_raw_path(url: &str) -> Option<String> {
+    let marker = "/plugins/rcp-be-lol-game-data/";
+    let pos = url.find(marker)?;
+    Some(url[pos..].to_owned())
+}
+
 fn image_file(path: &Path) -> Option<Vec<u8>> {
     if !crate::regular(path) || path.metadata().ok()?.len() > MAX_IMAGE as u64 {
         return None;
@@ -469,7 +475,7 @@ impl ArtworkCache {
             };
             let folder = if skin_number == 0 { "base".to_owned() } else { format!("skin{skin_number}") };
             let file = format!("{champion}_splash_centered_{skin_number}.jpg");
-            let path = provider.skin_paths.get(&parent_id).and_then(|url| url.strip_prefix(CDRAGON).map(str::to_owned)).unwrap_or_else(|| format!("/plugins/rcp-be-lol-game-data/global/default/assets/characters/{champion}/skins/{folder}/images/{file}"));
+            let path = provider.skin_paths.get(&parent_id).and_then(|url| cdragon_raw_path(url)).unwrap_or_else(|| format!("/plugins/rcp-be-lol-game-data/global/default/assets/characters/{champion}/skins/{folder}/images/{file}"));
             let pbe = format!("{CDRAGON_PBE}{path}");
             if let Some(bytes) = self.fetch_image(&pbe).unwrap_or(None) {
                 return Ok(Some(bytes));
@@ -670,6 +676,12 @@ mod tests {
 
     const JPEG: &[u8] = b"\xff\xd8\xffdummy\xff\xd9";
     const JETT: &str = "val-portrait-ADD6443A-41BD-E414-F6AD-E58D267F4E95";
+
+    #[test]
+    fn cdragon_splash_path_preserves_case_and_parent_path() {
+        let raw = "https://raw.communitydragon.org/pbe/plugins/rcp-be-lol-game-data/global/default/assets/ASSETS/Characters/Yone/Skins/Skin01/Images/yone_splash_centered_1.jpg";
+        assert_eq!(cdragon_raw_path(raw).unwrap(), "/plugins/rcp-be-lol-game-data/global/default/assets/ASSETS/Characters/Yone/Skins/Skin01/Images/yone_splash_centered_1.jpg");
+    }
 
     #[test]
     fn only_known_public_asset_keys() {
