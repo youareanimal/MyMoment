@@ -1534,15 +1534,19 @@ function App() {
     const code = current.game === "lol" ? canonicalChampionCode(current.hero, current.heroEn) : undefined;
     const skin = matchLoLSkin(items, code);
     const artwork = matchArtwork(current.game, current.hero, current.map, current.heroEn);
-    const base = centeredHero(items, code, true);
+    const centered = current.game === "lol" ? centeredHero(items, code) : undefined;
+    const skinPath = centered?.skinId !== undefined
+      ? centerPath(centered, artworkEpoch, localOnlyArtwork())
+      : undefined;
+    const base = centered?.skinId !== undefined ? centeredHero(items, code, true) : centered;
     const basePath = base ? centerPath(base, artworkEpoch, localOnlyArtwork()) : undefined;
     const fallback = current.game === "lol"
       ? basePath || artwork.portrait
       : artwork.splash || artwork.portrait;
     return {
-      poster: skin?.banner || fallback,
+      poster: current.game === "lol" ? skinPath || fallback : fallback,
       fallback,
-      finalFallback: fallback,
+      finalFallback: artwork.portrait,
       skin: skin?.name,
       hero: current.hero,
     };
