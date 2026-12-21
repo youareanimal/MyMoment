@@ -9,6 +9,8 @@ const publicReleaseFiles = [
   "brand/mymoment-vault-c-192.png",
   "default-art/lol-default.webp",
   "default-art/val-default.webp",
+  "default-art/val-red-ribbon.png",
+  "default-art/val-red-streaks.png",
 ] as const;
 
 function publicReleaseArtwork(): Plugin {
@@ -34,7 +36,7 @@ export default defineConfig(({ mode }) => ({
     previewLibrary(),
     ...(mode === "public-release" ? [publicReleaseArtwork()] : []),
   ],
-  // Release builds emit only the three explicit files above. Every game asset
+  // Release builds emit only the explicit files above. Every game asset
   // is fetched through the native artwork cache instead of being bundled.
   publicDir: mode === "public-release" ? false : "public",
   clearScreen: false,

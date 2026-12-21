@@ -11,8 +11,11 @@ const doc = (lol, val, revision = 4) => JSON.stringify({ format: appearanceForma
 test("two distinct built-in wallpapers, no remote dependencies", () => {
   const pair = defaultPair();
   assert.equal(wallpaperSource("lol", pair.lol), "/default-art/lol-default.webp");
-  assert.equal(wallpaperSource("val", pair.val), "/default-art/val-red-ribbon.png");
+  assert.equal(wallpaperSource("val", pair.val), "/default-art/val-red-streaks.png");
+  assert.equal(wallpaperSource("val", {...pair.val, paper:"val-ribbon"}), "/default-art/val-red-ribbon.png");
   assert.equal(wallpaperSource("val", {...pair.val, paper:"val-legacy"}), "/default-art/val-default.webp");
+  assert.equal(wallpaperSource("val", {...pair.val, paper:"off"}), "");
+  assert.equal(wallpaperSource("lol", {...pair.lol, paper:"off"}), "");
   assert.equal(wallpaperSource("lol", {...pair.lol, paper:"val-legacy"}), "/default-art/lol-default.webp");
   assert.notEqual(pair.lol.accent, pair.val.accent);
 });
