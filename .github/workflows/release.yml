@@ -1,6 +1,6 @@
 name: Build and Release
 
-# �ϲ��� main�����ϲ� PR ������ push�����Զ�������ÿ���� run_number ����Ψһ tag ���� Release
+# 合并进 main（即合并 PR 产生的 push）后自动触发；每次用 run_number 生成唯一 tag 的新 Release
 on:
   push:
     branches: [main]
@@ -41,7 +41,7 @@ jobs:
         run: |
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
           $cargoVersion = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
-          if ($cargoVersion -ne $version) { throw "�汾��һ�£�package.json=$version��Cargo.toml=$cargoVersion" }
+          if ($cargoVersion -ne $version) { throw "版本不一致：package.json=$version，Cargo.toml=$cargoVersion" }
           "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "release_version=$version.${{ github.run_number }}" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
@@ -125,4 +125,3 @@ jobs:
             release/MyMoment-${{ steps.version.outputs.release_version }}-win64-portable.zip.sha256
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
