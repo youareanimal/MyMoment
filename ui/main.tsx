@@ -1519,7 +1519,7 @@ function App() {
           setContextManagedId(clip.id);
         }},
       };
-      return recordingActions(clip, desktopMenu).map(id => ({id, ...action[id]}));
+      return recordingActions(clip, desktopMenu, batch).map(id => ({id, ...action[id]}));
     }
     if (kind === "match") {
       const first = filtered.find(v => v.id === Number(id));
@@ -1531,7 +1531,7 @@ function App() {
         id: "toggle", label: expandedMatches.has(group) ? "收起录像" : "展开录像",
         run: () => toggleMatch(group, clips),
       });
-      const playable = clips.find(canPlayRecording);
+      const playable = batch ? undefined : clips.find(canPlayRecording);
       if (playable) actions.push({
         id: "play", label: clips.length > 1 ? "播放首条可用录像" : "播放录像",
         run: () => openRecording(playable, owner.matches("button") ? owner : owner.querySelector<HTMLElement>(".matchExpand") ?? owner),

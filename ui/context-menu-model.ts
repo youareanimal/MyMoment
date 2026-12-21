@@ -7,10 +7,11 @@ export function canPlayRecording(clip: { online: boolean; hidden: boolean; issue
 export function recordingActions(
   clip: { online: boolean; hidden: boolean; issue: string; star: boolean },
   desktop: boolean,
+  batch: boolean,
 ): RecordingAction[] {
   if (clip.hidden) return [];
   const actions: RecordingAction[] = [];
-  if (canPlayRecording(clip)) actions.push("play");
+  if (!batch && canPlayRecording(clip)) actions.push("play");
   if (desktop) {
     if (clip.online) actions.push("show");
     actions.push(clip.star ? "unstar" : "star", "organize");
