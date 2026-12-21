@@ -5,12 +5,14 @@ import { canPlayRecording, menuFocusIndex, menuPosition, recordingActions } from
 const recording = { online: true, hidden: false, issue: "", star: false };
 
 test("recording menus do not offer file, playback, or state changes outside their existing limits", () => {
-  assert.deepEqual(recordingActions(recording, true), ["play", "show", "star", "organize"]);
-  assert.deepEqual(recordingActions({ ...recording, star: true }, true), ["play", "show", "unstar", "organize"]);
-  assert.deepEqual(recordingActions(recording, false), ["play"]);
-  assert.deepEqual(recordingActions({ ...recording, online: false }, true), ["star", "organize"]);
-  assert.deepEqual(recordingActions({ ...recording, issue: "invalid" }, true), ["show", "star", "organize"]);
-  assert.deepEqual(recordingActions({ ...recording, hidden: true }, true), []);
+  assert.deepEqual(recordingActions(recording, true, false), ["play", "show", "star", "organize"]);
+  assert.deepEqual(recordingActions({ ...recording, star: true }, true, false), ["play", "show", "unstar", "organize"]);
+  assert.deepEqual(recordingActions(recording, false, false), ["play"]);
+  assert.deepEqual(recordingActions({ ...recording, online: false }, true, false), ["star", "organize"]);
+  assert.deepEqual(recordingActions({ ...recording, issue: "invalid" }, true, false), ["show", "star", "organize"]);
+  assert.deepEqual(recordingActions({ ...recording, hidden: true }, true, false), []);
+  assert.deepEqual(recordingActions(recording, true, true), ["show", "star", "organize"]);
+  assert.deepEqual(recordingActions(recording, false, true), []);
   assert.equal(canPlayRecording({ ...recording, issue: "invalid" }), false);
   assert.equal(canPlayRecording({ ...recording, hidden: true }), false);
 });

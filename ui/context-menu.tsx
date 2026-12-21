@@ -16,6 +16,8 @@ function textEditor(node: HTMLElement) {
 }
 
 function originFor(owner: HTMLElement) {
+  if (owner.dataset.mmContext === "category-list")
+    return owner.querySelector<HTMLElement>("button") ?? owner;
   return owner.dataset.mmContext === "match" && owner.tagName !== "BUTTON"
     ? owner.querySelector<HTMLElement>(".matchExpand") ?? owner
     : owner;
