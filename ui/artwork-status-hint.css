@@ -1,0 +1,33 @@
+.artworkStatusHint {
+  position: fixed;
+  z-index: 90;
+  display: grid;
+  gap: 3px;
+  max-width: min(284px, calc(100vw - 16px));
+  padding: 7px 10px;
+  pointer-events: none;
+  border: 1px solid rgb(240 244 255 / .19);
+  border-radius: 0;
+  background: rgb(18 23 32 / .96);
+  color: #f0f4ff;
+  font: 12px/1.4 system-ui, sans-serif;
+  overflow-wrap: anywhere;
+  box-shadow: 0 3px 12px #0006;
+}
+.artworkStatusHint > strong { font-weight: 640; }
+.artworkStatusHint > span { color: #cbd4e4; }
+.artworkStatusHint[data-pending] > strong::before {
+  content: "";
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-inline-end: 6px;
+  vertical-align: 2px;
+  background: #a2c6f5;
+  animation: artwork-status-wait 1.4s ease-in-out infinite alternate;
+}
+@keyframes artwork-status-wait { to { opacity: .42; } }
+@media (prefers-reduced-motion: reduce) {
+  .artworkStatusHint[data-pending] > strong::before { animation: none; }
+}
+.matchHeroBackdrop[tabindex="0"]:focus-visible { outline: 1px solid currentColor; outline-offset: -1px; }

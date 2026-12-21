@@ -4,6 +4,7 @@ mod explorer;
 
 use anyhow::{ensure, Context, Result};
 use moment::artwork::queue::{ArtResult, ArtworkQueue};
+use moment::artwork_status::{RequestKey, Snapshot, StatusLedger};
 use moment::*;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use rusqlite::{Connection, OpenFlags};
@@ -443,10 +444,12 @@ fn main() {
     let media_state = state.clone();
     let artwork = Arc::new(artwork::ArtworkCache::new(&home));
     // Keep both artwork stages outside the shared media/IPC blocking pool.
-    let lol_art = ArtworkQueue::new(artwork.clone(), "lol");
-    let val_art = ArtworkQueue::new(artwork, "val");
+    let artwork_statuses = Arc::new(StatusLedger::default());
+    let lol_art = ArtworkQueue::new(artwork.clone(), "lol", artwork_statuses.clone());
+    let val_art = ArtworkQueue::new(artwork, "val", artwork_statuses.clone());
     let builder = tauri::Builder::default()
         .manage(state)
+        .manage(artwork_statuses)
         .register_asynchronous_uri_scheme_protocol("moment", move |_ctx, req, resp| {
             if let Some(key) = req
                 .uri()
@@ -462,7 +465,8 @@ fn main() {
                 let local_only = req.uri().query()
                     .is_some_and(|query| query.split('&').any(|pair| pair == "local=1"));
                 let queue = if artwork::is_val_key(key) { &val_art } else { &lol_art };
-                queue.submit(key, !head && !local_only && !cfg!(feature = "smoke"),
+                let request = (!head).then(|| RequestKey::from_uri(key, req.uri().query())).flatten();
+                queue.submit_tracked(key, !head && !local_only && !cfg!(feature = "smoke"), request,
                     move |result| resp.respond(art_response(result, head)));
                 return;
             }
@@ -489,12 +493,14 @@ fn main() {
     #[cfg(not(feature = "smoke"))]
     let builder = builder.invoke_handler(tauri::generate_handler![
         action,
+        artwork_status,
         quit_for_update,
         appearance_config
     ]);
     #[cfg(feature = "smoke")]
     let builder = builder.invoke_handler(tauri::generate_handler![
         action,
+        artwork_status,
         finish_test,
         quit_for_update,
         appearance_config
@@ -502,6 +508,10 @@ fn main() {
     builder
         .run(tauri::generate_context!())
         .expect("无法启动 MyMoment");
+}
+#[tauri::command]
+fn artwork_status(state: tauri::State<'_, Arc<StatusLedger>>, requests: Vec<RequestKey>) -> Vec<Snapshot> {
+    state.snapshots(&requests)
 }
 #[tauri::command]
 fn quit_for_update(app: tauri::AppHandle) {

@@ -143,7 +143,8 @@ export function Face({ game, src, fallback }: { game: Game; src?: string; fallba
   const active = src && !broken?.has(src) ? src
     : fallback && !broken?.has(fallback) ? fallback : undefined;
   return (
-    <span className="face" aria-hidden="true">
+    <span className="face" aria-hidden="true"
+      data-artwork-state={active ? (active === loaded ? "ready" : "pending") : src ? "failed" : undefined}>
       {(!active || active !== loaded) && <Glyph game={game} />}
       {active && (
         <Art src={active} pending={loaded !== active} onLoad={() => setLoaded(active)}
