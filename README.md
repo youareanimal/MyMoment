@@ -10,13 +10,13 @@
 
 把英雄联盟与无畏契约的本地录像，收进一个地方。
 
-[![Platform: Windows x64](https://img.shields.io/badge/Platform-Windows%20x64-0078D4?style=flat-square&logo=windows11&logoColor=white)](https://github.com/youareanimal/MyMoment-source)
+[![Platform: Windows x64](https://img.shields.io/badge/Platform-Windows%20x64-0078D4?style=flat-square&logo=windows11&logoColor=white)](https://github.com/youareanimal/MyMoment)
 [![Tauri 2](https://img.shields.io/badge/Tauri-2-24C8DB?style=flat-square&logo=tauri&logoColor=white)](https://tauri.app/)
 [![React 19](https://img.shields.io/badge/React-19-149ECA?style=flat-square&logo=react&logoColor=white)](https://react.dev/)
 [![Rust](https://img.shields.io/badge/Rust-stable-000000?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
-[![Version](https://img.shields.io/badge/version-0.2.7-2ea44f?style=flat-square)](https://github.com/youareanimal/MyMoment-source)
+[![Release: Preview](https://img.shields.io/badge/Release-Preview-2ea44f?style=flat-square)](https://github.com/youareanimal/MyMoment/releases)
 
-[源码仓库](https://github.com/youareanimal/MyMoment-source) · [问题反馈](https://github.com/youareanimal/MyMoment-source/issues)
+[下载 Windows Preview](https://github.com/youareanimal/MyMoment/releases) · [源码仓库](https://github.com/youareanimal/MyMoment) · [问题反馈](https://github.com/youareanimal/MyMoment/issues)
 
 </div>
 
@@ -25,7 +25,9 @@
 #### TOC
 
 - [👋🏻 项目简介](#intro)
+- [📥 下载与升级](#download)
 - [✨ 特性一览](#features)
+- [🖼 外观与游戏素材](#appearance)
 - [🚀 从源码构建](#build)
 - [🔄 运行与数据流](#flow)
 - [⌨️ 命令行](#cli)
@@ -46,9 +48,18 @@ MyMoment 是一个 **Windows x64 国服录像库**。它只读取英雄联盟和
 - 昵称可从能核实的本地录像记录补齐，手动别名仍优先。
 - 两款游戏原生录制目录中的新长录像会延迟收录；已确认临时消失的未整理条目不会堆进离线列表，程序不删除原片。
 - 手动添加历史目录的入口在「设置中心 → 录像目录 → 添加目录」。
-- Public Release builds bundle only the software logo and the two built-in abstract wallpapers. All LoL/VAL game artwork (icons, badges, maps, portraits, posters and Center IMG) is fetched on demand through the native cache; no recordings, private caches or game-art directories are embedded.
-- 「设置中心 → 在线升级」可检查本仓库 GitHub Release 的最新版本；下载后先校验 SHA-256，再解压并重启完成安装。
-- 每次合并到 main 会自动构建，并以 `v<版本>.<run_number>` 的 tag 新建 GitHub Release。
+
+[![][back-to-top]](#readme-top)
+
+<a id="download"></a>
+
+## 📥 下载与升级
+
+1. 打开 [GitHub Releases](https://github.com/youareanimal/MyMoment/releases)，下载所需版本的 `MyMoment-*-win64-portable.zip`。Windows 便携包以 **Preview（预览版）**发布，不是正式版。不要下载自动生成的 Source code 压缩包。
+2. 解压整个 ZIP，再运行其中的 `MyMoment.exe`；无需安装。Release 同时提供 `.sha256` 校验文件。
+3. 升级时先退出旧版，再解压新版运行。录像和位于 `%LOCALAPPDATA%\MyMoment` 的本地索引不会被便携包覆盖。现有「在线升级」只检查非预览版，无法发现这些 Preview，请手动下载。
+
+`main` 的发布由 GitHub Actions 构建，标签格式为 `v<版本>.<run_number>`。
 
 [![][back-to-top]](#readme-top)
 
@@ -64,6 +75,20 @@ MyMoment 是一个 **Windows x64 国服录像库**。它只读取英雄联盟和
 | **🪟 打开位置**<br>在 Windows 允许时激活对应资源管理器窗口。                                  | **👤 账号与别名**<br>找不到归属的录像在对应游戏的「未识别账号」分组；账号别名可手动设置，不查询游戏昵称或大区。 |
 | **🖼 封面缩略图**<br>安装 FFmpeg 后，无封面视频自动截取第一帧作为封面。                        | **🧹 异常对局**<br>无法识别英雄名、靶场、自定义游戏及对局信息不完整的录像归入异常文件，不再从列表隐藏。         |
 | **🏷 本地管理**<br>收藏、标签、分类、隐藏状态只保存在本地索引。                                | **📦 整目录迁移**<br>可回迁的 NTFS 目录联接，详见下文。                                                         |
+
+[![][back-to-top]](#readme-top)
+
+<a id="appearance"></a>
+
+## 🖼 外观与游戏素材
+
+在「设置中心 → 外观配置」可按游戏调整背景图、颜色、遮罩与英雄海报；地图、文字、面板模糊和条目布局两款共用。背景图可以选内置图、无背景图或本地图片；无畏契约也保留原默认和原版内置背景图。
+
+可以导入外观 JSON（包括程序同目录的 `MyMoment-appearance.json`）。自定义图片和外观偏好只保存在本机，不进入发行包。
+
+- **随包素材**：软件图标和内置背景图（英雄联盟 1 张、无畏契约 3 张）。不打包游戏标志、角色头像、皮肤海报或地图图标。
+- **联网与缓存**：需要素材时先查本地缓存，未命中再后台请求 Riot 官方站点或 CommunityDragon 等公开素材源。英雄联盟和无畏契约各有 512 MiB 素材缓存。可在「设置中心 → 游戏素材」选择仅使用本地素材和缓存；断网仍可播放本地录像，尚未缓存的游戏素材可能不显示。
+- **英雄联盟居中海报**：有皮肤时先用该皮肤的 Center IMG；若是炫彩，先在 CommunityDragon 英雄数据里匹配到父皮肤，再用父皮肤的 Center IMG。皮肤海报不可用时依次回退到默认英雄 Center IMG、英雄头像。没有皮肤时从默认英雄 Center IMG 起步。无畏契约不走这条回退链。
 
 [![][back-to-top]](#readme-top)
 
@@ -136,7 +161,7 @@ cargo build --locked --release --no-default-features --bin moment-scan
 - 不修改官方配置，不安装驱动，不打开游戏进程，不提供局域网服务。程序只操作自身数据和用户明确选择的视频文件。导出与归档仅创建副本，拒绝覆盖已存在的目标。回收站操作限定单个已登记文件，要求界面和系统再次确认，部分受保护目录只允许隐藏索引。
 - 配置功能按每个版本和字段单独评估。必须先证明独立录制用户配置归属、字段含义与可写性，再验证退出时备份、读取生效和还原。当前两个适配器均不暴露写入操作。
 - 设置中心仅在打开时按需读取 iCreate 的专用录制日志与 ACLOS 的 highlight 日志，主库已确认的最近账号可用于读取相应 iCreate 日志。仅在内存中提取录制字段。日志记录时间可能落后于当前设置。
-- 在线升级只访问本仓库 GitHub Release 的下载地址。升级包必须通过 SHA-256 校验才会解压；安装脚本在本进程退出后覆盖当前目录并启动新版本。
+- Windows Preview 的下载和手动升级请参阅 [下载与升级](#download)。
 
 [![][back-to-top]](#readme-top)
 
@@ -177,7 +202,7 @@ MyMoment 是独立的本地录像管理工具，与腾讯、Riot Games、WeGame�
 
 ## 🤝 参与贡献
 
-无论使用反馈、Bug 还是新想法，都欢迎到 [GitHub Issues](https://github.com/youareanimal/MyMoment-source/issues) 提出。提交前请确认构建与测试通过。
+无论使用反馈、Bug 还是新想法，都欢迎到 [GitHub Issues](https://github.com/youareanimal/MyMoment/issues) 提出。提交前请确认构建与测试通过。
 
 ---
 
@@ -186,11 +211,3 @@ MyMoment 是独立的本地录像管理工具，与腾讯、Riot Games、WeGame�
 </p>
 
 [back-to-top]: https://img.shields.io/badge/-BACK_TO_TOP-151515?style=flat-square
-
-### 外观与配置
-
-在「设置中心 → 外观配置」可分别调整英雄联盟和无畏契约的底图、颜色、左侧栏/顶部栏/工作区遮罩、面板底色不透明度、字体及卡片间距。字体预设使用系统已有字体，不安装或下载字体。
-
-这里可导入浏览器外观编辑器导出的 JSON，也支持导入同目录的 \`MyMoment-appearance.json\`。自定义图片及两款游戏的偏好仅保存在本机，不进入发行包。若导入引用旧版 A/B/C 地图预设的配置，程序改用本版内置底图并提示；在配置中直接保存的本地图不受影响。
-
-公开便携版不会自带游戏头像、原画和地图图。显示录像时会在后台按需从 Riot 的公开素材源补图，并保存在本地缓存；不需要手动下载，断网不影响录像播放。可在「设置中心 → 游戏素材」启用仅本地模式。
