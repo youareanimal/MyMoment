@@ -165,9 +165,13 @@ export function Logo() {
 
 export function Glyph({ game }: { game: Game }) {
   const [brokenFor, setBrokenFor] = useState<Game>();
+  // Public releases do not bundle game logos. Use an explicit text mark there
+  // instead of emitting a broken /game-art URL; the local preview keeps the
+  // existing verified artwork for visual review.
+  const textMark = import.meta.env.MODE === "public-release" || !hasLocalArtwork || brokenFor === game;
   return (
     <span className={"glyph " + game} role="img" aria-label={games[game]}>
-      {!hasLocalArtwork || brokenFor === game ? (
+      {textMark ? (
         <span className="gameStamp" aria-hidden="true">
           {game === "lol" ? "L" : "V"}
         </span>
