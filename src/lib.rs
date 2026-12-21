@@ -1,6 +1,7 @@
 //! Only this application's SQLite index is writable by the scanner.
 mod aclos;
 pub mod artwork;
+pub mod artwork_status;
 mod discover;
 mod icreate;
 mod lol_skins;

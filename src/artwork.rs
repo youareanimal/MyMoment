@@ -1,6 +1,7 @@
 //! Cache only predefined public artwork keys, independently of recordings and accounts.
 pub mod queue;
 
+use crate::artwork_status::{failure_reason, Fault, Phase, Reason};
 use anyhow::{ensure, Context, Result};
 use flate2::read::DeflateDecoder;
 use serde::Deserialize;
@@ -301,8 +302,8 @@ fn write_image(path: &Path, bytes: &[u8], cache_root: &Path) -> Result<()> {
 
 #[derive(Default)]
 struct RetryState {
-    cooldown: Option<Instant>,
-    deferred: HashMap<String, Instant>,
+    cooldown: Option<(Instant, Reason)>,
+    deferred: HashMap<String, (Instant, Reason)>,
 }
 
 #[derive(Default)]
@@ -386,6 +387,16 @@ fn first_available<T>(
     }
 }
 
+// 404s or decode errors for a manifest are not evidence that an artwork file
+// itself is absent. Keep the actual network causes and original typed payload.
+fn metadata_fault(error: anyhow::Error, scope: Reason) -> anyhow::Error {
+    let reason = match failure_reason(&error, scope) {
+        cause @ (Reason::Dns | Reason::Timeout | Reason::Network | Reason::Forbidden) => cause,
+        _ => scope,
+    };
+    error.context(Fault(reason))
+}
+
 fn best_effort<T>(value: Result<Option<T>>, uncertain: &mut Option<anyhow::Error>) -> Option<T> {
     match value {
         Ok(value) => value,
@@ -393,6 +404,20 @@ fn best_effort<T>(value: Result<Option<T>>, uncertain: &mut Option<anyhow::Error
             *uncertain = Some(err);
             None
         }
+    }
+}
+
+// A forbidden response used to be treated like a missing image. Preserve its
+// reason without skipping the previously supported next artwork provider.
+fn continue_after_forbidden<T>(
+    value: Result<Option<T>>, uncertain: &mut Option<anyhow::Error>,
+) -> Result<Option<T>> {
+    match value {
+        Err(error) if failure_reason(&error, Reason::Unavailable) == Reason::Forbidden => {
+            *uncertain = Some(error);
+            Ok(None)
+        }
+        value => value,
     }
 }
 
@@ -447,57 +472,107 @@ impl ArtworkCache {
     }
 
     pub fn get(&self, key: &str, online: bool) -> Option<Vec<u8>> {
-        self.get_with(key, online, |key| self.download(key))
+        self.get_reported(key, online, &|_, _| {})
     }
 
+    fn get_reported(&self, key: &str, online: bool, report: &dyn Fn(Phase, Option<Reason>)) -> Option<Vec<u8>> {
+        self.get_inner(key, online, |key| self.download(key, report), report)
+    }
+
+    #[cfg(test)]
     fn get_with(
         &self,
         key: &str,
         online: bool,
         fetch: impl FnOnce(&str) -> Result<Option<Vec<u8>>>,
     ) -> Option<Vec<u8>> {
+        self.get_inner(key, online, fetch, &|_, _| {})
+    }
+
+    fn get_inner(
+        &self,
+        key: &str,
+        online: bool,
+        fetch: impl FnOnce(&str) -> Result<Option<Vec<u8>>>,
+        report: &dyn Fn(Phase, Option<Reason>),
+    ) -> Option<Vec<u8>> {
         if !accepted(key) {
+            report(Phase::Failed, Some(Reason::Unavailable));
             return None;
         }
         let (folder, path) = self.cache_path(key);
         if let Some(bytes) = read_cached(&folder, &path) {
+            report(Phase::Ready, None);
             return Some(bytes);
         }
         if !online {
+            report(Phase::Failed, Some(Reason::OfflineCacheMiss));
             return None;
         }
         let provider = if is_val_key(key) { &self.val } else { &self.lol };
         {
             let mut retry = provider.retry.lock().ok()?;
             let now = Instant::now();
-            retry.deferred.retain(|_, until| *until > now);
-            if retry.cooldown.is_some_and(|until| now < until) || retry.deferred.contains_key(key) {
+            retry.deferred.retain(|_, (until, _)| *until > now);
+            if let Some(&(_, cause)) = retry.deferred.get(key) {
+                let phase = if matches!(cause, Reason::NotFound | Reason::Forbidden) {
+                    Phase::Failed
+                } else {
+                    Phase::Retry
+                };
+                report(phase, Some(cause));
+                return None;
+            }
+            if let Some((_, cause)) = retry.cooldown.filter(|(until, _)| now < *until) {
+                report(Phase::Retry, Some(cause));
                 return None;
             }
         }
         // One flight per artwork key is admitted by the queue. No game-wide lock owns I/O.
-        let delay = match fetch(key) {
+        let (delay, reason) = match fetch(key) {
             Ok(Some(bytes)) if bytes.len() <= MAX_IMAGE && image_mime(&bytes).is_some() => {
                 if let Ok(_write) = provider.disk.lock() {
                     let _ = write_image(&path, &bytes, &folder);
                 }
                 provider.retry.lock().ok()?.deferred.remove(key);
+                report(Phase::Ready, None);
                 return Some(bytes);
             }
-            Ok(None) => MISSING,
+            Ok(None) => (MISSING, Reason::NotFound),
             // A bad response body is not evidence that the game CDN is offline.
-            Ok(Some(_)) => RETRY,
-            Err(err) if invalid_payload(&err) => RETRY,
-            Err(_) => {
-                provider.retry.lock().ok()?.cooldown = Some(Instant::now() + RETRY);
+            Ok(Some(_)) => (RETRY, Reason::InvalidImage),
+            Err(error) if invalid_payload(&error) => (RETRY, failure_reason(&error, Reason::InvalidImage)),
+            Err(error) => {
+                let reason = failure_reason(&error, Reason::Unavailable);
+                if reason == Reason::Forbidden {
+                    // 403 used to be handled like a missing public image. Keep
+                    // it scoped to this key even when a later fallback is 404.
+                    provider.retry.lock().ok()?.deferred.insert(key.to_owned(), (Instant::now() + MISSING, reason));
+                    report(Phase::Failed, Some(reason));
+                    return None;
+                }
+                if matches!(reason, Reason::Metadata | Reason::SkinMetadata | Reason::VersionMetadata) {
+                    // Missing/malformed metadata for one source must not make
+                    // unrelated assets look temporarily unavailable.
+                    provider.retry.lock().ok()?.deferred.insert(key.to_owned(), (Instant::now() + RETRY, reason));
+                    report(Phase::Failed, Some(reason));
+                    return None;
+                }
+                provider.retry.lock().ok()?.cooldown = Some((Instant::now() + RETRY, reason));
+                report(Phase::Failed, Some(reason));
                 return None;
             }
         };
-        provider.retry.lock().ok()?.deferred.insert(key.to_owned(), Instant::now() + delay);
+        provider.retry.lock().ok()?.deferred.insert(key.to_owned(), (Instant::now() + delay, reason));
+        report(Phase::Failed, Some(reason));
         None
     }
 
-    fn download(&self, key: &str) -> Result<Option<Vec<u8>>> {
+    fn download(&self, key: &str, report: &dyn Fn(Phase, Option<Reason>)) -> Result<Option<Vec<u8>>> {
+        let fetch_image = |url: &str| {
+            report(Phase::Download, None);
+            self.fetch_image(url)
+        };
         if let Some(entry) = VAL.assets.get(key) {
             let (start, packed, _, _, _) = *entry;
             ensure!((1..=MAX_IMAGE).contains(&packed), "catalog compressed size");
@@ -505,6 +580,7 @@ impl ArtworkCache {
                 .checked_add(packed as u64 - 1)
                 .context("invalid catalog offset")?;
             ensure!(end < VAL.size, "catalog range outside file");
+            report(Phase::Download, None);
             let part = self
                 .client
                 .get(VAL_CATALOG)
@@ -529,9 +605,10 @@ impl ArtworkCache {
         // the official agent page as a bounded fallback so a clean release
         // still shows newer agents (for example Miks, Waylay, and Veto).
         if key == "game-icon-lol" {
-            return self.fetch_image(LOL_GAME_ICON);
+            return fetch_image(LOL_GAME_ICON);
         }
         if let Some(page) = game_icon_page(key) {
+            report(Phase::Metadata, None);
             let mut response = self.client.get(page).call()?;
             if matches!(response.status(), 301 | 302 | 307 | 308) {
                 let location = response
@@ -550,10 +627,11 @@ impl ArtworkCache {
             }
             ensure!(response.status() == 200, "official game page");
             let html = String::from_utf8(capped(response.into_reader(), 8_000_000)?)?;
-            let image = official_val_page_image(&html).context("official game logo missing")?;
-            return self.fetch_image(&image);
+            let image = official_val_page_image(&html).ok_or(Fault(Reason::Metadata))?;
+            return fetch_image(&image);
         }
         if let Some(slug) = val_agent_slug(key) {
+            report(Phase::Metadata, None);
             let page = format!("https://playvalorant.com/en-us/agents/{slug}/");
             let mut response = self.client.get(&page).call()?;
             if matches!(response.status(), 301 | 302 | 307 | 308) {
@@ -568,11 +646,11 @@ impl ArtworkCache {
             }
             ensure!(response.status() == 200, "VALORANT official agent page");
             let html = String::from_utf8(capped(response.into_reader(), 8_000_000)?)?;
-            let image = official_val_page_image(&html)
-                .context("official VALORANT agent image missing")?;
-            return self.fetch_image(&image);
+            let image = official_val_page_image(&html).ok_or(Fault(Reason::Metadata))?;
+            return fetch_image(&image);
         }
         if let Some(slug) = val_map_slug(key) {
+            report(Phase::Metadata, None);
             let page = format!("https://playvalorant.com/en-us/maps/{slug}/");
             let mut response = self.client.get(&page).call()?;
             if matches!(response.status(), 301 | 302 | 307 | 308) {
@@ -587,9 +665,8 @@ impl ArtworkCache {
             }
             ensure!(response.status() == 200, "VALORANT official map page");
             let html = String::from_utf8(capped(response.into_reader(), 8_000_000)?)?;
-            let image = official_val_page_image(&html)
-                .context("official VALORANT map image missing")?;
-            return self.fetch_image(&image);
+            let image = official_val_page_image(&html).ok_or(Fault(Reason::Metadata))?;
+            return fetch_image(&image);
         }
 
         // Centered artwork uses CommunityDragon's parent skin mapping, including chromas.
@@ -614,6 +691,7 @@ impl ArtworkCache {
                     .map(|(id, _)| *id).context("unknown centered champion")?;
                 (code, champion_id, champion_id * 1000)
             };
+            report(Phase::Metadata, None);
             let index = best_effort(self.skin_index(champion_id), &mut uncertain);
             let parent = index.as_deref().and_then(|entry| entry.bases.get(&skin_id)).copied().unwrap_or(skin_id);
             let skin_number = parent - champion_id * 1000;
@@ -622,8 +700,8 @@ impl ArtworkCache {
             let file = format!("{champion}_splash_centered_{skin_number}.jpg");
             let path = parent_path.unwrap_or_else(|| format!("/plugins/rcp-be-lol-game-data/global/default/assets/characters/{champion}/skins/{folder}/images/{file}"));
             let image = first_available(
-                || self.fetch_image(&format!("{CDRAGON_PBE}{path}")),
-                || self.fetch_image(&format!("{CDRAGON}{path}")),
+                || fetch_image(&format!("{CDRAGON_PBE}{path}")),
+                || fetch_image(&format!("{CDRAGON}{path}")),
             )?;
             return finish_lookup(image, uncertain);
         } else if let Some(hero) = key.strip_prefix("lol-splash-") {
@@ -632,9 +710,10 @@ impl ArtworkCache {
                 .find(|(_, code)| code.eq_ignore_ascii_case(hero))
             {
                 let base = champion * 1000;
+                report(Phase::Metadata, None);
                 let index = best_effort(self.skin_index(base), &mut uncertain);
                 if let Some(url) = index.as_deref().and_then(|entry| entry.splash(base)) {
-                    if let Some(bytes) = self.fetch_image(url)? {
+                    if let Some(bytes) = continue_after_forbidden(fetch_image(url), &mut uncertain)? {
                         return Ok(Some(bytes));
                     }
                 }
@@ -645,35 +724,37 @@ impl ArtworkCache {
             let code = CHAMPION_BASES
                 .get(&champion)
                 .context("unknown LoL skin champion")?;
+            report(Phase::Metadata, None);
             let index = best_effort(self.skin_index(champion), &mut uncertain);
             if let Some(url) = index.as_deref().and_then(|entry| entry.splash(skin_id)) {
-                if let Some(bytes) = self.fetch_image(url)? {
+                if let Some(bytes) = continue_after_forbidden(fetch_image(url), &mut uncertain)? {
                     return Ok(Some(bytes));
                 }
             }
             let number = skin_id - champion * 1000;
             let direct = format!("{DDRAGON}/cdn/img/champion/splash/{code}_{number}.jpg");
-            if let Some(bytes) = self.fetch_image(&direct)? {
+            if let Some(bytes) = continue_after_forbidden(fetch_image(&direct), &mut uncertain)? {
                 return Ok(Some(bytes));
             }
             let Some(base) = index.as_deref().and_then(|entry| entry.bases.get(&skin_id)).copied() else {
                 return finish_lookup(None, uncertain);
             };
             if base == skin_id {
-                return Ok(None);
+                return finish_lookup(None, uncertain);
             }
             let number = base - champion * 1000;
             if !(0..1000).contains(&number) {
-                return Ok(None);
+                return finish_lookup(None, uncertain);
             }
             format!("{DDRAGON}/cdn/img/champion/splash/{code}_{number}.jpg")
         } else {
+            report(Phase::Metadata, None);
             let version = self.versions.load((), || {
                 let list = self.client.get(&format!("{DDRAGON}/api/versions.json")).call()?;
                 ensure!(list.status() == 200, "Data Dragon versions response");
                 let versions: Vec<String> = serde_json::from_slice(&capped(list.into_reader(), 64_000)?)?;
                 versions.into_iter().find(|s| version(s)).map(Some).context("invalid Data Dragon version")
-            })?.context("Data Dragon version missing")?;
+            }).map_err(|error| metadata_fault(error, Reason::VersionMetadata))?.ok_or(Fault(Reason::VersionMetadata))?;
             if let Some(hero) = key.strip_prefix("lol-portrait-") {
                 format!("{DDRAGON}/cdn/{version}/img/champion/{hero}.png")
             } else {
@@ -681,13 +762,13 @@ impl ArtworkCache {
                 format!("{DDRAGON}/cdn/{version}/img/map/map{map}.png")
             }
         };
-        finish_lookup(self.fetch_image(&url)?, uncertain)
+        finish_lookup(fetch_image(&url)?, uncertain)
     }
 
     fn public_response(&self, url: &str) -> Result<Option<ureq::Response>> {
         match self.client.get(url).call() {
             Ok(response) if response.status() == 200 => Ok(Some(response)),
-            Err(ureq::Error::Status(403 | 404 | 410, _)) => Ok(None),
+            Err(ureq::Error::Status(404 | 410, _)) => Ok(None),
             Err(error) => Err(error.into()),
             Ok(_) => anyhow::bail!("unexpected public artwork response"),
         }
@@ -706,7 +787,7 @@ impl ArtworkCache {
                 || self.public_response(&format!("{CDRAGON}{path}")),
                 || self.public_response(&format!("{CDRAGON_PBE}{path}")),
             )? else {
-                return Ok(None);
+                return Err(Fault(Reason::SkinMetadata).into());
             };
             let metadata: serde_json::Value = serde_json::from_slice(&capped(response.into_reader(), 1_000_000)?)?;
             let skins = metadata["skins"].as_array().context("missing LoL skins")?;
@@ -734,7 +815,7 @@ impl ArtworkCache {
                 }
             }
             Ok(Some(index))
-        })
+        }).map_err(|error| metadata_fault(error, Reason::SkinMetadata))
     }
 }
 
@@ -940,16 +1021,67 @@ mod tests {
             let home = tempfile::tempdir().unwrap();
             let cache = ArtworkCache::new(home.path());
             let bad_key = "lol-portrait-Syndra";
-            assert!(cache.get_with(bad_key, true, |_| {
+            let state = std::cell::Cell::new(None);
+            let report = |phase, reason| state.set(Some((phase, reason)));
+            assert!(cache.get_inner(bad_key, true, |_| {
                 if capped_body {
                     capped(&b"too large"[..], 2).map(Some)
                 } else {
                     Ok(Some(b"not an image".to_vec()))
                 }
-            }).is_none());
-            assert!(cache.get_with(bad_key, true, |_| panic!("bad image was retried immediately")).is_none());
+            }, &report).is_none());
+            assert_eq!(state.get(), Some((Phase::Failed, Some(Reason::InvalidImage))));
+            assert!(cache.get_inner(bad_key, true, |_| panic!("bad image was retried immediately"), &report).is_none());
+            assert_eq!(state.get(), Some((Phase::Retry, Some(Reason::InvalidImage))));
             assert_eq!(cache.get_with("lol-portrait-Leona", true, |_| Ok(Some(JPEG.to_vec()))).unwrap(), JPEG);
         }
+    }
+
+    #[test]
+    fn manifest_404_is_not_reported_as_a_missing_image() {
+        let response = ureq::Response::new(404, "Not Found", "must never be exposed").unwrap();
+        let error: anyhow::Error = ureq::Error::Status(404, response).into();
+        assert_eq!(failure_reason(&error, Reason::Unavailable), Reason::NotFound);
+        let error = metadata_fault(error, Reason::SkinMetadata);
+        assert_eq!(failure_reason(&error, Reason::Unavailable), Reason::SkinMetadata);
+        let error = metadata_fault(anyhow::anyhow!("bad version metadata"), Reason::VersionMetadata);
+        assert_eq!(failure_reason(&error, Reason::Unavailable), Reason::VersionMetadata);
+    }
+
+    #[test]
+    fn forbidden_pbe_artwork_with_missing_live_fallback_does_not_back_off_another_key() {
+        let home = tempfile::tempdir().unwrap();
+        let cache = ArtworkCache::new(home.path());
+        let blocked = "lol-centered-skin-134006";
+        let next = "lol-portrait-Leona";
+        let state = std::cell::Cell::new(None);
+        let report = |phase, reason| state.set(Some((phase, reason)));
+        assert!(cache.get_inner(blocked, true, |_| first_available(
+            || {
+                let response = ureq::Response::new(403, "Forbidden", "must not be exposed").unwrap();
+                Err(ureq::Error::Status(403, response).into())
+            },
+            || Ok(None), // Data source returned 404, which fetch_image represents as None.
+        ), &report).is_none());
+        assert_eq!(state.get(), Some((Phase::Failed, Some(Reason::Forbidden))));
+        assert!(cache.get_inner(blocked, true, |_| panic!("403 was not cached per-key"), &report).is_none());
+        assert_eq!(state.get(), Some((Phase::Failed, Some(Reason::Forbidden))));
+        assert_eq!(cache.get_inner(next, true, |_| Ok(Some(JPEG.to_vec())), &report).unwrap(), JPEG);
+        assert_eq!(state.get(), Some((Phase::Ready, None)));
+    }
+
+    #[test]
+    fn a_forbidden_legacy_source_does_not_skip_a_working_later_provider() {
+        let forbidden = || {
+            let response = ureq::Response::new(403, "Forbidden", "never expose body").unwrap();
+            ureq::Error::Status(403, response).into()
+        };
+        let mut previous = None;
+        assert!(continue_after_forbidden::<Vec<u8>>(Err(forbidden()), &mut previous).unwrap().is_none());
+        assert_eq!(finish_lookup(Some(JPEG), previous).unwrap().unwrap(), JPEG);
+        let mut previous = None;
+        assert!(continue_after_forbidden::<Vec<u8>>(Err(forbidden()), &mut previous).unwrap().is_none());
+        assert_eq!(failure_reason(&finish_lookup::<&[u8]>(None, previous).unwrap_err(), Reason::Unavailable), Reason::Forbidden);
     }
 
     #[test]
