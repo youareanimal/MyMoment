@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { artKey, artworkUrl, lolMapId, lolPortraitCode, uniqueArtAliases } from "../ui/online-art.ts";
+import { verifiedValMapKey } from "../ui/val-map-art.ts";
 import { artworkCandidates, artworkHint, artworkPresentation, artworkRequest, artworkRequestId, parseArtworkStatus } from "../ui/artwork-status.ts";
 const metadata = (name) => JSON.parse(readFileSync(new URL("../ui/" + name, import.meta.url)));
 
@@ -83,6 +85,76 @@ test("VAL official catalog aliases select distinct files and keep unknown assets
     assert.ok(offset > 0 && packed > 0 && plain > 0 && offset + packed <= index.size);
     assert.ok(packed <= 12_000_000 && plain <= 12_000_000 && [0, 8].includes(method));
     assert.match(hash, /^[a-f0-9]{64}$/);
+  }
+});
+
+test("VAL map fixtures use one verified native key across recording IDs and languages", () => {
+  const cases = [
+    ["224B0A95-48B9-F703-1BD8-67ACA101A61F", "幽邃地窟", "深窟幽境", "Abyss",
+      "Infinity", "/Game/Maps/Infinity/Infinity", "ShooterGame/Content/Maps/Infinity/Infinity_PrimaryAsset"],
+    ["756DA597-416B-C0F2-F47B-AFBDF28670BC", "天枢云阙", "頂峰亭閣", "Summit",
+      "Plummet", "/Game/Maps/Plummet/Plummet", "ShooterGame/Content/Maps/Plummet/Plummet_PrimaryAsset"],
+    ["92584FBE-486A-B1B2-9FAA-39B0F486B498", "日落之城", "Sunset",
+      "Juliett", "/Game/Maps/Juliett/Juliett"],
+    ["D6336A5A-428F-C591-98DB-C8A291159134", "乱次元", "Glitch",
+      "HURM_HighTide", "/Game/Maps/HURM/HURM_HighTide/HURM_HighTide"],
+    ["A9009649-421F-D5D5-F80C-0CBE02C125BB", "斗牛 1", "Skirmish A", "/Game/Maps/Duel/Duel_1/Skirmish_A"],
+    ["DD3A1CD9-41B1-50EA-3BD6-A7BB3C5978BD", "异变轮战", "Gauntlet", "/Game/Maps/AbilityDraft/AbilityDraft"],
+    ["EE613EE9-28B7-4BEB-9666-08DB13BB2244", "靶场", "The Range", "/Game/Maps/Poveglia/Range"],
+    ["5914D1E0-40C4-CFDD-6B88-EBA06347686C", "RangeV2", "/Game/Maps/PovegliaV2/RangeV2"],
+  ];
+  for (const [id, ...names] of cases) {
+    for (const name of [...names, id, id.toLowerCase()]) {
+      assert.equal(verifiedValMapKey(" " + name + " "), "val-map-" + id, name);
+    }
+  }
+  const manifest = metadata("valorant-map-online.json");
+  assert.equal(Object.keys(manifest.maps).length, 27);
+  assert.equal(Object.keys(manifest.images).length, 22);
+  for (const [key, {asset, aliases}] of Object.entries(manifest.maps)) {
+    assert.ok(manifest.images[asset], key);
+    assert.ok(artworkUrl(key, 0, false), key);
+    for (const name of aliases) assert.equal(verifiedValMapKey(name), key, name);
+  }
+  for (const map of ["测试地图", "附近有条深渊", "Abyss extra", "https://x.invalid/Abyss"])
+    assert.equal(verifiedValMapKey(map), undefined);
+});
+
+test("the public desktop recording banner requests map art through the native cache", async () => {
+  const { createServer } = await import("vite");
+  const server = await createServer({
+    configFile: false,
+    root: fileURLToPath(new URL("..", import.meta.url)),
+    mode: "public-release",
+    optimizeDeps: { noDiscovery: true },
+    appType: "custom",
+    server: { middlewareMode: true, hmr: false, watch: null },
+  });
+  const previousWindow = globalThis.window;
+  globalThis.window = { __TAURI_INTERNALS__: {}, addEventListener() {}, location: { origin: "http://moment.localhost" } };
+  try {
+    const { matchBannerArtwork, setLocalOnlyArtwork } = await server.ssrLoadModule("/ui/game-art.ts");
+    const banner = (map) => matchBannerArtwork("val", "捷风", map, "Jett");
+    for (const [fixtures, id] of [
+      [["幽邃地窟", "Abyss", "/Game/Maps/Infinity/Infinity", "224b0a95-48b9-f703-1bd8-67aca101a61f"], "224B0A95-48B9-F703-1BD8-67ACA101A61F"],
+      [["天枢云阙", "Summit", "/Game/Maps/Plummet/Plummet", "756da597-416b-c0f2-f47b-afbdf28670bc"], "756DA597-416B-C0F2-F47B-AFBDF28670BC"],
+    ]) {
+      for (const value of fixtures) {
+        const art = banner(value);
+        assert.equal(art.backdrop, "http://moment.localhost/art/val-map-" + id + "?v=0", value);
+        assert.match(art.portrait, /\/art\/val-portrait-ADD6443A-/);
+      }
+    }
+    assert.match(banner("亚海悬城").backdrop, /\/art\/val-map-7EAECC1B-/);
+    assert.equal(banner("未来地图 ABC").backdrop, undefined);
+    assert.equal(banner("future-map").backdrop, "http://moment.localhost/art/val-map-page-future-map?v=0");
+    assert.match(matchBannerArtwork("lol", "暗黑元首", "召唤师峡谷", "Syndra").backdrop, /\/art\/lol-map-11/);
+    setLocalOnlyArtwork(true);
+    assert.match(banner("天枢云阙").backdrop, /\?v=1&local=1$/);
+  } finally {
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
+    await server.close();
   }
 });
 
