@@ -1,4 +1,6 @@
 import { createRoot } from "react-dom/client";
+import { AppContextMenu, type ContextAction } from "./context-menu";
+import { canPlayRecording, recordingActions, type RecordingAction } from "./context-menu-model";
 import { RecordingUsage } from "./recording-usage";
 import { SidebarRail, SidebarCollapseToggle } from "./sidebar-rail";
 import { FloatingPlayerWindow } from "./floating-player";
@@ -462,7 +464,7 @@ function MatchSection({
       data-inline-map={inlineMapBadge ? "" : undefined}
       data-expanded={showClips}
     >
-      <div className="stripe" style={artStyle}
+      <div className="stripe" data-mm-context="match" data-context-id={items[0].id} style={artStyle}
         onPointerEnter={trackMatchSpotlight} onPointerMove={event => {
           trackMatchSpotlight(event);
           artworkHintControl.current?.pointer(event.currentTarget, event.clientX, event.clientY, event.pointerType);
@@ -578,6 +580,7 @@ function MatchSection({
           <button
             type="button"
             className="matchExpand"
+            data-mm-context="match" data-context-id={items[0].id}
             aria-label={
               (showClips ? "收起录像" : "展开录像") +
               " · " +
@@ -869,6 +872,7 @@ function App() {
     [selection, setSelection] = useState<number[]>([]),
     [batch, setBatch] = useState(false),
     [limit, setLimit] = useState(48);
+  const [contextManagedId, setContextManagedId] = useState<number>();
   const [firstPaint, setFirstPaint] = useState<{ rows: number }>();
   const [visibleLimit, setVisibleLimit] = useState(32);
   const working = useRef(false),
@@ -1338,6 +1342,7 @@ function App() {
     setVisibleLimit(32);
   }, [page, game, search, filters]);
   const open = (name: string) => {
+    setContextManagedId(undefined);
     setDialog(name);
     setVal("");
   };
@@ -1372,6 +1377,14 @@ function App() {
   ).filter(([key, value]) => key !== "account" && value);
   const fcount = activeFilters.length + Number(Boolean(search.trim()));
   const ids = current ? [current.id] : selection;
+  const contextualManage = contextManagedId !== undefined;
+  const managedClip = contextualManage
+    ? all.find(v => v.id === contextManagedId && !v.hidden)
+    : current;
+  const manageIds = contextualManage ? (managedClip ? [managedClip.id] : []) : ids;
+  useEffect(() => {
+    if (dialog === "manage" && contextualManage && !managedClip) open("");
+  }, [dialog, contextualManage, managedClip]);
   const field = (k: keyof Filters, value: string) => {
     if (k === "account" && page === "all" && game && value) {
       gameAccounts.current[game] = value;
@@ -1407,6 +1420,8 @@ function App() {
         className={"nav " + (active ? "active" : "")}
         aria-current={active ? "page" : undefined}
         aria-label={label}
+        data-mm-context={p.startsWith("c:") ? "category" : undefined}
+        data-context-id={p.startsWith("c:") ? p : undefined}
         title={label}
         onClick={() => go(p)}
         key={p}
@@ -1479,6 +1494,52 @@ function App() {
         trigger.focus({preventScroll: true});
     });
   };
+  const openRecording = (v: Video, trigger: HTMLElement) => {
+    playerTrigger.current = trigger;
+    setView(v.id);
+  };
+  const desktopMenu = !webPreview && "__TAURI_INTERNALS__" in window;
+  const contextActions = (owner: HTMLElement): ContextAction[] => {
+    const kind = owner.dataset.mmContext;
+    const id = owner.dataset.contextId ?? "";
+    if (kind === "category-list") return desktopMenu
+      ? [{ id: "create", label: "新建分类", run: () => open("new") }] : [];
+    if (kind === "category") return page !== id && collections.includes(id.slice(2))
+      ? [{ id: "category", label: "打开分类", run: () => go(id) }] : [];
+    if (kind === "clip") {
+      const clip = all.find(v => v.id === Number(id));
+      if (!clip) return [];
+      const action: Record<RecordingAction, Omit<ContextAction, "id">> = {
+        play: {label: "播放录像", run: () => openRecording(clip, owner)},
+        show: {label: "打开文件位置", run: () => void run("show", [clip.id])},
+        star: {label: "收藏录像", run: () => void run("star", [clip.id])},
+        unstar: {label: "取消收藏", run: () => void run("unstar", [clip.id])},
+        organize: {label: "管理标签与分类", run: () => {
+          open("manage");
+          setContextManagedId(clip.id);
+        }},
+      };
+      return recordingActions(clip, desktopMenu, batch).map(id => ({id, ...action[id]}));
+    }
+    if (kind === "match") {
+      const first = filtered.find(v => v.id === Number(id));
+      if (!first) return [];
+      const group = matchGroup(first);
+      const clips = filtered.filter(v => matchGroup(v) === group);
+      const actions: ContextAction[] = [];
+      if (compact) actions.push({
+        id: "toggle", label: expandedMatches.has(group) ? "收起录像" : "展开录像",
+        run: () => toggleMatch(group, clips),
+      });
+      const playable = batch ? undefined : clips.find(canPlayRecording);
+      if (playable) actions.push({
+        id: "play", label: clips.length > 1 ? "播放首条可用录像" : "播放录像",
+        run: () => openRecording(playable, owner.matches("button") ? owner : owner.querySelector<HTMLElement>(".matchExpand") ?? owner),
+      });
+      return actions;
+    }
+    return [];
+  };
   const card = (v: Video, grouped = false) => (
     <Card
       key={v.id + "-" + v.mtime}
@@ -1495,8 +1556,7 @@ function App() {
       }
       open={(trigger) => {
         if (page === "hidden") { void run("restore", [v.id]); return; }
-        playerTrigger.current = trigger;
-        setView(v.id);
+        openRecording(v, trigger);
       }}
       star={() => run(v.star ? "unstar" : "star", [v.id])}
     />
@@ -1596,6 +1656,8 @@ function App() {
   );
   return (
     <div className="shell" data-theme={theme}>
+      <AppContextMenu nativeEditing={desktopMenu} resolve={contextActions}
+        scope={JSON.stringify([page, game, dialog, search, filters, filtersOpen, batch])} />
       {appearance.image && <div className="mm-wallpaper" aria-hidden="true"
         style={{ backgroundImage: 'url("' + appearance.image + '")' }} />}
       {posterDock&&page==="all"&&<PosterDock game={game || lastLibraryGame.current} close={()=>setPosterDock(false)} />}
@@ -1611,7 +1673,7 @@ function App() {
           </h4>
           <div className="libraryNav">{nav("all")}</div>
           {["star", "dup", "bad", "offline", "hidden"].map(nav)}
-          <h4 className="mm-sidebar-categories">
+          <h4 className="mm-sidebar-categories" data-mm-context="category-list">
             <span>我的分类</span>
             <button type="button" title="创建分类" aria-label="创建分类" onClick={() => open("new")}>
               <Plus />
@@ -2403,19 +2465,19 @@ function App() {
           </div>
         </Modal>
       )}
-      {dialog === "manage" && (
-        <Modal name={"管理 " + ids.length + " 条录像"} close={() => open("")}>
+      {dialog === "manage" && (!contextualManage || managedClip) && (
+        <Modal name={contextualManage ? "管理标签与分类" : "管理 " + manageIds.length + " 条录像"} close={() => open("")}>
           <div className="manage">
-            {current && (
+            {managedClip && (
               <p>
-                当前分类　{current.collection || "未分类"}　·　
-                {account(current)}
+                当前分类　{managedClip.collection || "未分类"}　·　
+                {account(managedClip)}
               </p>
             )}
-            {current && current.tags.length > 0 && (
+            {managedClip && managedClip.tags.length > 0 && (
               <div className="flex gap-1 flex-wrap">
-                {current.tags.map((t) => (
-                  <Button key={t} onClick={() => run("untag", ids, t)}>
+                {managedClip.tags.map((t) => (
+                  <Button key={t} onClick={() => run("untag", manageIds, t)}>
                     {t}
                     <X />
                   </Button>
@@ -2425,7 +2487,7 @@ function App() {
             <input
               autoFocus
               maxLength={60}
-              placeholder="输入标签、分类名称或账号别名"
+              placeholder={contextualManage ? "输入标签或分类名称" : "输入标签、分类名称或账号别名"}
               list="saved"
               value={val}
               onChange={(e) => setVal(e.target.value)}
@@ -2441,7 +2503,7 @@ function App() {
               <Button
                 disabled={!val.trim()}
                 onClick={() => {
-                  run("tag", ids, val);
+                  run("tag", manageIds, val);
                   open("");
                 }}
               >
@@ -2450,14 +2512,14 @@ function App() {
               </Button>
               <Button
                 onClick={() => {
-                  run("collection", ids, val);
+                  run("collection", manageIds, val);
                   open("");
                 }}
               >
                 <Folder />
                 {val.trim() ? "设为分类" : "移出分类"}
               </Button>
-              {current?.account && (
+              {!contextualManage && current?.account && (
                 <Button
                   onClick={() => {
                     run("alias", ids, val);
@@ -2468,6 +2530,7 @@ function App() {
                 </Button>
               )}
             </div>
+            {!contextualManage && <>
             <hr />
             <Button
               onClick={() => {
@@ -2525,6 +2588,7 @@ function App() {
                 删除录像
               </Button>
             )}
+            </>}
           </div>
         </Modal>
       )}
