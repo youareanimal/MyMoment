@@ -87,7 +87,7 @@ export function centeredHero(items:readonly Video[], code?:string,skipSkin=false
   // Synthetic preview-only labels are never used on actual recordings.
   if(file==="134000"&&!skipSkin&&!actual&&typeof window!=="undefined"&&"__mymomentPreview" in window&&
      isFixtureMatch(items)&&items.every(v=>v.previewSkinNum===6)) {
-    return focal("134006","��֮�ػ��� ������",undefined,code);
+    return focal("134006","星之守护者 辛德拉",undefined,code);
   }
   return focal(file,undefined,undefined,code);
 }
@@ -104,5 +104,4 @@ export function centerPath(p:CenteredArt, epoch=0, localOnly=false) {
   }
   return "/game-art/lol/centered/" + p.file + ".jpg";
 }
-
 
