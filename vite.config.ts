@@ -36,7 +36,7 @@ export default defineConfig(({ mode }) => ({
     previewLibrary(),
     ...(mode === "public-release" ? [publicReleaseArtwork()] : []),
   ],
-  // Release builds emit only the three explicit files above. Every game asset
+  // Release builds emit only the explicit files above. Every game asset
   // is fetched through the native artwork cache instead of being bundled.
   publicDir: mode === "public-release" ? false : "public",
   clearScreen: false,
