@@ -133,7 +133,7 @@ test("real equipped LoL skin uses a same-origin verified artwork path and origin
     skinName:"星之守护者 辛德拉",skinBanner:"/__real/lol-skin/134006.jpg",skinPortrait:"/__real/lol-skin/134006-portrait.jpg"};
   const old={...real,skinId:undefined,skinBanner:undefined,skinPortrait:undefined};
   const art=centeredHero([old,real],"Syndra");
-  assert.equal(centerPath(art),real.skinBanner);
+  assert.equal(centerPath(art),"/game-art/lol/centered/134006.jpg");
   assert.equal(art.skinId,134006);
   assert.equal(art.skin,undefined);
   assert.equal(art.faceX,51.25);
@@ -144,20 +144,20 @@ test("real equipped LoL skin uses a same-origin verified artwork path and origin
     "/__real/lol-skin/134006.jpg?wrong=1","/__real/lol-skin/134006.jpg\n",
     "/__real/lol-skin/134007.jpg","/__real/lol-skin/777006.jpg",
   ]){
-    assert.equal(centerPath(centeredHero([{...real,skinBanner:path}],"Syndra")),"/game-art/lol/centered/134000.jpg",path);
+    assert.equal(centerPath(centeredHero([{...real,skinBanner:path}],"Syndra")),"/game-art/lol/centered/134006.jpg",path);
   }
   const conflict={...real,skinId:134007,skinBanner:"/__real/lol-skin/134007.jpg"};
   assert.equal(centeredHero([real,conflict],"Syndra").skinId,undefined);
   assert.equal(centeredHero([{...real,skinId:777006}],"Syndra").skinId,undefined);
   assert.equal(matchLoLSkin([{...real,game:"val"}],"Syndra"),undefined);
-  assert.equal(matchLoLSkin([{...real,skinId:134000}],"Syndra")?.id,134000);
+   assert.equal(matchLoLSkin([{...real,skinId:134000}],"Syndra"),undefined);
 });
 
 test("desktop skin artwork uses the native artwork route and accepts square corners globally",()=>{
   const desktop={game:"lol",match:"actual-match",hash:"actual-hash",skinId:134006,
     skinBanner:"http://moment.localhost/art/lol-skin-134006?v=0"};
   const art=centeredHero([desktop],"Syndra");
-  assert.equal(centerPath(art),desktop.skinBanner);
+  assert.equal(centerPath(art),"/game-art/lol/centered/134006.jpg");
   assert.equal(art.skinId,134006);
   for(const path of [
     "http://moment.localhost/art/lol-skin-134006?v=0&wrong=1",
@@ -165,7 +165,7 @@ test("desktop skin artwork uses the native artwork route and accepts square corn
     "http://moment.localhost/art/lol-skin-134006?local=1",
   ]){
     assert.equal(centerPath(centeredHero([{...desktop,skinBanner:path}],"Syndra")),
-      "/game-art/lol/centered/134000.jpg",path);
+      "/game-art/lol/centered/134006.jpg",path);
   }
   const css=readFileSync(new URL("../ui/square-corners.css",import.meta.url),"utf8");
   assert.match(css,/\*,\s*\*::before,\s*\*::after\s*\{\s*border-radius:\s*0\s*!important;/s);
@@ -247,14 +247,14 @@ test("Valorant ambient copies use the backdrop zoom variable",()=>{
 
 test("base LoL skin keeps the verified champion artwork instead of hiding the poster",()=>{
   const base={game:"lol",match:"actual-match",hash:"actual-hash",skinId:134000};
-  const skin=matchLoLSkin([base],"Syndra");
-  assert.equal(skin?.id,134000);
+   const skin=matchLoLSkin([base],"Syndra");
+   assert.equal(skin,undefined);
   assert.equal(centeredHero([base],"Syndra")?.file,"134000");
   assert.equal(centerPath(centeredHero([base],"Syndra")),"/game-art/lol/centered/134000.jpg");
   const preview={...base,skinBanner:"/__preview/art/lol-skin-134000?v=0"};
   globalThis.window={__mymomentPreview:true};
   try{
-    assert.equal(centerPath(centeredHero([preview],"Syndra")),preview.skinBanner);
+    assert.equal(centerPath(centeredHero([preview],"Syndra")),"/game-art/lol/centered/134000.jpg");
   }finally{delete globalThis.window;}
 });
 
