@@ -4,6 +4,7 @@ import type { Game } from "./model";
 import lolIndex from "./lol-art.json";
 import valIndex from "./val-art.json";
 import { aliases as catalogAliases } from "./valorant-online.json";
+import { portraits as communityPortraits } from "./valorant-communitydragon.json";
 import { artKey as keyFor, artworkUrl, uniqueArtAliases, lolMapId, lolPortraitCode } from "./online-art";
 
 type Index = {
@@ -148,7 +149,11 @@ const valLookup = (local: Record<string, string>, catalog: Record<string, string
   return (name?: string) => name ? byName.get(keyFor(name)) ?? byLocalPath.get(keyFor(name)) : undefined;
 };
 const valPortrait = valLookup(valIndex.portrait, catalogAliases.portrait, "agent");
-const valSplash = valLookup(valIndex.portrait, catalogAliases.splash, "agent");
+const valCommunitySplashAliases = Object.fromEntries(Object.entries(communityPortraits).flatMap(([slug, [id]]) => {
+  const key = "val-splash-" + id;
+  return [[slug, key], [id, key]];
+}));
+const valSplash = valLookup(valIndex.portrait, { ...valCommunitySplashAliases, ...catalogAliases.splash }, "agent");
 const valMap = valLookup(valIndex.backdrop, catalogAliases.map, "map");
 const valAgentFallback = (value?: string) => {
   const slug = value?.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
@@ -185,4 +190,3 @@ export function matchBannerArtwork(...args: Parameters<typeof matchArtwork>) {
   const original = /^\/game-art\/val\/match-splash\/(Riot-[a-z0-9-]{1,24}\.webp)$/.exec(result.splash);
   return original ? { ...result, splash: "/__val-portrait/" + original[1] } : result;
 }
-
