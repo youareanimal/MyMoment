@@ -54,11 +54,15 @@ svg {
 }
 .shell > .workspace > header { cursor: default; }
 .windowControls {
-  display: contents;
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  gap: 0;
+  margin-left: auto;
 }
 .shell > .workspace > header .windowControls button {
-  width: 40px;
-  height: 40px;
+  width: 46px;
+  height: 32px;
   align-self: center;
   flex: none;
   margin: 0;
@@ -269,7 +273,7 @@ header {
   display: flex;
   align-items: center;
   gap: 13px;
-  padding: 0 32px;
+  padding: 0 0 0 32px;
   height: 76px;
   border-bottom: 1px solid #23262e;
   flex: none;
@@ -1303,9 +1307,12 @@ footer {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 16px 12px;
   }
-  main,
-  header {
+  main {
     padding-inline: 21px;
+  }
+  header {
+    padding-left: 21px;
+    padding-right: 0;
   }
   .button {
     padding-inline: 10px;
