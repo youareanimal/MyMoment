@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
-import { GripVertical, X } from "lucide-react";
+import { GripVertical, MoveDiagonal2, X } from "lucide-react";
+import { windowSizeAt, type Size } from "./player-window-size";
 import "./floating-player.css";
 
 type Point = { x: number; y: number };
@@ -16,7 +17,26 @@ export function FloatingPlayerWindow({ clip, caption, artwork, close, blocked, c
   const windowEl = useRef<HTMLElement>(null);
   const scrollEl = useRef<HTMLDivElement>(null);
   const position = useRef<Point | null>(null);
-  const drag = useRef<{ id: number; dx: number; dy: number; handle: HTMLDivElement } | null>(null);
+  type Gesture = { id: number; x: number; y: number; rect: DOMRect; handle: HTMLElement; mode: "move" | "resize" };
+  const drag = useRef<Gesture | null>(null);
+  const size = useRef<Size | null>(null);
+  const resize = (request: Size, origin: Point) => {
+    const el = windowEl.current;
+    if (!el) return;
+    const {clientWidth: width, clientHeight: height} = document.documentElement;
+    const fitted = windowSizeAt(request, origin, {width, height});
+    size.current = request;
+    el.style.setProperty("--mm-player-width", fitted.width + "px");
+    el.style.setProperty("--mm-player-height", fitted.height + "px");
+    place(origin);
+  };
+  const finish = (id?: number) => {
+    const d = drag.current;
+    if (!d || (id !== undefined && id !== d.id)) return;
+    drag.current = null;
+    delete d.handle.dataset.dragging;
+    if (d.handle.hasPointerCapture(d.id)) d.handle.releasePointerCapture(d.id);
+  };
   const place = (requested: Point | null = position.current) => {
     const el = windowEl.current;
     if (!el || !el.offsetWidth) return;
@@ -34,21 +54,27 @@ export function FloatingPlayerWindow({ clip, caption, artwork, close, blocked, c
     const el = windowEl.current;
     if (!el) return;
     const clamp = () => place();
+    const viewportChanged = () => {
+      finish();
+      // After the host shrinks, fit within the entire viewport before clamping position.
+      if (size.current) {
+        const fitted = windowSizeAt(size.current, {x:0,y:0}, {
+          width: document.documentElement.clientWidth, height: document.documentElement.clientHeight});
+        el.style.setProperty("--mm-player-width", fitted.width + "px");
+        el.style.setProperty("--mm-player-height", fitted.height + "px");
+      }
+      clamp();
+    };
     clamp();
     const observer = new ResizeObserver(clamp);
     observer.observe(el);
-    const finish = (id?: number) => {
-      const d = drag.current;
-      if (!d || (id !== undefined && id !== d.id)) return;
-      drag.current = null;
-      delete d.handle.dataset.dragging;
-      if (d.handle.hasPointerCapture(d.id)) d.handle.releasePointerCapture(d.id);
-    };
     const move = (e: globalThis.PointerEvent) => {
       const d = drag.current;
       if (!d || d.id !== e.pointerId) return;
       if (e.buttons === 0 && e.pointerType === "mouse") { finish(d.id); return; }
-      place({x: e.clientX - d.dx, y: e.clientY - d.dy});
+      const dx = e.clientX - d.x, dy = e.clientY - d.y;
+      if (d.mode === "move") place({x: d.rect.left + dx, y: d.rect.top + dy});
+      else resize({width:d.rect.width + dx, height:d.rect.height + dy}, {x:d.rect.left, y:d.rect.top});
     };
     const end = (e: globalThis.PointerEvent) => finish(e.pointerId);
     const blur = () => finish();
@@ -58,14 +84,14 @@ export function FloatingPlayerWindow({ clip, caption, artwork, close, blocked, c
     window.addEventListener("pointerup", end, true);
     window.addEventListener("pointercancel", end, true);
     window.addEventListener("blur", blur);
-    window.addEventListener("resize", clamp);
+    window.addEventListener("resize", viewportChanged);
     return () => {
       finish(); observer.disconnect();
       window.removeEventListener("pointermove", move, true);
       window.removeEventListener("pointerup", end, true);
       window.removeEventListener("pointercancel", end, true);
       window.removeEventListener("blur", blur);
-      window.removeEventListener("resize", clamp);
+      window.removeEventListener("resize", viewportChanged);
     };
   }, []);
   useLayoutEffect(() => {
@@ -73,16 +99,18 @@ export function FloatingPlayerWindow({ clip, caption, artwork, close, blocked, c
     windowEl.current?.focus({ preventScroll: true });
   }, [clip]);
 
-  const start = (e: PointerEvent<HTMLDivElement>) => {
-    if (!e.isPrimary || e.button !== 0 || blocked || !windowEl.current) return;
+  useLayoutEffect(() => { if (blocked || concealed) finish(); }, [blocked, concealed]);
+
+  const start = (e: PointerEvent<HTMLElement>, mode: Gesture["mode"]) => {
+    if (!e.isPrimary || e.button !== 0 || drag.current || blocked || concealed || !windowEl.current) return;
     e.preventDefault(); // Avoid native drag/select displacing pointer capture when re-grabbing the title.
     e.currentTarget.focus({preventScroll: true});
     const rect = windowEl.current.getBoundingClientRect();
-    drag.current = { id: e.pointerId, dx: e.clientX - rect.left, dy: e.clientY - rect.top, handle: e.currentTarget };
+    drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, rect, mode, handle: e.currentTarget };
     e.currentTarget.setPointerCapture(e.pointerId);
     e.currentTarget.dataset.dragging = "true";
   };
-  const nudge = (e: KeyboardEvent<HTMLDivElement>) => {
+  const nudge = (e: KeyboardEvent<HTMLElement>, mode: Gesture["mode"]) => {
     if (!windowEl.current) return;
     const dir: Record<string, [number, number]> = {
       ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
@@ -91,7 +119,8 @@ export function FloatingPlayerWindow({ clip, caption, artwork, close, blocked, c
     if (!d || e.altKey || e.metaKey || e.ctrlKey) return;
     e.preventDefault();
     const rect = windowEl.current.getBoundingClientRect(), step = e.shiftKey ? 40 : 12;
-    place({x: rect.left + d[0] * step, y: rect.top + d[1] * step});
+    if (mode === "move") place({x: rect.left + d[0] * step, y: rect.top + d[1] * step});
+    else resize({width:rect.width + d[0] * step, height:rect.height + d[1] * step}, {x:rect.left, y:rect.top});
   };
 
   return (
@@ -104,8 +133,8 @@ export function FloatingPlayerWindow({ clip, caption, artwork, close, blocked, c
       </div>
       <div className="mm-playerTitlebar">
         <div className="mm-playerHandle" tabIndex={0} role="group" aria-label="移动窗口：拖动或使用方向键"
-          title="拖动标题栏移动窗口，也可用方向键微调" onKeyDown={nudge}
-          onDragStart={(e) => e.preventDefault()} onPointerDown={start}>
+          title="拖动标题栏移动窗口，也可用方向键微调" onKeyDown={e => nudge(e, "move")}
+          onDragStart={(e) => e.preventDefault()} onPointerDown={e => start(e, "move")} onLostPointerCapture={e => finish(e.pointerId)}>
           <GripVertical size={17} aria-hidden="true" />
           <div className="mm-playerHeading">
             <h2 id="mm-player-heading">录像预览</h2>
@@ -116,6 +145,14 @@ export function FloatingPlayerWindow({ clip, caption, artwork, close, blocked, c
           title="关闭（Esc）" onClick={close}><X size={18} aria-hidden="true" /></button>
       </div>
       <div className="mm-playerScroll" ref={scrollEl}>{children}</div>
+      <div className="mm-playerResizeBar">
+        <div className="mm-playerResize" role="group" tabIndex={0}
+          aria-label="调整预览窗口大小：拖动右下角或使用方向键" title="拖动右下角调整大小，方向键微调"
+          onPointerDown={e => start(e, "resize")} onLostPointerCapture={e => finish(e.pointerId)}
+          onKeyDown={e => nudge(e, "resize")}>
+          <MoveDiagonal2 size={14} aria-hidden="true" />
+        </div>
+      </div>
     </section>
   );
 }

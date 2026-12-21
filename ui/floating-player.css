@@ -6,10 +6,12 @@
   display: flex;
   flex-direction: column;
   isolation: isolate;
-  width: min(1060px, calc(100vw - 24px));
+  width: var(--mm-player-width, min(1060px, calc(100vw - 24px)));
+  container: player / inline-size;
+  height: var(--mm-player-height, auto);
   max-width: none;
-  max-height: min(800px, calc(100vh - 24px));
-  max-height: min(800px, calc(100dvh - 24px));
+  max-height: var(--mm-player-height, min(800px, calc(100vh - 24px)));
+  max-height: var(--mm-player-height, min(800px, calc(100dvh - 24px)));
   padding: 0;
   overflow: hidden;
   color: var(--ink);
@@ -51,7 +53,8 @@
 .mm-playerWindow .inspectBody { padding-bottom: 18px; }
 @media (max-width: 520px) {
   .shell > .mm-playerWindow.inspector {
-    width: calc(100vw - 12px); max-height: calc(100vh - 12px); max-height: calc(100dvh - 12px); border-radius: 0;
+    width: var(--mm-player-width, calc(100vw - 12px));
+    max-height: var(--mm-player-height, calc(100dvh - 12px));
   }
   .mm-playerHandle { gap: 6px; }
 }
@@ -99,14 +102,14 @@
 }
 .mm-playerWindow .mm-playerMedia { min-width:0; }
 .mm-playerWindow .mm-playerColumns .viewer:not(:fullscreen) {
-  max-height:calc(100dvh - 116px);
+  max-height:max(110px,calc(var(--mm-player-height, 100dvh) - 116px));
 }
 .mm-playerWindow .mm-playerColumns .viewer video {object-fit:contain;}
 .mm-playerWindow .mm-playerColumns > .inspectBody {
   min-width:0;
   margin:0;
   padding:2px 4px 8px 0;
-  max-height:min(704px,calc(100dvh - 114px));
+  max-height:min(704px,calc(var(--mm-player-height, 100dvh) - 114px));
   overflow:auto;
   overscroll-behavior:contain;
   scrollbar-width:thin;
@@ -114,7 +117,7 @@
 .mm-playerWindow .mm-playerColumns .playerMessage {margin:8px 0 0;}
 .mm-playerWindow .mm-playerColumns .selectedActions {flex-wrap:wrap;}
 .mm-playerWindow .mm-playerColumns .clipDetails p {overflow-wrap:anywhere;}
-@media (max-width: 740px) {
+@container player (max-width: 740px) {
   .mm-playerWindow .mm-playerColumns {
     grid-template-columns:minmax(0,1fr);
     gap:12px;
@@ -139,9 +142,18 @@
 .mm-playerWindow .mm-playerClipSummary .clipDetails .titleLine {margin-bottom:6px;}
 .mm-playerWindow .inspectBody > .eventList:first-child {padding-top:2px;}
 .mm-playerWindow .mm-playerHighlights .events {max-height:152px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;}
-@media (min-width:741px) {
-  .mm-playerWindow .mm-playerColumns .viewer:not(:fullscreen) {max-height:max(120px,calc(100dvh - 260px));}
+@container player (min-width:741px) {
+  .mm-playerWindow .mm-playerColumns .viewer:not(:fullscreen) {max-height:max(120px,calc(var(--mm-player-height, 100dvh) - 260px));}
 }
 @media (741px <= width <= 800px) and (height <= 620px) {
-  .mm-playerWindow .mm-playerColumns .viewer:not(:fullscreen) {max-height:max(110px,calc(100dvh - 290px));}
+  .mm-playerWindow .mm-playerColumns .viewer:not(:fullscreen) {max-height:max(110px,calc(var(--mm-player-height, 100dvh) - 290px));}
 }
+.mm-playerResizeBar {
+  flex: none; display: flex; justify-content: flex-end; margin-top: auto;
+}
+.mm-playerResize {
+  display: grid; place-items: center; width: 26px; height: 20px;
+  color: var(--soft); cursor: nwse-resize; touch-action: none; user-select: none;
+}
+.mm-playerResize:is(:hover,:focus-visible,[data-dragging]) {color:var(--ink);}
+.mm-playerResize:focus-visible {outline:2px solid var(--focus); outline-offset:-2px;}
