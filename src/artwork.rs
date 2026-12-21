@@ -304,8 +304,8 @@ impl ArtworkCache {
         if !accepted(key) {
             return None;
         }
-        let val = key.starts_with("val-");
-        let folder = self.root.join(if val { &VAL.version } else { "lol" });
+        let val = key.starts_with("val-") || key == "game-icon-val";
+        let folder = self.root.join(if val { "val" } else { "lol" });
         let path = folder.join(format!("{key}.img"));
         let cached = || {
             crate::safe_directory(&folder)
@@ -774,6 +774,22 @@ mod tests {
                 .unwrap(),
             JPEG
         );
+        let icon_home = tempfile::tempdir().unwrap();
+        let icon_cache = ArtworkCache::new(icon_home.path());
+        assert_eq!(
+            icon_cache
+                .get_with("game-icon-val", true, |_, _| Ok(Some(JPEG.to_vec())))
+                .unwrap(),
+            JPEG
+        );
+        assert!(icon_home
+            .path()
+            .join("artwork-cache/val/game-icon-val.img")
+            .exists());
+        assert!(!icon_home
+            .path()
+            .join("artwork-cache/lol/game-icon-val.img")
+            .exists());
     }
 
     #[test]
