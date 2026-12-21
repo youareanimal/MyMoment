@@ -47,14 +47,3 @@
   .shell .accountMatch[data-game="lol"] .stripe .matchHeroBackdrop .matchHeroAvatar {display:grid;}
 }
 .shell:has(.posterEditingDock) .accountMatch[data-game="lol"] .stripe:has(.matchHeroArt[data-centered]) .statline {cursor:grab;}
-
-
-/* Align champion copy with the row's left padding when the art is a banner.
-   Keep the avatar reservation at narrow widths, plus the other columns. */
-@container lol-match-row (width >= 1050px) {
-  .shell .accountMatch[data-game="lol"] .stripe:has(.matchHeroArt[data-centered]) .statline .heroInfo {
-    position: relative;
-    inset-inline-start: calc(-1 * var(--mmp-frame-w, 240px));
-    text-align: start;
-  }
-}
