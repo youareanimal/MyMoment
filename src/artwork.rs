@@ -89,6 +89,16 @@ fn centered_skin_id(key: &str) -> Option<i64> {
     .then_some(id)
 }
 
+fn val_agent_slug(key: &str) -> Option<&str> {
+    let slug = key.strip_prefix("val-agent-")?;
+    (!slug.is_empty()
+        && slug.len() <= 40
+        && slug.as_bytes().iter().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+        && !slug.starts_with('-')
+        && !slug.ends_with('-'))
+        .then_some(slug)
+}
+
 fn accepted(key: &str) -> bool {
     key.len() < 80
         && (VAL.assets.contains_key(key)
@@ -101,6 +111,7 @@ fn accepted(key: &str) -> bool {
                 .strip_prefix("lol-centered-")
                 .is_some_and(|hero| CHAMPIONS.contains(hero))
             || centered_skin_id(key).is_some()
+            || val_agent_slug(key).is_some()
             || skin_id(key).is_some())
 }
 
@@ -124,6 +135,33 @@ fn capped<R: Read>(input: R, limit: usize) -> Result<Vec<u8>> {
     input.take((limit + 1) as u64).read_to_end(&mut bytes)?;
     ensure!(bytes.len() <= limit, "artwork exceeds size limit");
     Ok(bytes)
+}
+
+fn official_val_agent_image(html: &str) -> Option<String> {
+    for marker in [
+        "property=\"og:image\"",
+        "property='og:image'",
+        "name=\"twitter:image\"",
+        "name='twitter:image'",
+    ] {
+        let Some(start) = html.find(marker) else { continue };
+        let tail = &html[start..html.len().min(start + 4096)];
+        for attribute in ["content=\"", "content='"] {
+            let Some(value_start) = tail.find(attribute) else { continue };
+            let value = &tail[value_start + attribute.len()..];
+            let quote = attribute.as_bytes()[attribute.len() - 1] as char;
+            let Some(end) = value.find(quote) else { continue };
+            let url = value[..end].replace("&amp;", "&");
+            if url.starts_with("https://cmsassets.rgpub.io/")
+                || url.starts_with("https://images.contentstack.io/")
+                || url.starts_with("https://valorant.dyn.riotcdn.net/")
+                || url.starts_with("https://playvalorant.com/")
+            {
+                return Some(url);
+            }
+        }
+    }
+    None
 }
 
 fn image_file(path: &Path) -> Option<Vec<u8>> {
@@ -314,6 +352,19 @@ impl ArtworkCache {
             );
             let data = capped(part.into_reader(), packed)?;
             return Ok(Some(decode_entry(entry, &data)?));
+        }
+
+        // The public catalog is updated manually and can lag new agents. Use
+        // the official agent page as a bounded fallback so a clean release
+        // still shows newer agents (for example Miks, Waylay, and Veto).
+        if let Some(slug) = val_agent_slug(key) {
+            let page = format!("https://playvalorant.com/en-us/agents/{slug}/");
+            let response = self.client.get(&page).call()?;
+            ensure!(response.status() == 200, "VALORANT official agent page");
+            let html = String::from_utf8(capped(response.into_reader(), 8_000_000)?)?;
+            let image = official_val_agent_image(&html)
+                .context("official VALORANT agent image missing")?;
+            return self.fetch_image(&image);
         }
 
         // Center IMG is selected from Tencent's authoritative hero JSON. A skin
@@ -590,6 +641,7 @@ mod tests {
         assert!(accepted("lol-skin-134006"));
         assert!(accepted("lol-skin-777044"));
         assert!(accepted(JETT));
+        assert!(accepted("val-agent-miks"));
         assert!(accepted("lol-badge-rift"));
         assert!(accepted("lol-badge-aram"));
         for invalid in [
@@ -604,11 +656,20 @@ mod tests {
             "lol-skin-0134006",
             "lol-skin-135006",
             "lol-skin-../../Syndra",
+            "val-agent-../miks",
+            "val-agent-Miks",
         ] {
             assert!(!accepted(invalid), "{invalid}");
         }
         assert_eq!(skin_id("lol-skin-134006"), Some(134006));
         assert_eq!(skin_id("lol-skin-777044"), Some(777044));
+        assert_eq!(val_agent_slug("val-agent-miks"), Some("miks"));
+        assert_eq!(
+            official_val_agent_image(
+                r#"<meta property="og:image" content="https://cmsassets.rgpub.io/sanity/images/a.png">"#
+            ),
+            Some("https://cmsassets.rgpub.io/sanity/images/a.png".to_owned())
+        );
         assert!(!version("1.2./3"));
         assert!(version("16.23.1"));
     }
