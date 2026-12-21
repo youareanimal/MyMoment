@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   appearanceFormat, appearanceRevision, defaultAppearance, defaultConfig, defaultMatchSpotlight,
   defaultMatchSpotlightOpacity, defaultPair, isRasterData,
@@ -148,4 +149,15 @@ test("top game button highlight range and opacity are shared and independent", (
   const preferences = parseAppearance(JSON.stringify(doc)).layout;
   assert.equal(preferences.gameTabSpotlight, 0);
   assert.equal(preferences.gameTabSpotlightOpacity, 100);
+});
+
+test("hero text rails are set by the profile, not the row's artwork", () => {
+  const styles = ["poster.css", "lol-client-banner.css"]
+    .map((name) => readFileSync(new URL("../ui/" + name, import.meta.url), "utf8"))
+    .join("\n");
+  assert.match(styles, /@container \(width >= 1050px\)\s*\{\s*html\[data-poster-shared-text-rails\][^{}]*\.heroInfo\s*\{/);
+  assert.doesNotMatch(styles,
+    /:has\([^{}]*\.matchHero(?:Art|Backdrop|Avatar)\b[^{}]*\.heroInfo\b[^{}]*\{[^{}]*\b(?:inset(?:-[\w-]+)?|left|right|translate|transform)\s*:/,
+    "switching between skin, champion, and portrait art must not move the hero text rail",
+  );
 });
