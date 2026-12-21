@@ -127,14 +127,19 @@ pub(crate) fn transient_offline_ids(db: &Connection) -> Result<std::collections:
 pub fn list_library(db: &Connection) -> Result<Value> {
     let transient = transient_offline_ids(db)?;
     let mut stmt=db.prepare("SELECT v.id,v.game,v.account,v.mid,v.kind,v.path,v.size,v.stamp/1000000,v.duration,v.width,v.height,v.issue,v.online,v.hidden,v.favorite,v.collection,v.digest,
- o.mid,o.extra,m.meta,s.award,(SELECT json_group_array(tag) FROM video_tags WHERE video=v.id),a.alias,h.meta,i.display_name
+ o.mid,o.extra,m.meta,s.award,(SELECT json_group_array(tag) FROM video_tags WHERE video=v.id),a.alias,h.meta,i.display_name,hm.meta,v.key
  FROM videos v LEFT JOIN official o ON v.key=o.key AND v.size=o.size
  LEFT JOIN matches m ON m.account=o.account AND m.mid=o.mid
  LEFT JOIN snapshots s ON s.account=o.account AND s.mid=o.mid
  LEFT JOIN accounts a ON a.game=v.game AND a.account=v.account
  LEFT JOIN account_identities i ON i.game=v.game AND i.account=v.account
  LEFT JOIN lol_history h ON v.game='lol' AND h.account=v.account AND h.mid=v.mid
+ LEFT JOIN matches hm ON v.game='lol' AND o.key IS NULL AND h.account IS NOT NULL
+    AND length(v.mid)=12 AND v.mid NOT GLOB '*[^0-9]*'
+    AND hm.account=('lol:' || v.account) AND hm.mid=v.mid
+    AND NOT EXISTS(SELECT 1 FROM official existing WHERE existing.key=v.key)
  ORDER BY v.stamp DESC")?;
+    let mut legacy_aliases = None;
     let mut out = vec![];
     let mut rows = stmt.query([])?;
     while let Some(r) = rows.next()? {
@@ -155,6 +160,28 @@ pub fn list_library(db: &Connection) -> Result<Value> {
             let data: Value = serde_json::from_str(&text(23)?)?;
             if let Some(values) = data.as_object() {
                 item.as_object_mut().unwrap().extend(values.clone());
+            }
+            // Read-only: the existing local history confirms this account and
+            // exact match ID, but only path+size can link a recording officially.
+            if data["historical"] == true {
+                if let Some([kills, deaths, assists]) = r.get::<_, Option<String>>(25)?
+                    .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+                    .as_ref().and_then(crate::icreate::verified_kda)
+                {
+                    let key = text(26)?;
+                    if !crate::icreate::key_has_alias_spelling(&key) {
+                        // Only consult legacy aliases for an otherwise eligible
+                        // fallback, and do it at most once for the whole list.
+                        if legacy_aliases.is_none() {
+                            legacy_aliases = Some(crate::icreate::legacy_official_aliases(db)?);
+                        }
+                        if !legacy_aliases.as_ref().is_some_and(|keys| keys.contains(&key)) {
+                            item["kills"] = json!(kills);
+                            item["deaths"] = json!(deaths);
+                            item["assists"] = json!(assists);
+                        }
+                    }
+                }
             }
         }
         if item["game"] == "lol" && item["mode"].as_str().is_some_and(|m| m.contains("大乱斗")) && matches!(item["map"].as_str(), Some("嚎哭深渊" | "Howling Abyss")) {
@@ -195,7 +222,11 @@ pub fn list_library(db: &Connection) -> Result<Value> {
     )
 }
 pub fn markers(db: &Connection, id: i64) -> Result<Value> {
-    let mut q=db.prepare("SELECT ms,e.kind FROM events e JOIN videos v ON v.key=e.key JOIN official o ON o.key=e.key AND o.size=v.size WHERE v.id=?1 AND v.online AND NOT v.hidden AND ms<v.duration ORDER BY ms")?;
+    let mut q = db.prepare(
+        "SELECT ms,e.kind FROM events e JOIN videos v ON v.key=e.key
+         JOIN official o ON o.key=e.key AND o.size=v.size AND o.account=e.account
+         WHERE v.id=?1 AND v.online AND NOT v.hidden AND ms<v.duration ORDER BY ms",
+    )?;
     let markers = q
         .query_map([id], |r| {
             Ok(json!({"ms":r.get::<_,i64>(0)?,"type":r.get::<_,String>(1)?}))

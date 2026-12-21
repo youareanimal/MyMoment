@@ -6,6 +6,9 @@ use flate2::read::GzDecoder;
 use rusqlite::OptionalExtension;
 use serde_json::{json, Value as V};
 use std::{collections::BTreeSet, io::Read};
+
+mod import;
+pub(crate) use import::{key_has_alias_spelling, legacy_official_aliases, verified_kda};
 fn list(v: &V) -> impl Iterator<Item = &V> {
     v.as_array().into_iter().flatten()
 }
@@ -112,114 +115,23 @@ fn markers(g: &V, v: &V) -> BTreeSet<(i64, &'static str)> {
     }
     points
 }
-fn index_account(db: &mut Connection, p: &Path, account: &str) -> Result<()> {
-    let token = fp(p)?;
-    let indexed_token = format!("map-mode3:{token}");
+fn index_account(
+    db: &mut Connection,
+    p: &Path,
+    account: &str,
+) -> Result<import::Outcome, import::Stage> {
+    let token = fp(p).map_err(|_| import::Stage::Fingerprint)?;
     let source = p.to_string_lossy();
-    let old: Option<String> = db
-        .query_row(
-            "SELECT fingerprint FROM scan_state WHERE source=?1",
-            [source.as_ref()],
-            |r| r.get(0),
-        )
-        .optional()?;
-    if old.as_ref() == Some(&indexed_token) {
-        return Ok(());
+    if let Some(known) = import::checkpoint(db, &source, &token)? {
+        return Ok(known);
     }
-    let games: Vec<V> = serde_json::from_slice(&read(p, account, false)?)?;
-    let id = format!("lol:{account}");
-    let tx = db.transaction()?;
-    for table in ["official", "matches", "events"] {
-        tx.execute(&format!("DELETE FROM {table} WHERE account=?1"), [&id])?;
+    let bytes = read(p, account, false);
+    let same_source = || fp(p).ok().as_deref() == Some(token.as_str());
+    if !same_source() {
+        return Err(import::Stage::Changed);
     }
-    // 索引重建会重写 matches 里的通用 meta；清掉历史补丁的完成标记，
-    // 让后续 historical 步骤用未变的历史文件把模式/地图重新补回来。
-    tx.execute(
-        "DELETE FROM scan_state WHERE source LIKE ?1",
-        [format!("lol-display:{account}/%")],
-    )?;
-    for item in &games {
-        let g = &item["gameInfo"];
-        let mid = text(g, "matches_id");
-        let st = &g["stats"];
-        ensure!(
-            mid.len() == 12 && mid.bytes().all(|b| b.is_ascii_digit()) && st.is_object(),
-            "未知对局格式"
-        );
-        // battle_result=1 also occurs without a winning team. Never mark it as a loss.
-        let win = match (st["battle_result"].as_i64(), st["has_won"].as_bool()) {
-            (Some(2), Some(true)) => Some(true),
-            (Some(3), Some(false)) => Some(false),
-            _ => None,
-        };
-        let time = g["matches_time"]
-            .as_i64()
-            .filter(|t| (1_000_000_000..4_000_000_000).contains(t))
-            .map(|t| t * 1000);
-        let mode = lol_mode(g["queue_id"].as_i64(), text(st,"mode_name"));
-        let map = lol_map(text(g,"map_name"), mode);
-        let meta = json!({"hero":text(st,"heroName"),"heroEn":text(st,"heroEnName"),"mode":mode,"map":map,"won":win,"time":time,
-        "kills":st["kills"].as_i64(),"deaths":st["deaths"].as_i64(),"assists":st["assists"].as_i64()});
-        tx.execute(
-            "INSERT INTO matches VALUES(?1,?2,?3)",
-            params![id, mid, meta.to_string()],
-        )?;
-        for v in item["videos"].as_array().context("无视频字段")? {
-            let path = PathBuf::from(text(v, "videoSrc"));
-            let parent = path.parent().context("无目录")?;
-            let root = parent.parent().context("无账号目录")?;
-            ensure!(
-                local_path(&path)
-                    && root
-                        .file_name()
-                        .is_some_and(|s| s.eq_ignore_ascii_case(account))
-                    && parent
-                        .file_name()
-                        .is_some_and(|s| s == mid || s.eq_ignore_ascii_case("record"))
-                    && path
-                        .extension()
-                        .is_some_and(|s| s.eq_ignore_ascii_case("mp4")),
-                "录像路径不匹配"
-            );
-            let key = file_key(&path);
-            let poster = PathBuf::from(text(v, "videoPoster"));
-            let cover = if poster.parent() == Some(parent)
-                && poster
-                    .extension()
-                    .is_some_and(|x| x.eq_ignore_ascii_case("jpeg"))
-            {
-                poster.to_string_lossy().into_owned()
-            } else {
-                String::new()
-            };
-            let extra = json!({"kind":text(v,"highLightName"),"fps":v["fps"].as_i64(),"sourceDuration":v["duration"].as_i64()});
-            tx.execute(
-                "INSERT INTO official VALUES(?1,?2,?3,?4,?5,?6,?7,0)",
-                params![
-                    key,
-                    id,
-                    mid,
-                    root.to_string_lossy(),
-                    cover,
-                    v["videoSize"].as_i64().context("未知视频大小")?,
-                    extra.to_string()
-                ],
-            )?;
-            for (ms, kind) in markers(g, v) {
-                tx.execute(
-                    "INSERT OR IGNORE INTO events VALUES(?1,?2,?3,?4)",
-                    params![key, id, ms, kind],
-                )?;
-            }
-        }
-    }
-    ensure!(fp(p)? == token, "读取中数据发生变化");
-    tx.execute(
-        "INSERT OR REPLACE INTO scan_state VALUES (?1,?2,?3)",
-        params![source, indexed_token, games.len()],
-    )?;
-    tx.commit()?;
-    Ok(())
+    let bytes = bytes.map_err(|_| import::Stage::Read)?;
+    import::apply(db, &source, account, &token, bytes, same_source)
 }
 pub fn account_name(s: &str) -> bool {
     (s.len() == 36
@@ -245,11 +157,20 @@ pub fn refresh(
             if !account_name(&name) || !regular(&p) {
                 continue;
             }
-            if index_account(db, &p, &name).is_err() {
-                rep.warnings.push(format!(
-                    "英雄联盟账号 …{} 的录像库未能更新，原索引已保留",
-                    &name[name.len() - 4..]
-                ))
+            match index_account(db, &p, &name) {
+                Ok(import::Outcome::Unchanged | import::Outcome::Complete) => {}
+                Ok(import::Outcome::Partial {
+                    matches, skipped_matches, skipped_video_lists, skipped_videos, conflicts,
+                }) => rep.warnings.push(format!(
+                    "英雄联盟官方索引部分导入：已验证 {matches} 局；略过对局 {skipped_matches}、录像列表 {skipped_video_lists}、录像 {skipped_videos}、路径冲突 {conflicts}；其余旧记录保留"
+                )),
+                Ok(import::Outcome::KnownPartial(matches)) => rep.warnings.push(format!(
+                    "英雄联盟官方索引仍为部分导入（已验证 {matches} 局），等待新的源文件；其余旧记录保留"
+                )),
+                Err(stage) => rep.warnings.push(format!(
+                    "英雄联盟官方索引未更新（{}），旧索引已保留",
+                    stage.label()
+                )),
             }
         }
     }
