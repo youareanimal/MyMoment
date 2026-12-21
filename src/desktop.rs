@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #[cfg(windows)]
 mod explorer;
+#[cfg(windows)]
+mod native_context_menu;
 
 use anyhow::{ensure, Context, Result};
 use moment::artwork::queue::{ArtResult, ArtworkQueue};
@@ -479,6 +481,8 @@ fn main() {
         .setup(move |app| {
             open(&home)?;
             let win = app.get_webview_window("main").unwrap();
+            #[cfg(windows)]
+            native_context_menu::install(&win);
             #[cfg(not(feature = "smoke"))]
             {
                 win.show()?;

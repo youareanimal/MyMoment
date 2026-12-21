@@ -254,6 +254,7 @@ export function Card({
       }
       data-game={v.game}
       data-linked={v.linked}
+      data-mm-context="clip" data-context-id={v.id}
       onClick={(e) => batch ? toggle() : open(e.currentTarget)}
       tabIndex={0}
       aria-label={
