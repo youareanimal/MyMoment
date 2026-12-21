@@ -1,7 +1,8 @@
 import type {Video} from "./model";
 import index from "./lol-client-centered.json";
+import {artworkUrl} from "./online-art";
 
-type CenteredArt={file:string;faceX:number;faceY:number;height:number;anchorY:number;skin?:string;skinId?:number;src?:string};
+type CenteredArt={file:string;faceX:number;faceY:number;height:number;anchorY:number;skin?:string;skinId?:number;code?:string};
 type LoLSkin={id:number;name?:string;banner?:string;portrait?:string;artBase:boolean};
 // Measured on the exact Tencent centerImg, not on the unrelated traditional splash.
 const focus: Record<string, [faceX:number,faceY:number,height:number,anchorY:number]> = {
@@ -17,9 +18,9 @@ const focus: Record<string, [faceX:number,faceY:number,height:number,anchorY:num
 const official = new Map<string,string>(
   Object.entries(index).flatMap(([code,id])=>[[code.toLowerCase(),id],[String(Number(id)/1000),id]]),
 );
-function focal(file:string,skin?:string,actual?:{id:number;src:string}):CenteredArt {
+function focal(file:string,skin?:string,actual?:{id:number},code?:string):CenteredArt {
   const [faceX,faceY,height,anchorY]=focus[file]??[50,30,201,46];
-  return {file,faceX,faceY,height,anchorY,skin,skinId:actual?.id,src:actual?.src};
+  return {file,faceX,faceY,height,anchorY,skin,skinId:actual?.id,code};
 }
 
 function consensus<T>(items:readonly Video[],select:(v:Video)=>T|undefined):T|undefined{
@@ -80,16 +81,28 @@ export function centeredHero(items:readonly Video[], code?:string,skipSkin=false
   const file=official.get(code.trim().toLowerCase());
   if(!file)return;
   const actual=!skipSkin?matchLoLSkin(items,code):undefined;
-  if(actual?.banner){
-    const imageId=actual.banner.split("/").at(-1)!.replace(".jpg","");
-    return focal(imageId,undefined,{id:actual.id,src:actual.banner});
-  }
+  // A selected skin uses its own Tencent Center IMG first. The splash patch
+  // remains metadata only and is intentionally not used as the primary art.
+  if(actual)return focal(String(actual.id),actual.name,{id:actual.id},code);
   // Synthetic preview-only labels are never used on actual recordings.
   if(file==="134000"&&!skipSkin&&!actual&&typeof window!=="undefined"&&"__mymomentPreview" in window&&
      isFixtureMatch(items)&&items.every(v=>v.previewSkinNum===6)) {
-    return focal("134006","星之守护者 辛德拉");
+    return focal("134006","��֮�ػ��� ������",undefined,code);
   }
-  return focal(file);
+  return focal(file,undefined,undefined,code);
 }
-export const centerPath=(p:CenteredArt)=>p.src??"/game-art/lol/centered/"+p.file+".jpg";
+export function centerPath(p:CenteredArt, epoch=0, localOnly=false) {
+  // Center IMG is not bundled: resolve the verified Tencent centerImg through
+  // the native artwork cache. Keep the static path for the Vite preview, where
+  // the preview middleware may provide an already-cached centered image.
+  if (p.code && typeof window !== "undefined" && "__TAURI_INTERNALS__" in window && !("__mymomentPreview" in window)) {
+    const key = p.skinId === undefined
+      ? "lol-centered-" + p.code
+      : "lol-centered-skin-" + p.skinId;
+    const online = artworkUrl(key, epoch, localOnly);
+    if (online) return online;
+  }
+  return "/game-art/lol/centered/" + p.file + ".jpg";
+}
+
 
