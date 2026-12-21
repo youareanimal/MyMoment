@@ -14,9 +14,9 @@
 [![Tauri 2](https://img.shields.io/badge/Tauri-2-24C8DB?style=flat-square&logo=tauri&logoColor=white)](https://tauri.app/)
 [![React 19](https://img.shields.io/badge/React-19-149ECA?style=flat-square&logo=react&logoColor=white)](https://react.dev/)
 [![Rust](https://img.shields.io/badge/Rust-stable-000000?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
-[![Release: Preview](https://img.shields.io/badge/Release-Preview-2ea44f?style=flat-square)](https://github.com/youareanimal/MyMoment/releases)
+[![GitHub Release](https://img.shields.io/github/v/release/youareanimal/MyMoment?style=flat-square)](https://github.com/youareanimal/MyMoment/releases/latest)
 
-[下载 Windows Preview](https://github.com/youareanimal/MyMoment/releases) · [源码仓库](https://github.com/youareanimal/MyMoment) · [问题反馈](https://github.com/youareanimal/MyMoment/issues)
+[下载 Windows 正式版](https://github.com/youareanimal/MyMoment/releases/latest) · [全部版本（含 Preview）](https://github.com/youareanimal/MyMoment/releases) · [源码仓库](https://github.com/youareanimal/MyMoment) · [问题反馈](https://github.com/youareanimal/MyMoment/issues)
 
 </div>
 
@@ -55,9 +55,9 @@ MyMoment 是一个 **Windows x64 国服录像库**。它只读取英雄联盟和
 
 ## 📥 下载与升级
 
-1. 打开 [GitHub Releases](https://github.com/youareanimal/MyMoment/releases)，下载所需版本的 `MyMoment-*-win64-portable.zip`。Windows 便携包以 **Preview（预览版）**发布，不是正式版。不要下载自动生成的 Source code 压缩包。
+1. 打开[最新正式版](https://github.com/youareanimal/MyMoment/releases/latest)，下载 `MyMoment-*-win64-portable.zip`。要试用预览版，请到[全部版本](https://github.com/youareanimal/MyMoment/releases)选择标有 **Pre-release** 的版本。不要下载自动生成的 Source code 压缩包。
 2. 解压整个 ZIP，再运行其中的 `MyMoment.exe`；无需安装。Release 同时提供 `.sha256` 校验文件。
-3. 升级时先退出旧版，再解压新版运行。录像和位于 `%LOCALAPPDATA%\MyMoment` 的本地索引不会被便携包覆盖。现有「在线升级」只检查非预览版，无法发现这些 Preview，请手动下载。
+3. 升级时先退出旧版，再解压新版运行。录像和位于 `%LOCALAPPDATA%\MyMoment` 的本地索引不会被便携包覆盖。现有「在线升级」只检查非预览版，预览版请手动下载。
 
 `main` 的发布由 GitHub Actions 构建，标签格式为 `v<版本>.<run_number>`。
 
@@ -161,7 +161,7 @@ cargo build --locked --release --no-default-features --bin moment-scan
 - 不修改官方配置，不安装驱动，不打开游戏进程，不提供局域网服务。程序只操作自身数据和用户明确选择的视频文件。导出与归档仅创建副本，拒绝覆盖已存在的目标。回收站操作限定单个已登记文件，要求界面和系统再次确认，部分受保护目录只允许隐藏索引。
 - 配置功能按每个版本和字段单独评估。必须先证明独立录制用户配置归属、字段含义与可写性，再验证退出时备份、读取生效和还原。当前两个适配器均不暴露写入操作。
 - 设置中心仅在打开时按需读取 iCreate 的专用录制日志与 ACLOS 的 highlight 日志，主库已确认的最近账号可用于读取相应 iCreate 日志。仅在内存中提取录制字段。日志记录时间可能落后于当前设置。
-- Windows Preview 的下载和手动升级请参阅 [下载与升级](#download)。
+- Windows 正式版与预览版的下载和手动升级请参阅 [下载与升级](#download)。
 
 [![][back-to-top]](#readme-top)
 
