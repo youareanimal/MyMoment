@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 26246)
-Total output lines: 2552
-
 import { createRoot } from "react-dom/client";
 import { RecordingUsage } from "./recording-usage";
 import { SidebarRail, SidebarCollapseToggle } from "./sidebar-rail";
@@ -1242,7 +1239,131 @@ function App() {
       if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "k" || dialog) return;
       e.preventDefault();
       if (filtersOpen && searchBox.current) { searchBox.current.focus(); return; }
-      focusSearchPendin…1246 tokens truncated…) === next.status))
+      focusSearchPending.current = true;
+      if (page === "storage" || page === "settings") go("all");
+      setFiltersOpen(true);
+    };
+    document.addEventListener("keydown", key);
+    return () => document.removeEventListener("keydown", key);
+  });
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(""), 4800);
+    return () => clearTimeout(t);
+  }, [toast]);
+  useLayoutEffect(() => {
+    const saved = pendingLibraryRestore.current;
+    if (saved) {
+      // An old view can still receive an artwork/library update while React
+      // prepares a concurrent game change. Do not consume the target's scroll yet.
+      if (saved.page === page && saved.game === game) {
+        pendingLibraryRestore.current = undefined;
+        scroll.current?.scrollTo(0, saved.top);
+      }
+      return;
+    }
+    scroll.current?.scrollTo(0, 0);
+    setSelection(old => old.length ? [] : old);
+    setLimit(48);
+    setExpandedMatches(old => old.size ? new Set() : old);
+  }, [search, page, game, filters, compact]);
+  useEffect(() => {
+    if (!firstPaint) return;
+    let timer = 0;
+    const frame = requestAnimationFrame(() => {
+      timer = window.setTimeout(() => startTransition(() =>
+        setFirstPaint(value => value === firstPaint ? undefined : value)
+      ), 0);
+    });
+    return () => { cancelAnimationFrame(frame); clearTimeout(timer); };
+  }, [firstPaint]);
+  useEffect(() => {
+    if (!openFirstOnStartup.current || page !== "all" || !grouped.length) return;
+    openFirstOnStartup.current = false;
+    if (search || Object.entries(filters).some(([k,v]) => k !== "account" && v)) return;
+    const first = newestMatchGroups(grouped[0].items)[0];
+    if (first) setExpandedMatches(new Set([first.key]));
+  }, [page, filters, grouped, search]);
+  useEffect(() => {
+    if (!sentinel.current) return;
+    const io = new IntersectionObserver(
+      (es) => {
+        if (es[0].isIntersecting) {
+          setLimit((k) => Math.max(k, duplicateClips) + 48);
+          setVisibleLimit((k) => k + 32);
+        }
+      },
+      { root: scroll.current, rootMargin: "350px" },
+    );
+    io.observe(sentinel.current);
+    return () => io.disconnect();
+  }, [page, limit, filtered.length, duplicateClips, grouped.length]);
+  const visibleGrouped = useMemo(
+    () => visibleLimit >= grouped.length
+      ? grouped
+      : grouped.slice(0, visibleLimit),
+    [grouped, visibleLimit],
+  );
+  const moreGroups = grouped.length - visibleGrouped.length;
+  useEffect(() => {
+    setVisibleLimit(32);
+  }, [page, game, search, filters]);
+  const open = (name: string) => {
+    setDialog(name);
+    setVal("");
+  };
+  const filterDisclosure = useDisclosurePresence(filtersOpen);
+  useTriggerDisclosureMotion({
+    open: filtersOpen, present: filterDisclosure.present, anchor: filterToggle, panel: filterPane,
+    scroll, keyboardRequested: focusSearchPending, scope: page, completeExit: filterDisclosure.completeExit,
+  });
+  useEffect(() => {
+    if (!filtersOpen) return;
+    if (focusSearchPending.current) {
+      focusSearchPending.current = false;
+      searchBox.current?.focus({ preventScroll: true });
+    } else filterPane.current?.focus({ preventScroll: true });
+    const outside = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node) || filterPane.current?.contains(target) || filterToggle.current?.contains(target)) return;
+      const focused = document.activeElement;
+      if (focused instanceof HTMLElement && filterPane.current?.contains(focused)) focused.blur();
+      setFiltersOpen(false);
+    };
+    document.addEventListener("pointerdown", outside);
+    return () => document.removeEventListener("pointerdown", outside);
+  }, [filtersOpen, page]);
+
+  const closeFilters = () => {
+    setFiltersOpen(false);
+    filterToggle.current?.focus({ preventScroll: true });
+  };
+  const activeFilters = (
+    Object.entries(filters) as [keyof Filters, string][]
+  ).filter(([key, value]) => key !== "account" && value);
+  const fcount = activeFilters.length + Number(Boolean(search.trim()));
+  const ids = current ? [current.id] : selection;
+  const field = (k: keyof Filters, value: string) => {
+    if (k === "account" && page === "all" && game && value) {
+      gameAccounts.current[game] = value;
+      savePreference(libraryAccountKey(game), value);
+      setView(0);
+      clearBatch();
+    }
+    setFilters((prev) => {
+      const next = { ...prev, [k]: value };
+      if (k !== "account" || value === prev.account) return next;
+      const videos = value
+        ? gameScope.filter((v) => v.game + v.account === value)
+        : gameScope;
+      for (const facet of facetKeys) {
+        if (
+          next[facet] &&
+          !videos.some((v) => facetValue(v, facet) === next[facet])
+        )
+          next[facet] = "";
+      }
+      if (next.status && !videos.some((v) => status(v) === next.status))
         next.status = "";
       if (next.tag && !videos.some((v) => v.tags.includes(next.tag)))
         next.tag = "";
