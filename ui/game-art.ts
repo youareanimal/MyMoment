@@ -154,12 +154,16 @@ const valAgentFallback = (value?: string) => {
   const slug = value?.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
   return slug && /^[a-z0-9-]{1,40}$/.test(slug) ? "val-agent-" + slug : undefined;
 };
+const valMapFallback = (value?: string) => {
+  const slug = value?.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  return slug && /^[a-z0-9-]{1,40}$/.test(slug) ? "val-map-page-" + slug : undefined;
+};
 function fetchArtwork(game: Game, hero?: string, map?: string, heroEn?: string) {
   if (!usingDesktop()) return {};
   const url = (key?: string) => artworkUrl(key, artworkEpoch, localOnly);
   if (game === "val") return {
     portrait: url(valPortrait(hero) ?? valPortrait(heroEn) ?? valAgentFallback(heroEn ?? hero)),
-    backdrop: url(valMap(map)),
+    backdrop: url(valMap(map) ?? valMapFallback(map)),
     splash: url(valSplash(hero) ?? valSplash(heroEn) ?? valAgentFallback(heroEn ?? hero)),
   };
   const code = (heroEn && lolCodes.get(keyFor(heroEn))) || (hero && lolCodes.get(keyFor(hero)));
