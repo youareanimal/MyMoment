@@ -46,6 +46,10 @@ test("local-only mode still requests cached images but never passes a third-part
     "http://moment.localhost/art/lol-badge-rift?v=0");
   assert.equal(artworkUrl("val-agent-miks", 0, false),
     "http://moment.localhost/art/val-agent-miks?v=0");
+  assert.equal(artworkUrl("val-map-page-abyss", 0, false),
+    "http://moment.localhost/art/val-map-page-abyss?v=0");
+  assert.equal(artworkUrl("game-icon-lol", 0, false),
+    "http://moment.localhost/art/game-icon-lol?v=0");
   for (const key of ["https://example.org/img", "../library.db", "val-map-a", "lol-map-11?x=1", "lol-portrait-Champion%20Name", "lol-skin-0", "lol-skin-0134006"])
     assert.equal(artworkUrl(key, 0, false), undefined);
 });
@@ -75,8 +79,10 @@ test("LoL map badges route through the native cache and VAL keeps online fallbac
   assert.match(gameArt, /const splashFallback = game === "val" \? \(localSplash \?\? localPortrait\) : localPortrait;/);
   assert.match(gameArt, /splash: online\.splash \?\? \(localSplashEn \?\? splashFallback\)/);
   assert.match(gameArt, /valAgentFallback/);
+  assert.match(gameArt, /valMapFallback/);
   const components = readFileSync(new URL("../ui/components.tsx", import.meta.url), "utf8");
   assert.match(components, /import\.meta\.env\.MODE === "public-release"/);
+  assert.match(components, /game-icon-" \+ game/);
   const app = readFileSync(new URL("../ui/main.tsx", import.meta.url), "utf8");
   assert.match(app, /poster: current\.game === "lol" \? skinPath \|\| fallback : fallback/);
   assert.doesNotMatch(app, /poster: skin\?\.banner \|\| fallback/);
