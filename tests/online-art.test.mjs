@@ -70,10 +70,26 @@ test("embedded window controls keep their required Tauri permissions", () => {
   assert.match(app, /<header data-tauri-drag-region="deep">/);
   assert.match(app, /className="windowControls"[^>]+data-tauri-drag-region="false"/);
   assert.match(rail, /data-tauri-drag-region="deep"/);
-  assert.match(style, /\.windowControls \{[\s\S]*display: flex;[\s\S]*gap: 0;/);
-  assert.match(style, /header \{[\s\S]*padding: 0 0 0 32px;/);
-  assert.match(style, /header \.windowControls button \{[\s\S]*width: 46px;[\s\S]*height: 32px;/);
-  assert.doesNotMatch(style, /\.windowControls \{\s*display: contents;/);
+  const controls = style.match(/header \.windowControls \{([^}]+)\}/)?.[1] ?? "";
+  const button = style.match(/header \.windowControls button \{([^}]+)\}/)?.[1] ?? "";
+  assert.match(controls, /position: absolute;/);
+  assert.match(controls, /top: 0;/);
+  assert.match(controls, /right: 0;/);
+  assert.match(controls, /display: flex;/);
+  assert.match(controls, /gap: 0;/);
+  assert.match(style, /--window-button-width: 46px;/);
+  assert.match(button, /width: var\(--window-button-width\);/);
+  assert.match(button, /height: 32px;/);
+
+  // The theme sheet is loaded later. Its desktop and narrow layouts must both
+  // reserve the control width without affecting the absolutely anchored box.
+  const theme = readFileSync(new URL("../ui/crimson.css", import.meta.url), "utf8");
+  const headerRules = [...theme.matchAll(/(?:^|\n)\s*\.shell > \.workspace > header \{([^}]+)\}/g)]
+    .map(match => match[1]);
+  assert.equal(headerRules.length, 2);
+  assert.match(headerRules[0], /position: relative;/);
+  for (const rule of headerRules)
+    assert.match(rule, /padding: 0 calc\(var\(--window-controls-width\) \+ var\(--header-gap\)\) /);
 });
 
 test("LoL map badges route through the native cache and VAL keeps online fallbacks", () => {
