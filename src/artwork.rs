@@ -191,9 +191,12 @@ fn official_val_page_image(html: &str) -> Option<String> {
 }
 
 fn cdragon_raw_path(url: &str) -> Option<String> {
-    let marker = "/plugins/rcp-be-lol-game-data/";
-    let pos = url.find(marker)?;
-    Some(url[pos..].to_owned())
+    const ROOT: &str = "/plugins/rcp-be-lol-game-data/global/default/assets/";
+    let (_, relative) = url.split_once(ROOT)?;
+    // The client path has a virtual ASSETS/ prefix that RAW does not expose.
+    let relative = relative.to_ascii_lowercase();
+    let relative = relative.strip_prefix("assets/").unwrap_or(&relative);
+    Some(format!("{ROOT}{relative}"))
 }
 
 fn image_file(path: &Path) -> Option<Vec<u8>> {
@@ -685,9 +688,21 @@ mod tests {
     const JETT: &str = "val-portrait-ADD6443A-41BD-E414-F6AD-E58D267F4E95";
 
     #[test]
-    fn cdragon_splash_path_preserves_case_and_parent_path() {
-        let raw = "https://raw.communitydragon.org/pbe/plugins/rcp-be-lol-game-data/global/default/assets/ASSETS/Characters/Yone/Skins/Skin01/Images/yone_splash_centered_1.jpg";
-        assert_eq!(cdragon_raw_path(raw).unwrap(), "/plugins/rcp-be-lol-game-data/global/default/assets/ASSETS/Characters/Yone/Skins/Skin01/Images/yone_splash_centered_1.jpg");
+    fn centered_raw_normalizes_client_base_and_chroma_parent_paths() {
+        let root = "/plugins/rcp-be-lol-game-data/global/default/assets/";
+        for (client_path, raw_path) in [
+            ("ASSETS/Characters/Yasuo/Skins/Base/Images/yasuo_splash_centered_0.jpg",
+             "characters/yasuo/skins/base/images/yasuo_splash_centered_0.jpg"),
+            ("ASSETS/Characters/Yone/Skins/Skin35/Images/yone_splash_centered_35.jpg",
+             "characters/yone/skins/skin35/images/yone_splash_centered_35.jpg"),
+            ("characters/yone/skins/skin35/images/yone_splash_centered_35.jpg",
+             "characters/yone/skins/skin35/images/yone_splash_centered_35.jpg"),
+        ] {
+            assert_eq!(
+                cdragon_raw_path(&format!("{CDRAGON}{root}{client_path}")).unwrap(),
+                format!("{root}{raw_path}")
+            );
+        }
     }
 
     #[test]
