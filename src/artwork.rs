@@ -20,6 +20,7 @@ const MAX_IMAGE: usize = 12_000_000;
 const MAX_CACHE_BYTES: u64 = 512 * 1024 * 1024;
 const DDRAGON: &str = "https://ddragon.leagueoflegends.com";
 const CDRAGON: &str = "https://raw.communitydragon.org/latest";
+const CDRAGON_PBE: &str = "https://raw.communitydragon.org/pbe";
 const VAL_CATALOG: &str =
     "https://valorant.dyn.riotcdn.net/x/content-catalog/PublicContentCatalog-release-08.09.zip";
 const RETRY: Duration = Duration::from_secs(60);
@@ -120,6 +121,10 @@ fn accepted(key: &str) -> bool {
         && (VAL.assets.contains_key(key)
             || matches!(key, "lol-map-11" | "lol-map-12" | "lol-badge-rift" | "lol-badge-aram")
             || key
+                .strip_prefix("lol-centered-")
+                .or_else(|| key.strip_prefix("lol-centered-skin-"))
+                .is_some_and(|hero| !hero.is_empty() && hero.bytes().all(|b| b.is_ascii_alphanumeric()))
+            || key
                 .strip_prefix("lol-portrait-")
                 .or_else(|| key.strip_prefix("lol-splash-"))
                 .is_some_and(|hero| CHAMPIONS.contains(hero))
@@ -183,6 +188,12 @@ fn official_val_page_image(html: &str) -> Option<String> {
         }
     }
     None
+}
+
+fn cdragon_raw_path(url: &str) -> Option<String> {
+    let marker = "/plugins/rcp-be-lol-game-data/";
+    let pos = url.find(marker)?;
+    Some(url[pos..].to_owned())
 }
 
 fn image_file(path: &Path) -> Option<Vec<u8>> {
@@ -441,66 +452,6 @@ impl ArtworkCache {
 
         // Center IMG is selected from Tencent's authoritative hero JSON. A skin
         // must resolve its own center image before the base champion image.
-        if let Some(skin) = centered_skin_id(key) {
-            let champion = skin / 1000;
-            CHAMPION_BASES
-                .get(&champion)
-                .context("unknown LoL centered skin champion")?;
-            let url = format!("https://game.gtimg.cn/images/lol/act/img/js/hero/{champion}.js");
-            let response = self.client.get(&url).call()?;
-            ensure!(response.status() == 200, "Tencent hero response");
-            let metadata: serde_json::Value =
-                serde_json::from_slice(&capped(response.into_reader(), 2_000_000)?)?;
-            let center = metadata["skins"]
-                .as_array()
-                .and_then(|skins| {
-                    skins.iter().find(|entry| {
-                        entry["skinId"]
-                            .as_str()
-                            .and_then(|value| value.parse::<i64>().ok())
-                            .or_else(|| entry["skinId"].as_i64())
-                            == Some(skin)
-                    })
-                })
-                .and_then(|entry| entry["centerImg"].as_str())
-                .filter(|value| {
-                    value.starts_with("https://game.gtimg.cn/images/lol/act/img/center/")
-                        && value.ends_with(".jpg")
-                })
-                .context("missing Tencent skin centerImg")?;
-            return self.fetch_image(center);
-        }
-        if let Some(hero) = key.strip_prefix("lol-centered-") {
-            let (champion, _) = CHAMPION_BASES
-                .iter()
-                .find(|(_, code)| code.eq_ignore_ascii_case(hero))
-                .context("unknown LoL centered champion")?;
-            let url = format!("https://game.gtimg.cn/images/lol/act/img/js/hero/{champion}.js");
-            let response = self.client.get(&url).call()?;
-            ensure!(response.status() == 200, "Tencent hero response");
-            let metadata: serde_json::Value =
-                serde_json::from_slice(&capped(response.into_reader(), 2_000_000)?)?;
-            let expected = champion.checked_mul(1000).context("invalid LoL champion id")?;
-            let center = metadata["skins"]
-                .as_array()
-                .and_then(|skins| {
-                    skins.iter().find(|entry| {
-                        entry["skinId"]
-                            .as_str()
-                            .and_then(|value| value.parse::<i64>().ok())
-                            .or_else(|| entry["skinId"].as_i64())
-                            == Some(expected)
-                    })
-                })
-                .and_then(|entry| entry["centerImg"].as_str())
-                .filter(|value| {
-                    value.starts_with("https://game.gtimg.cn/images/lol/act/img/center/")
-                        && value.ends_with(".jpg")
-                })
-                .context("missing Tencent centerImg")?;
-            return self.fetch_image(center);
-        }
-
         // Exact client badges mirrored by CommunityDragon, never bundled with the app.
         let badge = match key {
             "lol-badge-rift" => Some("classic_sru"),
@@ -509,6 +460,32 @@ impl ArtworkCache {
         };
         let url = if let Some(mode) = badge {
             format!("https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/content/src/leagueclient/gamemodeassets/{mode}/img/game-select-icon-active.png")
+        } else if let Some(code) = key.strip_prefix("lol-centered-") {
+            let (champion, skin_number, parent_path) = if let Some(id) = code.strip_prefix("skin-") {
+                let skin_id = id.parse::<i64>().context("invalid centered skin id")?;
+                let champion_id = skin_id / 1000;
+                let champion = CHAMPION_BASES.get(&champion_id)
+                    .context("unknown centered skin champion")?;
+                // CommunityDragon marks chromas in the public champion JSON. Resolve
+                // their parent skin before constructing the centered RAW filename.
+                let parent_id = self.skin_base(provider, champion_id, skin_id)?.unwrap_or(skin_id);
+                (champion.as_str(), parent_id - champion_id * 1000, provider.skin_paths.get(&parent_id).and_then(|url| cdragon_raw_path(url)))
+            } else {
+                {
+                    let champion_id = CHAMPION_BASES.iter().find(|(_, name)| name.eq_ignore_ascii_case(code)).map(|(id, _)| *id).context("unknown centered champion")?;
+                    let base_id = champion_id * 1000;
+                    let _ = self.skin_base(provider, champion_id, base_id);
+                    (code, 0, provider.skin_paths.get(&base_id).and_then(|url| cdragon_raw_path(url)))
+                }
+            };
+            let folder = if skin_number == 0 { "base".to_owned() } else { format!("skin{skin_number}") };
+            let file = format!("{champion}_splash_centered_{skin_number}.jpg");
+            let path = parent_path.unwrap_or_else(|| format!("/plugins/rcp-be-lol-game-data/global/default/assets/characters/{champion}/skins/{folder}/images/{file}"));
+            let pbe = format!("{CDRAGON_PBE}{path}");
+            if let Some(bytes) = self.fetch_image(&pbe).unwrap_or(None) {
+                return Ok(Some(bytes));
+            }
+            format!("{CDRAGON}{path}")
         } else if let Some(hero) = key.strip_prefix("lol-splash-") {
             if let Some((champion, _)) = CHAMPION_BASES
                 .iter()
@@ -618,14 +595,16 @@ impl ArtworkCache {
         let url = format!(
             "{CDRAGON}/plugins/rcp-be-lol-game-data/global/default/v1/champions/{champion}.json"
         );
+        let pbe_url = url.replace(CDRAGON, CDRAGON_PBE);
         let response = match self.client.get(&url).call() {
             Ok(response) if response.status() == 200 => response,
-            Err(ureq::Error::Status(403 | 404 | 410, _)) => {
-                provider.skin_bases.insert(skin_id, None);
-                return Ok(None);
-            }
-            Err(error) => return Err(error.into()),
-            Ok(_) => anyhow::bail!("unexpected CommunityDragon response"),
+            _ => match self.client.get(&pbe_url).call() {
+                Ok(response) if response.status() == 200 => response,
+                _ => {
+                    provider.skin_bases.insert(skin_id, None);
+                    return Ok(None);
+                }
+            },
         };
         let metadata: serde_json::Value =
             serde_json::from_slice(&capped(response.into_reader(), 1_000_000)?)?;
@@ -643,7 +622,7 @@ impl ArtworkCache {
                 .map(|path| {
                     format!(
                         "{CDRAGON}/plugins/rcp-be-lol-game-data/global/default/assets/{}",
-                        path.to_ascii_lowercase()
+                        path
                     )
                 });
             if let Some(url) = splash.clone() {
@@ -704,6 +683,12 @@ mod tests {
 
     const JPEG: &[u8] = b"\xff\xd8\xffdummy\xff\xd9";
     const JETT: &str = "val-portrait-ADD6443A-41BD-E414-F6AD-E58D267F4E95";
+
+    #[test]
+    fn cdragon_splash_path_preserves_case_and_parent_path() {
+        let raw = "https://raw.communitydragon.org/pbe/plugins/rcp-be-lol-game-data/global/default/assets/ASSETS/Characters/Yone/Skins/Skin01/Images/yone_splash_centered_1.jpg";
+        assert_eq!(cdragon_raw_path(raw).unwrap(), "/plugins/rcp-be-lol-game-data/global/default/assets/ASSETS/Characters/Yone/Skins/Skin01/Images/yone_splash_centered_1.jpg");
+    }
 
     #[test]
     fn only_known_public_asset_keys() {
