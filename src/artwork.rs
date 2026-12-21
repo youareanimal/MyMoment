@@ -20,6 +20,7 @@ const MAX_IMAGE: usize = 12_000_000;
 const MAX_CACHE_BYTES: u64 = 512 * 1024 * 1024;
 const DDRAGON: &str = "https://ddragon.leagueoflegends.com";
 const CDRAGON: &str = "https://raw.communitydragon.org/latest";
+const CDRAGON_PBE: &str = "https://raw.communitydragon.org/pbe";
 const VAL_CATALOG: &str =
     "https://valorant.dyn.riotcdn.net/x/content-catalog/PublicContentCatalog-release-08.09.zip";
 const RETRY: Duration = Duration::from_secs(60);
@@ -525,7 +526,12 @@ impl ArtworkCache {
             };
             let folder = if skin_number == 0 { "base".to_owned() } else { format!("skin{skin_number}") };
             let file = format!("{champion}_splash_centered_{skin_number}.jpg");
-            format!("{CDRAGON}/plugins/rcp-be-lol-game-data/global/default/assets/characters/{champion}/skins/{folder}/images/{file}")
+            let path = format!("/plugins/rcp-be-lol-game-data/global/default/assets/characters/{champion}/skins/{folder}/images/{file}");
+            let pbe = format!("{CDRAGON_PBE}{path}");
+            if let Some(bytes) = self.fetch_image(&pbe)? {
+                return Ok(Some(bytes));
+            }
+            format!("{CDRAGON}{path}")
         } else if let Some(hero) = key.strip_prefix("lol-splash-") {
             if let Some((champion, _)) = CHAMPION_BASES
                 .iter()
