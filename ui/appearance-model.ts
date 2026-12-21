@@ -198,10 +198,10 @@ function normalize(game: AppearanceGame, obj: Record<string, unknown>): Appearan
   for (const key of Object.keys(appearanceRanges) as NumberKey[])
     out[key] = bounded(obj[key], appearanceRanges[key], out[key]);
   if (obj.custom && !isRasterData(obj.custom))
-    throw new Error("配置包含不支持的本地图。");
+    throw new Error("配置包含不支持的本地背景图。");
   if (isRasterData(obj.custom)) out.custom = obj.custom;
   if (obj.paper === "personal" && !out.custom)
-    throw new Error("配置没有包含所选本地图。");
+    throw new Error("配置没有包含所选本地背景图。");
   if (obj.paper === "off" || obj.paper === "personal" || (game === "val" && (obj.paper === "val-legacy" || obj.paper === "val-ribbon"))) out.paper = obj.paper;
   return out;
 }
