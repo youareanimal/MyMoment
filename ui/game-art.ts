@@ -178,4 +178,3 @@ export function matchBannerArtwork(...args: Parameters<typeof matchArtwork>) {
   return original ? { ...result, splash: "/__val-portrait/" + original[1] } : result;
 }
 
-
