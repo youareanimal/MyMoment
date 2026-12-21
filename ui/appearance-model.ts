@@ -1,7 +1,7 @@
 import { parseFontSettings, type FontSettings } from "./typography-model.ts";
 
 export type AppearanceGame = "lol" | "val";
-export type Wallpaper = "off" | "builtin" | "val-legacy" | "personal";
+export type Wallpaper = "off" | "builtin" | "val-legacy" | "val-ribbon" | "personal";
 // Write the new format separately so earlier builds can still open their original preferences.
 export const legacyAppearanceKey = "mymoment.desktop-appearance.v1";
 export const appearanceKey = "mymoment.desktop-appearance.v2";
@@ -89,7 +89,7 @@ const bounded = (x: unknown, [lo, hi]: readonly [number, number], fallback: numb
     ? Math.round(Math.min(hi, Math.max(lo, x))) : fallback;
 export const artworkFiles = {
   lol: "/default-art/lol-default.webp",
-  val: "/default-art/val-red-ribbon.png",
+  val: "/default-art/val-red-streaks.png",
 } as const;
 
 function readBottomGlow(source: unknown): Partial<Record<GameTabBottomGlowKey, number>> {
@@ -202,7 +202,7 @@ function normalize(game: AppearanceGame, obj: Record<string, unknown>): Appearan
   if (isRasterData(obj.custom)) out.custom = obj.custom;
   if (obj.paper === "personal" && !out.custom)
     throw new Error("配置没有包含所选本地图。");
-  if (obj.paper === "off" || obj.paper === "personal" || (game === "val" && obj.paper === "val-legacy")) out.paper = obj.paper;
+  if (obj.paper === "off" || obj.paper === "personal" || (game === "val" && (obj.paper === "val-legacy" || obj.paper === "val-ribbon"))) out.paper = obj.paper;
   return out;
 }
 
@@ -265,5 +265,6 @@ export function wallpaperSource(game: AppearanceGame, profile: AppearanceProfile
   if (profile.paper === "off") return "";
   if (profile.paper === "personal") return profile.custom;
   if (game === "val" && profile.paper === "val-legacy") return "/default-art/val-default.webp";
+  if (game === "val" && profile.paper === "val-ribbon") return "/default-art/val-red-ribbon.png";
   return artworkFiles[game];
 }
