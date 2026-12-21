@@ -129,6 +129,68 @@ fn val_map_slug(key: &str) -> Option<&str> {
     val_slug(key, "val-map-page-")
 }
 
+// Loading landscapes and Riot map identities verified together in a pinned export.
+// These files are never chosen using a user-provided URL or filename.
+#[derive(Deserialize)]
+struct ValMapArtwork {
+    version: String,
+    maps: HashMap<String, ValMapAsset>,
+    images: HashMap<String, ValMapImage>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ValMapAsset {
+    asset: String,
+    legacy_key: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ValMapImage {
+    path: String,
+    width: u32,
+    height: u32,
+}
+
+static VAL_MAP_ART: LazyLock<ValMapArtwork> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../ui/valorant-map-online.json"))
+        .expect("checked VALORANT map artwork index")
+});
+
+fn val_map_image(key: &str) -> Option<&'static ValMapImage> {
+    key.strip_prefix("val-map-")?;
+    VAL_MAP_ART.images.get(&VAL_MAP_ART.maps.get(key)?.asset)
+}
+
+fn legacy_val_map_key(key: &str) -> Option<&'static str> {
+    key.strip_prefix("val-map-")?;
+    let legacy = VAL_MAP_ART.maps.get(key)?.legacy_key.as_deref()?;
+    val_map_slug(legacy)?;
+    Some(legacy)
+}
+
+impl ValMapImage {
+    fn url(&self) -> Option<String> {
+        let stem = self.path.strip_suffix(".png")?;
+        if !stem.split('/').all(|part| {
+            !part.is_empty() && part.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        }) {
+            return None;
+        }
+        Some(format!(
+            "https://explore.communitydragon.org/val/{}/shootergame/content/{}",
+            VAL_MAP_ART.version, self.path
+        ))
+    }
+
+    fn valid_png(&self, bytes: &[u8]) -> bool {
+        image_mime(bytes) == Some("image/png")
+            && bytes.get(16..20) == Some(self.width.to_be_bytes().as_slice())
+            && bytes.get(20..24) == Some(self.height.to_be_bytes().as_slice())
+            && bytes.ends_with(b"\0\0\0\0IEND\xae\x42\x60\x82")
+    }
+}
+
 const LOL_GAME_ICON: &str = "https://cmsassets.rgpub.io/sanity/images/dsfx7636/content_organization_live/fe7ae6c859e8c5a66324d6eea597f23bdc1f354a-104x104.png?accountingTag=LoL";
 
 fn game_icon_page(key: &str) -> Option<&'static str> {
@@ -201,6 +263,7 @@ fn accepted(key: &str) -> bool {
             || centered_skin_id(key).is_some()
             || val_agent_slug(key).is_some()
             || val_map_slug(key).is_some()
+            || val_map_image(key).is_some()
             || key == "game-icon-lol"
             || game_icon_page(key).is_some()
             || skin_id(key).is_some())
@@ -292,7 +355,15 @@ fn image_file(path: &Path) -> Option<Vec<u8>> {
 }
 
 fn read_cached(folder: &Path, path: &Path) -> Option<Vec<u8>> {
-    crate::safe_directory(folder).then(|| image_file(path)).flatten()
+    if !crate::safe_directory(folder) {
+        return None;
+    }
+    image_file(path).or_else(|| {
+        // Preserve valid cache files from the old map-page route,
+        // including in offline-only mode. No migration or deletion.
+        let legacy = legacy_val_map_key(path.file_stem()?.to_str()?)?;
+        image_file(&folder.join(format!("{legacy}.img")))
+    })
 }
 
 fn trim_cache_with_limit(root: &Path, incoming: u64, destination: &Path, limit: u64) -> Result<()> {
@@ -448,6 +519,27 @@ fn first_available<T>(
     }
 }
 
+fn with_val_map_source(
+    key: &str,
+    community: impl FnOnce(&ValMapImage) -> Result<Option<Vec<u8>>>,
+    previous: impl FnOnce(&str) -> Result<Option<Vec<u8>>>,
+) -> Result<Option<Vec<u8>>> {
+    let Some(image) = val_map_image(key) else { return previous(key) };
+    first_available(
+        || community(image),
+        || {
+            let source = if VAL.assets.contains_key(key) { Some(key) } else { legacy_val_map_key(key) };
+            let Some(source) = source else { return Ok(None) };
+            match previous(source) {
+                // Retain any uncertainty from the preferred endpoint instead
+                // of treating a 404 from an older source as a definite miss.
+                Err(error) if failure_reason(&error, Reason::Unavailable) == Reason::NotFound => Ok(None),
+                outcome => outcome,
+            }
+        },
+    )
+}
+
 // 404s or decode errors for a manifest are not evidence that an artwork file
 // itself is absent. Keep the actual network causes and original typed payload.
 fn metadata_fault(error: anyhow::Error, scope: Reason) -> anyhow::Error {
@@ -550,7 +642,7 @@ impl ArtworkCache {
     }
 
     fn get_reported(&self, key: &str, online: bool, report: &dyn Fn(Phase, Option<Reason>)) -> Option<Vec<u8>> {
-        self.get_inner(key, online, |key| self.download(key, report), report)
+        self.get_inner(key, online, |key| self.download_with_val_maps(key, report), report)
     }
 
     #[cfg(test)]
@@ -584,6 +676,7 @@ impl ArtworkCache {
             return None;
         }
         let provider = if is_val_key(key) { &self.val } else { &self.lol };
+        let has_val_map_source = val_map_image(key).is_some();
         {
             let mut retry = provider.retry.lock().ok()?;
             let now = Instant::now();
@@ -597,7 +690,8 @@ impl ArtworkCache {
                 report(phase, Some(cause));
                 return None;
             }
-            if let Some((_, cause)) = retry.cooldown.filter(|(until, _)| now < *until) {
+            // A Riot outage should not block the independent map mirror.
+            if let Some((_, cause)) = retry.cooldown.filter(|(until, _)| !has_val_map_source && now < *until) {
                 report(Phase::Retry, Some(cause));
                 return None;
             }
@@ -631,9 +725,11 @@ impl ArtworkCache {
                     report(Phase::Failed, Some(reason));
                     return None;
                 }
-                if matches!(reason, Reason::Metadata | Reason::SkinMetadata | Reason::VersionMetadata) {
-                    // Missing/malformed metadata for one source must not make
-                    // unrelated assets look temporarily unavailable.
+                if has_val_map_source
+                    || matches!(reason, Reason::Metadata | Reason::SkinMetadata | Reason::VersionMetadata)
+                {
+                    // A map-specific endpoint or malformed metadata must not
+                    // make unrelated assets look temporarily unavailable.
                     provider.retry.lock().ok()?.deferred.insert(key.to_owned(), (Instant::now() + RETRY, reason));
                     report(Phase::Failed, Some(reason));
                     return None;
@@ -865,6 +961,26 @@ impl ArtworkCache {
         finish_lookup(fetch_image(&url)?, uncertain)
     }
 
+    fn download_with_val_maps(&self, key: &str, report: &dyn Fn(Phase, Option<Reason>)) -> Result<Option<Vec<u8>>> {
+        with_val_map_source(
+            key,
+            |image| {
+                report(Phase::Download, None);
+                let url = image.url().context(InvalidPayload("invalid VALORANT map asset path"))?;
+                let Some(response) = self.public_response(&url)? else { return Ok(None) };
+                ensure!(
+                    response.header("Content-Type").and_then(|v| v.split(';').next())
+                        .is_some_and(|v| v.trim().eq_ignore_ascii_case("image/png")),
+                    InvalidPayload("wrong VALORANT map image content type")
+                );
+                let bytes = capped(response.into_reader(), MAX_IMAGE)?;
+                ensure!(image.valid_png(&bytes), InvalidPayload("invalid VALORANT map PNG"));
+                Ok(Some(bytes))
+            },
+            |key| self.download(key, report),
+        )
+    }
+
     fn public_response(&self, url: &str) -> Result<Option<ureq::Response>> {
         match self.client.get(url).call() {
             Ok(response) if response.status() == 200 => Ok(Some(response)),
@@ -955,6 +1071,107 @@ mod tests {
 
     const JPEG: &[u8] = b"\xff\xd8\xffdummy\xff\xd9";
     const JETT: &str = "val-portrait-ADD6443A-41BD-E414-F6AD-E58D267F4E95";
+
+    const ABYSS: &str = "val-map-224B0A95-48B9-F703-1BD8-67ACA101A61F";
+    const SUMMIT: &str = "val-map-756DA597-416B-C0F2-F47B-AFBDF28670BC";
+    const SUNSET: &str = "val-map-92584FBE-486A-B1B2-9FAA-39B0F486B498";
+
+    #[test]
+    fn val_map_assets_are_allowlisted_and_checked_as_complete_pngs() {
+        let base = "https://explore.communitydragon.org/val/13.10.00.5893614/shootergame/content/";
+        assert_eq!(VAL_MAP_ART.maps.len(), 27);
+        assert_eq!(VAL_MAP_ART.images.len(), 22);
+        for key in VAL_MAP_ART.maps.keys() {
+            assert!(accepted(key));
+            assert!(is_val_key(key));
+            assert!(val_map_image(key).unwrap().url().unwrap().starts_with(base));
+        }
+        for (key, path, size) in [
+            (ABYSS, "ui/outofgame/transitions/assets/valorant_loading_abyss.png", (1920, 1080)),
+            (SUMMIT, "ui/outofgame/transitions/assets/valorant_loading_summit.png", (3840, 2160)),
+            (SUNSET, "maps/juliett/loading_juliett.png", (1920, 1080)),
+        ] {
+            let image = val_map_image(key).unwrap();
+            assert_eq!(image.url().unwrap(), format!("{base}{path}"));
+            assert_eq!((image.width, image.height), size);
+        }
+        assert!(val_map_image(JETT).is_none());
+        assert!(!accepted("val-map-FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF"));
+        let png = hex::decode("89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de0000000c49444154789c63606060000000040001f61738550000000049454e44ae426082").unwrap();
+        let fixture = ValMapImage { path: "../not-a-map.png".into(), width: 1, height: 1 };
+        assert!(fixture.valid_png(&png));
+        assert!(!fixture.valid_png(JPEG));
+        assert!(!fixture.valid_png(&png[..64]));
+        assert!(!val_map_image(ABYSS).unwrap().valid_png(&png));
+        assert!(fixture.url().is_none());
+    }
+
+    #[test]
+    fn val_map_sources_prefer_cdragon_then_only_the_previous_riot_route() {
+        let primary = with_val_map_source(ABYSS, |image| {
+            assert!(image.path.ends_with("/valorant_loading_abyss.png"));
+            Ok(Some(vec![1]))
+        }, |_| panic!("used Riot despite a verified primary image")).unwrap();
+        assert_eq!(primary, Some(vec![1]));
+        for (key, previous_key) in [(ABYSS, "val-map-page-abyss"), (SUMMIT, "val-map-page-summit"), (SUNSET, SUNSET)] {
+            for invalid in [false, true] {
+                let result = with_val_map_source(key, |_| {
+                    if invalid { Err(InvalidPayload("invalid image").into()) } else { Ok(None) }
+                }, |fallback| {
+                    assert_eq!(fallback, previous_key);
+                    Ok(Some(JPEG.to_vec()))
+                }).unwrap();
+                assert_eq!(result.as_deref(), Some(JPEG));
+            }
+        }
+        for key in [JETT, "game-icon-val", "lol-map-11", "val-map-page-future"] {
+            with_val_map_source(key, |_| panic!("changed a non-map source"), |original| {
+                assert_eq!(original, key);
+                Ok(None)
+            }).unwrap();
+        }
+    }
+
+    #[test]
+    fn verified_val_maps_reuse_legacy_and_canonical_cache_files() {
+        let home = tempfile::tempdir().unwrap();
+        let cache = ArtworkCache::new(home.path());
+        let (folder, canonical) = cache.cache_path(SUNSET);
+        fs::create_dir_all(&folder).unwrap();
+        let old = folder.join("val-map-page-abyss.img");
+        fs::write(&old, JPEG).unwrap();
+        fs::write(&canonical, JPEG).unwrap();
+        for key in [ABYSS, SUNSET] {
+            assert_eq!(cache.cached(key).as_deref(), Some(JPEG));
+            assert_eq!(cache.get_with(key, false, |_| panic!("offline used network")).as_deref(), Some(JPEG));
+            assert_eq!(cache.get_with(key, true, |_| panic!("cached map used network")).as_deref(), Some(JPEG));
+        }
+        assert!(old.is_file());
+        assert!(!cache.cache_path(ABYSS).1.exists());
+    }
+
+    #[test]
+    fn a_val_map_source_failure_preserves_the_reason_without_throttling_other_assets() {
+        let home = tempfile::tempdir().unwrap();
+        let cache = ArtworkCache::new(home.path());
+        let state = std::cell::Cell::new(None);
+        let report = |phase, reason| state.set(Some((phase, reason)));
+        assert!(cache.get_inner(ABYSS, true, |key| {
+            with_val_map_source(key, |_| Err(Fault(Reason::Timeout).into()), |_| Err(Fault(Reason::NotFound).into()))
+        }, &report).is_none());
+        assert_eq!(state.get(), Some((Phase::Failed, Some(Reason::Timeout))));
+        assert!(cache.get_inner(ABYSS, true, |_| panic!("retried same map immediately"), &report).is_none());
+        assert_eq!(state.get(), Some((Phase::Retry, Some(Reason::Timeout))));
+        for other in [SUMMIT, JETT] {
+            assert_eq!(cache.get_with(other, true, |_| Ok(Some(JPEG.to_vec()))).as_deref(), Some(JPEG));
+        }
+
+        let home = tempfile::tempdir().unwrap();
+        let cache = ArtworkCache::new(home.path());
+        assert!(cache.get_with(JETT, true, |_| Err(Fault(Reason::Network).into())).is_none());
+        assert!(cache.get_with("game-icon-val", true, |_| panic!("old Riot cooldown not retained")).is_none());
+        assert_eq!(cache.get_with(SUMMIT, true, |_| Ok(Some(JPEG.to_vec()))).as_deref(), Some(JPEG));
+    }
 
     #[test]
     fn centered_raw_normalizes_client_base_and_chroma_parent_paths() {

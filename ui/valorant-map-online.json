@@ -1,0 +1,447 @@
+{
+  "version": "13.10.00.5893614",
+  "maps": {
+    "val-map-224B0A95-48B9-F703-1BD8-67ACA101A61F": {
+      "asset": "abyss",
+      "aliases": [
+        "Abyss",
+        "幽邃地窟",
+        "深窟幽境",
+        "Infinity",
+        "/Game/Maps/Infinity/Infinity",
+        "ShooterGame/Content/Maps/Infinity/Infinity_PrimaryAsset",
+        "Infinity_PrimaryAsset"
+      ],
+      "legacyKey": "val-map-page-abyss"
+    },
+    "val-map-7EAECC1B-4337-BBF6-6AB9-04B8F06B3319": {
+      "asset": "ascent",
+      "aliases": [
+        "Ascent",
+        "亚海悬城",
+        "義境空島",
+        "/Game/Maps/Ascent/Ascent",
+        "ShooterGame/Content/Maps/Ascent/Ascent_PrimaryAsset",
+        "Ascent_PrimaryAsset"
+      ]
+    },
+    "val-map-1F10DAB3-4294-3827-FA35-C2AA00213CF3": {
+      "asset": "range-v2",
+      "aliases": [
+        "Basic Training",
+        "基础训练",
+        "基礎訓練",
+        "NPEV2",
+        "/Game/Maps/NPEV2/NPEV2",
+        "ShooterGame/Content/Maps/NPEV2/NPEV2_PrimaryAsset",
+        "NPEV2_PrimaryAsset"
+      ],
+      "legacyKey": "val-map-page-basic-training"
+    },
+    "val-map-2C9D57EC-4431-9C5E-2939-8F9EF6DD5CBA": {
+      "asset": "bind",
+      "aliases": [
+        "Bind",
+        "源工重镇",
+        "劫境之地",
+        "Duality",
+        "/Game/Maps/Duality/Duality",
+        "ShooterGame/Content/Maps/Duality/Duality_PrimaryAsset",
+        "Duality_PrimaryAsset"
+      ]
+    },
+    "val-map-2FB9A4FD-47B8-4E7D-A969-74B4046EBD53": {
+      "asset": "breeze",
+      "aliases": [
+        "Breeze",
+        "微风岛屿",
+        "熱帶樂園",
+        "Foxtrot",
+        "/Game/Maps/Foxtrot/Foxtrot",
+        "ShooterGame/Content/Maps/FoxTrot/Foxtrot_PrimaryAsset",
+        "Foxtrot_PrimaryAsset"
+      ]
+    },
+    "val-map-1C18AB1F-420D-0D8B-71D0-77AD3C439115": {
+      "asset": "corrode",
+      "aliases": [
+        "Corrode",
+        "盐海矿镇",
+        "晶蝕之地",
+        "Rook",
+        "/Game/Maps/Rook/Rook",
+        "ShooterGame/Content/Maps/Rook/Rook_PrimaryAsset",
+        "Rook_PrimaryAsset"
+      ],
+      "legacyKey": "val-map-page-corrode"
+    },
+    "val-map-690B3ED2-4DFF-945B-8223-6DA834E30D24": {
+      "asset": "district",
+      "aliases": [
+        "District",
+        "商街",
+        "鐵蹄特區",
+        "HURM_Alley",
+        "/Game/Maps/HURM/HURM_Alley/HURM_Alley",
+        "ShooterGame/Content/Maps/HURM/HURM_Alley/HURM_Alley_PrimaryAsset",
+        "HURM_Alley_PrimaryAsset"
+      ]
+    },
+    "val-map-2C09D728-42D5-30D8-43DC-96A05CC7EE9D": {
+      "asset": "drift",
+      "aliases": [
+        "Drift",
+        "渔市",
+        "浮木港灣",
+        "HURM_Helix",
+        "/Game/Maps/HURM/HURM_Helix/HURM_Helix",
+        "ShooterGame/Content/Maps/HURM/HURM_Helix/HURM_Helix_PrimaryAsset",
+        "HURM_Helix_PrimaryAsset"
+      ]
+    },
+    "val-map-B529448B-4D60-346E-E89E-00A4C527A405": {
+      "asset": "fracture",
+      "aliases": [
+        "Fracture",
+        "裂变峡谷",
+        "天漠之峽",
+        "Canyon",
+        "/Game/Maps/Canyon/Canyon",
+        "ShooterGame/Content/Maps/Canyon/Canyon_PrimaryAsset",
+        "Canyon_PrimaryAsset"
+      ]
+    },
+    "val-map-DD3A1CD9-41B1-50EA-3BD6-A7BB3C5978BD": {
+      "asset": "gauntlet",
+      "aliases": [
+        "Gauntlet",
+        "异变轮战",
+        "大亂鬥",
+        "AbilityDraft",
+        "/Game/Maps/AbilityDraft/AbilityDraft",
+        "ShooterGame/Content/Maps/AbilityDraft/ADraft_PrimaryAsset",
+        "ADraft_PrimaryAsset"
+      ],
+      "legacyKey": "val-map-page-gauntlet"
+    },
+    "val-map-D6336A5A-428F-C591-98DB-C8A291159134": {
+      "asset": "glitch",
+      "aliases": [
+        "Glitch",
+        "乱次元",
+        "詭滅之地",
+        "HURM_HighTide",
+        "/Game/Maps/HURM/HURM_HighTide/HURM_HighTide",
+        "ShooterGame/Content/Maps/HURM/HURM_HighTide/HURM_HighTide_PrimaryAsset",
+        "HURM_HighTide_PrimaryAsset"
+      ],
+      "legacyKey": "val-map-page-glitch"
+    },
+    "val-map-2BEE0DC9-4FFE-519B-1CBD-7FBE763A6047": {
+      "asset": "haven",
+      "aliases": [
+        "Haven",
+        "隐世修所",
+        "遺落境地",
+        "Triad",
+        "/Game/Maps/Triad/Triad",
+        "ShooterGame/Content/Maps/Triad/Triad_PrimaryAsset",
+        "Triad_PrimaryAsset"
+      ]
+    },
+    "val-map-E2AD5C54-4114-A870-9641-8EA21279579A": {
+      "asset": "icebox",
+      "aliases": [
+        "Icebox",
+        "森寒冬港",
+        "極地寒港",
+        "Port",
+        "/Game/Maps/Port/Port",
+        "ShooterGame/Content/Maps/Port/Port_PrimaryAsset",
+        "Port_PrimaryAsset"
+      ]
+    },
+    "val-map-12452A9D-48C3-0B02-E7EB-0381C3520404": {
+      "asset": "kasbah",
+      "aliases": [
+        "Kasbah",
+        "古城",
+        "阿拉伯堡壘",
+        "HURM_Bowl",
+        "/Game/Maps/HURM/HURM_Bowl/HURM_Bowl",
+        "ShooterGame/Content/Maps/HURM/HURM_Bowl/HURM_Bowl_PrimaryAsset",
+        "HURM_Bowl_PrimaryAsset"
+      ]
+    },
+    "val-map-2FE4ED3A-450A-948B-6D6B-E89A78E680A9": {
+      "asset": "lotus",
+      "aliases": [
+        "Lotus",
+        "莲华古城",
+        "蓮華古城",
+        "Jam",
+        "/Game/Maps/Jam/Jam",
+        "ShooterGame/Content/Maps/Jam/Jam_PrimaryAsset",
+        "Jam_PrimaryAsset"
+      ]
+    },
+    "val-map-FD267378-4D1D-484F-FF52-77821ED10DC2": {
+      "asset": "pearl",
+      "aliases": [
+        "Pearl",
+        "深海明珠",
+        "深海遺珠",
+        "Pitt",
+        "/Game/Maps/Pitt/Pitt",
+        "ShooterGame/Content/Maps/Pitt/Pitt_PrimaryAsset",
+        "Pitt_PrimaryAsset"
+      ]
+    },
+    "val-map-DE28AA9B-4CBE-1003-320E-6CB3EC309557": {
+      "asset": "piazza",
+      "aliases": [
+        "Piazza",
+        "小镇",
+        "義式廣場",
+        "HURM_Yard",
+        "/Game/Maps/HURM/HURM_Yard/HURM_Yard",
+        "ShooterGame/Content/Maps/HURM/HURM_Yard/HURM_Yard_PrimaryAsset",
+        "HURM_Yard_PrimaryAsset"
+      ]
+    },
+    "val-map-A9009649-421F-D5D5-F80C-0CBE02C125BB": {
+      "asset": "skirmish",
+      "aliases": [
+        "Skirmish A",
+        "斗牛 1",
+        "火線交鋒A",
+        "Skirmish_A",
+        "/Game/Maps/Duel/Duel_1/Skirmish_A",
+        "ShooterGame/Content/Maps/Duel/Duel_1/Skirmish_1_PrimaryAsset",
+        "Skirmish_1_PrimaryAsset"
+      ],
+      "legacyKey": "val-map-page-skirmish-a"
+    },
+    "val-map-A38A3F9A-4042-844C-8970-A3AC2F7CE93D": {
+      "asset": "skirmish",
+      "aliases": [
+        "Skirmish B",
+        "斗牛 2",
+        "火線交鋒B",
+        "Skirmish_B",
+        "/Game/Maps/Duel/Duel_2/Skirmish_B",
+        "ShooterGame/Content/Maps/Duel/Duel_2/Skirmish_2_PrimaryAsset",
+        "Skirmish_2_PrimaryAsset"
+      ],
+      "legacyKey": "val-map-page-skirmish-b"
+    },
+    "val-map-A264DE0F-4A04-9C78-C97A-A6B192CE6E86": {
+      "asset": "skirmish",
+      "aliases": [
+        "Skirmish C",
+        "斗牛 3",
+        "火線交鋒C",
+        "Skirmish_C",
+        "/Game/Maps/Duel/Duel_3/Skirmish_C",
+        "ShooterGame/Content/Maps/Duel/Duel_3/Skirmish_3_PrimaryAsset",
+        "Skirmish_3_PrimaryAsset"
+      ],
+      "legacyKey": "val-map-page-skirmish-c"
+    },
+    "val-map-1C7555FC-4BC6-3B98-9674-789D47EF6C50": {
+      "asset": "skirmish",
+      "aliases": [
+        "Skirmish D",
+        "斗牛 4",
+        "火線交鋒D",
+        "Skirmish_D",
+        "/Game/Maps/Duel/Duel_Platform/Skirmish_D",
+        "ShooterGame/Content/Maps/Duel/Duel_Platform/Skirmish_D_PrimaryAsset",
+        "Skirmish_D_PrimaryAsset"
+      ],
+      "legacyKey": "val-map-page-skirmish-d"
+    },
+    "val-map-4490F1D6-4818-BF5F-9B3A-9C9A8DBB52ED": {
+      "asset": "skirmish",
+      "aliases": [
+        "Skirmish E",
+        "斗牛 5",
+        "火線交鋒E",
+        "Skirmish_E",
+        "/Game/Maps/Duel/Duel_Heady/Skirmish_E",
+        "ShooterGame/Content/Maps/Duel/Duel_Heady/Duel_Heady_PrimaryAsset",
+        "Duel_Heady_PrimaryAsset"
+      ],
+      "legacyKey": "val-map-page-skirmish-e"
+    },
+    "val-map-D960549E-485C-E861-8D71-AA9D1AED12A2": {
+      "asset": "split",
+      "aliases": [
+        "Split",
+        "霓虹町",
+        "雙塔迷城",
+        "Bonsai",
+        "/Game/Maps/Bonsai/Bonsai",
+        "ShooterGame/Content/Maps/Bonsai/Bonsai_PrimaryAsset",
+        "Bonsai_PrimaryAsset"
+      ]
+    },
+    "val-map-756DA597-416B-C0F2-F47B-AFBDF28670BC": {
+      "asset": "summit",
+      "aliases": [
+        "Summit",
+        "天枢云阙",
+        "頂峰亭閣",
+        "Plummet",
+        "/Game/Maps/Plummet/Plummet",
+        "ShooterGame/Content/Maps/Plummet/Plummet_PrimaryAsset",
+        "Plummet_PrimaryAsset"
+      ],
+      "legacyKey": "val-map-page-summit"
+    },
+    "val-map-92584FBE-486A-B1B2-9FAA-39B0F486B498": {
+      "asset": "sunset",
+      "aliases": [
+        "Sunset",
+        "日落之城",
+        "Juliett",
+        "/Game/Maps/Juliett/Juliett",
+        "ShooterGame/Content/Maps/Juliett/Juliett_PrimaryAsset",
+        "Juliett_PrimaryAsset"
+      ]
+    },
+    "val-map-EE613EE9-28B7-4BEB-9666-08DB13BB2244": {
+      "asset": "the-range",
+      "aliases": [
+        "The Range",
+        "靶场",
+        "訓練場",
+        "Range",
+        "/Game/Maps/Poveglia/Range",
+        "ShooterGame/Content/Maps/Poveglia/Poveglia_PrimaryAsset",
+        "Poveglia_PrimaryAsset"
+      ]
+    },
+    "val-map-5914D1E0-40C4-CFDD-6B88-EBA06347686C": {
+      "asset": "range-v2",
+      "aliases": [
+        "RangeV2",
+        "/Game/Maps/PovegliaV2/RangeV2",
+        "ShooterGame/Content/Maps/PovegliaV2/PovegliaV2_PrimaryAsset",
+        "PovegliaV2_PrimaryAsset"
+      ]
+    }
+  },
+  "images": {
+    "abyss": {
+      "path": "ui/outofgame/transitions/assets/valorant_loading_abyss.png",
+      "width": 1920,
+      "height": 1080
+    },
+    "ascent": {
+      "path": "ui/outofgame/transitions/assets/loading_ascent.png",
+      "width": 1920,
+      "height": 1080
+    },
+    "bind": {
+      "path": "ui/outofgame/transitions/assets/loading_bind.png",
+      "width": 1920,
+      "height": 1080
+    },
+    "breeze": {
+      "path": "ui/outofgame/transitions/assets/valorant_loading_breeze.png",
+      "width": 3840,
+      "height": 2160
+    },
+    "corrode": {
+      "path": "ui/outofgame/transitions/assets/valorant_loading_corrode.png",
+      "width": 3840,
+      "height": 2160
+    },
+    "district": {
+      "path": "ui/outofgame/transitions/assets/loading_hurm_alley.png",
+      "width": 1920,
+      "height": 1080
+    },
+    "drift": {
+      "path": "ui/outofgame/transitions/assets/loading_hurm_helix.png",
+      "width": 1920,
+      "height": 1080
+    },
+    "fracture": {
+      "path": "ui/outofgame/transitions/assets/loading_canyon.png",
+      "width": 1920,
+      "height": 1080
+    },
+    "gauntlet": {
+      "path": "maps/abilitydraft/adraft_screenload.png",
+      "width": 1920,
+      "height": 1080
+    },
+    "glitch": {
+      "path": "ui/outofgame/transitions/assets/valorant_loading_glitch.png",
+      "width": 1920,
+      "height": 1080
+    },
+    "haven": {
+      "path": "ui/outofgame/transitions/assets/loading_haven.png",
+      "width": 1920,
+      "height": 1080
+    },
+    "icebox": {
+      "path": "ui/outofgame/transitions/assets/loading_icebox.png",
+      "width": 1920,
+      "height": 1080
+    },
+    "kasbah": {
+      "path": "ui/outofgame/transitions/assets/loading_hurm_bowl.png",
+      "width": 1920,
+      "height": 1080
+    },
+    "lotus": {
+      "path": "ui/outofgame/transitions/assets/loading_lotus.png",
+      "width": 3840,
+      "height": 2160
+    },
+    "pearl": {
+      "path": "ui/outofgame/transitions/assets/loading_pearl.png",
+      "width": 1920,
+      "height": 1080
+    },
+    "piazza": {
+      "path": "ui/outofgame/transitions/assets/loading_hurm_yard.png",
+      "width": 1920,
+      "height": 1080
+    },
+    "range-v2": {
+      "path": "maps/povegliav2/rangev2_loadingpreview.png",
+      "width": 3840,
+      "height": 2160
+    },
+    "skirmish": {
+      "path": "ui/outofgame/transitions/assets/valorant_loading_skirmish.png",
+      "width": 3840,
+      "height": 2160
+    },
+    "split": {
+      "path": "ui/outofgame/transitions/assets/loading_split.png",
+      "width": 1920,
+      "height": 1080
+    },
+    "summit": {
+      "path": "ui/outofgame/transitions/assets/valorant_loading_summit.png",
+      "width": 3840,
+      "height": 2160
+    },
+    "sunset": {
+      "path": "maps/juliett/loading_juliett.png",
+      "width": 1920,
+      "height": 1080
+    },
+    "the-range": {
+      "path": "ui/outofgame/transitions/assets/loading_range.png",
+      "width": 1920,
+      "height": 1080
+    }
+  }
+}
