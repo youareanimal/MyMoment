@@ -196,7 +196,7 @@ export function AppContextMenu({
           action.run();
         }}>{action.label}</button>
       ))}
-      {request.editor && <span className="mmContextPasteHint">粘贴：按 Ctrl+V（Mac：⌘V）</span>}
+      {request.editor && <span className="mmContextPasteHint">粘贴：按 Esc 回到输入框，再按 Ctrl+V（Mac：⌘V）</span>}
     </div>,
     host,
   );
