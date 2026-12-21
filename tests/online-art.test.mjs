@@ -38,6 +38,18 @@ test("local-only mode still requests cached images but never passes a third-part
     "http://moment.localhost/art/lol-splash-Syndra?v=0");
   assert.equal(artworkUrl("lol-skin-134006", 0, false),
     "http://moment.localhost/art/lol-skin-134006?v=0");
+  assert.equal(artworkUrl("lol-centered-Syndra", 0, false),
+    "http://moment.localhost/art/lol-centered-Syndra?v=0");
+  assert.equal(artworkUrl("lol-centered-skin-134006", 0, false),
+    "http://moment.localhost/art/lol-centered-skin-134006?v=0");
+  assert.equal(artworkUrl("lol-badge-rift", 0, false),
+    "http://moment.localhost/art/lol-badge-rift?v=0");
+  assert.equal(artworkUrl("val-agent-miks", 0, false),
+    "http://moment.localhost/art/val-agent-miks?v=0");
+  assert.equal(artworkUrl("val-map-page-abyss", 0, false),
+    "http://moment.localhost/art/val-map-page-abyss?v=0");
+  assert.equal(artworkUrl("game-icon-lol", 0, false),
+    "http://moment.localhost/art/game-icon-lol?v=0");
   for (const key of ["https://example.org/img", "../library.db", "val-map-a", "lol-map-11?x=1", "lol-portrait-Champion%20Name", "lol-skin-0", "lol-skin-0134006"])
     assert.equal(artworkUrl(key, 0, false), undefined);
 });
@@ -59,13 +71,21 @@ test("embedded window controls keep their required Tauri permissions", () => {
   assert.match(rail, /data-tauri-drag-region="deep"/);
 });
 
-test("LoL map badges use bundled official logos and VAL keeps local pose fallback", () => {
+test("LoL map badges route through the native cache and VAL keeps online fallbacks", () => {
   const map = readFileSync(new URL("../ui/match-map.ts", import.meta.url), "utf8");
-  assert.match(map, /summoners-rift-logo\.png/);
-  assert.match(map, /howling-abyss-logo\.png/);
+  assert.match(map, /const RIFT_BADGE = "lol-badge-rift"/);
+  assert.match(map, /const ARAM_BADGE = "lol-badge-aram"/);
   const gameArt = readFileSync(new URL("../ui/game-art.ts", import.meta.url), "utf8");
   assert.match(gameArt, /const splashFallback = game === "val" \? \(localSplash \?\? localPortrait\) : localPortrait;/);
-  assert.match(gameArt, /splash: online\.splash \?\? splashFallback/);
+  assert.match(gameArt, /splash: online\.splash \?\? \(localSplashEn \?\? splashFallback\)/);
+  assert.match(gameArt, /valAgentFallback/);
+  assert.match(gameArt, /valMapFallback/);
+  const components = readFileSync(new URL("../ui/components.tsx", import.meta.url), "utf8");
+  assert.match(components, /import\.meta\.env\.MODE === "public-release"/);
+  assert.match(components, /game-icon-" \+ game/);
+  const app = readFileSync(new URL("../ui/main.tsx", import.meta.url), "utf8");
+  assert.match(app, /poster: current\.game === "lol" \? skinPath \|\| fallback : fallback/);
+  assert.doesNotMatch(app, /poster: skin\?\.banner \|\| fallback/);
   for (const file of [
     "../public/game-art/lol/maps/summoners-rift-logo.png",
     "../public/game-art/lol/maps/howling-abyss-logo.png",

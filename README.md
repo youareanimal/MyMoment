@@ -46,7 +46,7 @@ MyMoment 是一个 **Windows x64 国服录像库**。它只读取英雄联盟和
 - 昵称可从能核实的本地录像记录补齐，手动别名仍优先。
 - 两款游戏原生录制目录中的新长录像会延迟收录；已确认临时消失的未整理条目不会堆进离线列表，程序不删除原片。
 - 手动添加历史目录的入口在「设置中心 → 录像目录 → 添加目录」。
-- Public Release builds include only the two built-in abstract wallpapers. The source credits in [ARTWORK-NOTICES.md](./ARTWORK-NOTICES.md) still apply to the legacy art in the source tree, which is not embedded in the public binaries.
+- Public Release builds bundle only the software logo and the two built-in abstract wallpapers. All LoL/VAL game artwork (icons, badges, maps, portraits, posters and Center IMG) is fetched on demand through the native cache; no recordings, private caches or game-art directories are embedded.
 - 「设置中心 → 在线升级」可检查本仓库 GitHub Release 的最新版本；下载后先校验 SHA-256，再解压并重启完成安装。
 - 每次合并到 main 会自动构建，并以 `v<版本>.<run_number>` 的 tag 新建 GitHub Release。
 

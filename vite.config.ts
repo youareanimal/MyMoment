@@ -5,15 +5,18 @@ import tailwindcss from "@tailwindcss/vite";
 // @ts-expect-error The local preview middleware is plain Node JavaScript without a declaration file.
 import { previewLibrary } from "./scripts/preview-library.mjs";
 
-const publicReleaseWallpapers = ["lol-default.webp", "val-default.webp"] as const;
+const publicReleaseFiles = [
+  "brand/mymoment-vault-c-192.png",
+  "default-art/lol-default.webp",
+  "default-art/val-default.webp",
+] as const;
 
 function publicReleaseArtwork(): Plugin {
   return {
-    name: "public-release-wallpaper-allowlist",
+    name: "public-release-allowlist",
     apply: "build",
     generateBundle() {
-      for (const file of publicReleaseWallpapers) {
-        const relative = "default-art/" + file;
+      for (const relative of publicReleaseFiles) {
         this.emitFile({
           type: "asset",
           fileName: relative,
@@ -31,6 +34,8 @@ export default defineConfig(({ mode }) => ({
     previewLibrary(),
     ...(mode === "public-release" ? [publicReleaseArtwork()] : []),
   ],
+  // Release builds emit only the three explicit files above. Every game asset
+  // is fetched through the native artwork cache instead of being bundled.
   publicDir: mode === "public-release" ? false : "public",
   clearScreen: false,
 }));

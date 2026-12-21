@@ -98,6 +98,7 @@ import {PosterDock,usePosterLayout} from "./poster-desktop";
 import { applyPosterRightEdge } from "./poster-right-edge";
 import {centeredHero,centerPath,isFixtureMatch,matchLoLSkin} from "./centered-hero";
 import { matchMapView } from "./match-map";
+import { artworkUrl } from "./online-art";
 import {canonicalChampionCode,nationalChampionTitle} from "./champion-names";
 import type {CSSProperties} from "react";
 import { AppearancePanel, useAppearance } from "./appearance-panel";
@@ -307,6 +308,13 @@ function MatchSection({
   const clipListId = useId();
   const [failedCentered,setFailedCentered]=useState<Set<string>>(()=>new Set());
   const [failedArtwork,setFailedArtwork]=useState<Set<string>>(()=>new Set());
+  const artworkEpoch = useArtworkEpoch();
+  useEffect(() => {
+    // The native cache may recover after its cooldown or an online event;
+    // retry all previously failed candidates on the next artwork epoch.
+    setFailedCentered(new Set());
+    setFailedArtwork(new Set());
+  }, [artworkEpoch]);
   const showClips = !compact || expanded;
   const clipRegion = useRef<HTMLDivElement>(null);
   const clipMotion = useRef<Animation | null>(null);
@@ -390,18 +398,20 @@ function MatchSection({
     ? items[0].previewSplash
     : undefined;
   let centered=centeredHero(items,code);
-  if(centered&&failedCentered.has(centerPath(centered)))centered=centeredHero(items,code,true);
-  if(centered&&failedCentered.has(centerPath(centered)))centered=undefined;
-  // An equipped skin is the most specific artwork available. The generic
-  // champion splash is only a fallback when the skin route is absent.
-  const skinArt = centered?.skinId !== undefined ? centerPath(centered) : undefined;
+  const centerSrc = (value: Parameters<typeof centerPath>[0]) => centerPath(value, artworkEpoch, localOnlyArtwork());
+  if(centered&&failedCentered.has(centerSrc(centered)))centered=centeredHero(items,code,true);
+  if(centered&&failedCentered.has(centerSrc(centered)))centered=undefined;
+  // LoL poster priority is skin Center IMG -> base champion Center IMG ->
+  // Portrait. The skin splash patch is metadata only and never outranks the
+  // verified centered art.
+  const skinArt = centered?.skinId !== undefined ? centerSrc(centered) : undefined;
   const baseCentered = centered?.skinId !== undefined ? centeredHero(items,code,true) : centered;
   const candidates = (game === "lol"
-    ? [skinArt, baseCentered ? centerPath(baseCentered) : undefined, portrait]
+    ? [skinArt, baseCentered ? centerSrc(baseCentered) : undefined, portrait]
     : [fullArt, previewSplash, splashFallback, portrait])
     .filter((value): value is string => !!value && !failedArtwork.has(value));
   const splash = candidates[0];
-  const activeCentered=baseCentered&&splash===centerPath(baseCentered)?baseCentered:undefined;
+  const activeCentered=baseCentered&&splash===centerSrc(baseCentered)?baseCentered:undefined;
   const localPose = !!splash && splash.startsWith("/game-art/") &&
     !splash.startsWith("/game-art/lol/preview-");
   const artStyle=splash ? {
@@ -411,6 +421,7 @@ function MatchSection({
   } as CSSProperties : undefined;
   const { mapUnknown, aramIconOnly, inlineMapBadge, inlineMapLabel, mapLabel } =
     matchMapView(game, details?.map, details?.mode, !!identity);
+  const inlineMapBadgeSrc = artworkUrl(inlineMapBadge, artworkEpoch, localOnlyArtwork());
   const championTitle = game === "lol" ? nationalChampionTitle(details?.hero ?? details?.heroLabel, details?.heroEn) : undefined;
   const heading = championTitle || details?.heroLabel || details?.hero || (identity ? "已关联对局" : "未关联对局");
   const headingHint =
@@ -519,8 +530,8 @@ function MatchSection({
           </div>
           <div className="resultText" data-poster-copy="result">
             <div className="matchResultWithMap">
-              {inlineMapBadge ? (
-                <img className="matchResultMapBadge" src={inlineMapBadge}
+              {inlineMapBadgeSrc ? (
+                <img className="matchResultMapBadge" src={inlineMapBadgeSrc}
                   alt={inlineMapLabel} title={inlineMapLabel} width={28} height={28} loading="lazy" />
               ) : (
                 <i className="matchResultMapSpacer" aria-hidden="true" />
@@ -1531,15 +1542,19 @@ function App() {
     const code = current.game === "lol" ? canonicalChampionCode(current.hero, current.heroEn) : undefined;
     const skin = matchLoLSkin(items, code);
     const artwork = matchArtwork(current.game, current.hero, current.map, current.heroEn);
-    const base = centeredHero(items, code, true);
-    const basePath = base ? centerPath(base) : undefined;
+    const centered = current.game === "lol" ? centeredHero(items, code) : undefined;
+    const skinPath = centered?.skinId !== undefined
+      ? centerPath(centered, artworkEpoch, localOnlyArtwork())
+      : undefined;
+    const base = centered?.skinId !== undefined ? centeredHero(items, code, true) : centered;
+    const basePath = base ? centerPath(base, artworkEpoch, localOnlyArtwork()) : undefined;
     const fallback = current.game === "lol"
       ? basePath || artwork.portrait
       : artwork.splash || artwork.portrait;
     return {
-      poster: skin?.banner || fallback,
+      poster: current.game === "lol" ? skinPath || fallback : fallback,
       fallback,
-      finalFallback: fallback,
+      finalFallback: artwork.portrait,
       skin: skin?.name,
       hero: current.hero,
     };
