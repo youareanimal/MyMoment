@@ -1,10 +1,11 @@
 /// <reference types="vite/client" />
 import { useSyncExternalStore } from "react";
 import type { Game } from "./model";
+import { verifiedValMapKey } from "./val-map-art";
 import lolIndex from "./lol-art.json";
 import valIndex from "./val-art.json";
 import { aliases as catalogAliases } from "./valorant-online.json";
-import { artKey as keyFor, artworkUrl, uniqueArtAliases, lolMapId, lolPortraitCode, verifiedValMapKey } from "./online-art";
+import { artKey as keyFor, artworkUrl, uniqueArtAliases, lolMapId, lolPortraitCode } from "./online-art";
 
 type Index = {
   portrait: Record<string, string>;

@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { artKey, artworkUrl, lolMapId, lolPortraitCode, uniqueArtAliases, verifiedValMapKey } from "../ui/online-art.ts";
+import { artKey, artworkUrl, lolMapId, lolPortraitCode, uniqueArtAliases } from "../ui/online-art.ts";
+import { verifiedValMapKey } from "../ui/val-map-art.ts";
 import { artworkCandidates, artworkHint, artworkPresentation, artworkRequest, artworkRequestId, parseArtworkStatus } from "../ui/artwork-status.ts";
 const metadata = (name) => JSON.parse(readFileSync(new URL("../ui/" + name, import.meta.url)));
 
@@ -107,7 +108,7 @@ test("VAL map fixtures use one verified native key across recording IDs and lang
       assert.equal(verifiedValMapKey(" " + name + " "), "val-map-" + id, name);
     }
   }
-  const manifest = metadata("valorant-map-art.json");
+  const manifest = metadata("valorant-map-online.json");
   assert.equal(Object.keys(manifest.maps).length, 27);
   assert.equal(Object.keys(manifest.images).length, 22);
   for (const [key, {asset, aliases}] of Object.entries(manifest.maps)) {
@@ -125,6 +126,7 @@ test("the public desktop recording banner requests map art through the native ca
     configFile: false,
     root: fileURLToPath(new URL("..", import.meta.url)),
     mode: "public-release",
+    optimizeDeps: { noDiscovery: true },
     appType: "custom",
     server: { middlewareMode: true, hmr: false, watch: null },
   });

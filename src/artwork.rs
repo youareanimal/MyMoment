@@ -137,7 +137,7 @@ struct ValMapImage {
 }
 
 static VAL_MAP_ART: LazyLock<ValMapArtwork> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("../ui/valorant-map-art.json"))
+    serde_json::from_str(include_str!("../ui/valorant-map-online.json"))
         .expect("checked VALORANT map artwork index")
 });
 
@@ -294,7 +294,15 @@ fn image_file(path: &Path) -> Option<Vec<u8>> {
 }
 
 fn read_cached(folder: &Path, path: &Path) -> Option<Vec<u8>> {
-    crate::safe_directory(folder).then(|| image_file(path)).flatten()
+    if !crate::safe_directory(folder) {
+        return None;
+    }
+    image_file(path).or_else(|| {
+        // Preserve valid cache files from the old map-page route,
+        // including in offline-only mode. No migration or deletion.
+        let legacy = legacy_val_map_key(path.file_stem()?.to_str()?)?;
+        image_file(&folder.join(format!("{legacy}.img")))
+    })
 }
 
 fn trim_cache_with_limit(root: &Path, incoming: u64, destination: &Path, limit: u64) -> Result<()> {
@@ -552,16 +560,7 @@ impl ArtworkCache {
             return None;
         }
         let (folder, path) = self.cache_path(key);
-        self.read_key_cache(key, &folder, &path)
-    }
-
-    fn read_key_cache(&self, key: &str, folder: &Path, path: &Path) -> Option<Vec<u8>> {
-        read_cached(folder, path).or_else(|| {
-            // Preserve valid cache files from the old map-page route,
-            // including in offline-only mode. No migration or deletion.
-            let legacy = legacy_val_map_key(key)?;
-            read_cached(folder, &folder.join(format!("{legacy}.img")))
-        })
+        read_cached(&folder, &path)
     }
 
     pub fn get(&self, key: &str, online: bool) -> Option<Vec<u8>> {
@@ -569,7 +568,7 @@ impl ArtworkCache {
     }
 
     fn get_reported(&self, key: &str, online: bool, report: &dyn Fn(Phase, Option<Reason>)) -> Option<Vec<u8>> {
-        self.get_inner(key, online, |key| self.download(key, report), report)
+        self.get_inner(key, online, |key| self.download_with_val_maps(key, report), report)
     }
 
     #[cfg(test)]
@@ -594,7 +593,7 @@ impl ArtworkCache {
             return None;
         }
         let (folder, path) = self.cache_path(key);
-        if let Some(bytes) = self.read_key_cache(key, &folder, &path) {
+        if let Some(bytes) = read_cached(&folder, &path) {
             report(Phase::Ready, None);
             return Some(bytes);
         }
@@ -666,26 +665,6 @@ impl ArtworkCache {
     }
 
     fn download(&self, key: &str, report: &dyn Fn(Phase, Option<Reason>)) -> Result<Option<Vec<u8>>> {
-        with_val_map_source(
-            key,
-            |image| {
-                report(Phase::Download, None);
-                let url = image.url().context(InvalidPayload("invalid VALORANT map asset path"))?;
-                let Some(response) = self.public_response(&url)? else { return Ok(None) };
-                ensure!(
-                    response.header("Content-Type").and_then(|v| v.split(';').next())
-                        .is_some_and(|v| v.trim().eq_ignore_ascii_case("image/png")),
-                    InvalidPayload("wrong VALORANT map image content type")
-                );
-                let bytes = capped(response.into_reader(), MAX_IMAGE)?;
-                ensure!(image.valid_png(&bytes), InvalidPayload("invalid VALORANT map PNG"));
-                Ok(Some(bytes))
-            },
-            |key| self.download_existing(key, report),
-        )
-    }
-
-    fn download_existing(&self, key: &str, report: &dyn Fn(Phase, Option<Reason>)) -> Result<Option<Vec<u8>>> {
         let fetch_image = |url: &str| {
             report(Phase::Download, None);
             self.fetch_image(url)
@@ -880,6 +859,26 @@ impl ArtworkCache {
             }
         };
         finish_lookup(fetch_image(&url)?, uncertain)
+    }
+
+    fn download_with_val_maps(&self, key: &str, report: &dyn Fn(Phase, Option<Reason>)) -> Result<Option<Vec<u8>>> {
+        with_val_map_source(
+            key,
+            |image| {
+                report(Phase::Download, None);
+                let url = image.url().context(InvalidPayload("invalid VALORANT map asset path"))?;
+                let Some(response) = self.public_response(&url)? else { return Ok(None) };
+                ensure!(
+                    response.header("Content-Type").and_then(|v| v.split(';').next())
+                        .is_some_and(|v| v.trim().eq_ignore_ascii_case("image/png")),
+                    InvalidPayload("wrong VALORANT map image content type")
+                );
+                let bytes = capped(response.into_reader(), MAX_IMAGE)?;
+                ensure!(image.valid_png(&bytes), InvalidPayload("invalid VALORANT map PNG"));
+                Ok(Some(bytes))
+            },
+            |key| self.download(key, report),
+        )
     }
 
     fn public_response(&self, url: &str) -> Result<Option<ureq::Response>> {
