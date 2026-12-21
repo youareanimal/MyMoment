@@ -4,7 +4,7 @@ import type { Game } from "./model";
 import lolIndex from "./lol-art.json";
 import valIndex from "./val-art.json";
 import { aliases as catalogAliases } from "./valorant-online.json";
-import { artKey as keyFor, artworkUrl, uniqueArtAliases, lolMapId, lolPortraitCode } from "./online-art";
+import { artKey as keyFor, artworkUrl, uniqueArtAliases, lolMapId, lolPortraitCode, verifiedValMapKey } from "./online-art";
 
 type Index = {
   portrait: Record<string, string>;
@@ -155,6 +155,8 @@ const valAgentFallback = (value?: string) => {
   return slug && /^[a-z0-9-]{1,40}$/.test(slug) ? "val-agent-" + slug : undefined;
 };
 const valMapFallback = (value?: string) => {
+  // Never turn an unrecognized Chinese map name into a partial English slug.
+  if (value && /\p{Script=Han}/u.test(value)) return undefined;
   const slug = value?.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
   return slug && /^[a-z0-9-]{1,40}$/.test(slug) ? "val-map-page-" + slug : undefined;
 };
@@ -163,7 +165,7 @@ function fetchArtwork(game: Game, hero?: string, map?: string, heroEn?: string) 
   const url = (key?: string) => artworkUrl(key, artworkEpoch, localOnly);
   if (game === "val") return {
     portrait: url(valPortrait(hero) ?? valPortrait(heroEn) ?? valAgentFallback(heroEn ?? hero)),
-    backdrop: url(valMap(map) ?? valMapFallback(map)),
+    backdrop: url(verifiedValMapKey(map) ?? valMap(map) ?? valMapFallback(map)),
     splash: url(valSplash(hero) ?? valSplash(heroEn) ?? valAgentFallback(heroEn ?? hero)),
   };
   const code = (heroEn && lolCodes.get(keyFor(heroEn))) || (hero && lolCodes.get(keyFor(hero)));
