@@ -28,6 +28,9 @@ const CDRAGON: &str = "https://raw.communitydragon.org/latest";
 const CDRAGON_PBE: &str = "https://raw.communitydragon.org/pbe";
 const VAL_CATALOG: &str =
     "https://valorant.dyn.riotcdn.net/x/content-catalog/PublicContentCatalog-release-08.09.zip";
+const VAL_CDRAGON_HOST: &str = "https://explore.communitydragon.org/val";
+const VAL_CDRAGON_PORTRAITS: &str =
+    "shootergame/content/ui/shared/icons/character/full_portraits";
 const RETRY: Duration = Duration::from_secs(60);
 const MISSING: Duration = Duration::from_secs(30 * 60);
 
@@ -42,6 +45,18 @@ static VAL: LazyLock<ValCatalog> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../ui/valorant-online.json"))
         .expect("checked Riot catalog index")
 });
+#[derive(Deserialize)]
+struct ValCommunityIndex {
+    patch: String,
+    // Agent website slug -> (Riot agent UUID, exact default portrait filename).
+    portraits: HashMap<String, (String, String)>,
+}
+
+static VAL_COMMUNITY: LazyLock<ValCommunityIndex> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../ui/valorant-communitydragon.json"))
+        .expect("checked CommunityDragon VAL portraits")
+});
+
 static CHAMPIONS: LazyLock<BTreeSet<String>> = LazyLock::new(|| {
     let metadata: serde_json::Value =
         serde_json::from_str(include_str!("../ui/lol-art.json")).expect("checked LoL alias index");
@@ -122,9 +137,50 @@ fn game_icon_page(key: &str) -> Option<&'static str> {
     }
 }
 
+// The new provider only sees exact portrait paths checked in with the application.
+fn val_community_agent(key: &str) -> Option<(&'static str, &'static str)> {
+    let uuid = key.strip_prefix("val-splash-")?;
+    VAL_COMMUNITY.portraits.iter().find_map(|(slug, (id, file))| {
+        (uuid == id).then_some((slug.as_str(), file.as_str()))
+    })
+}
+
+fn val_community_url(key: &str) -> Option<String> {
+    let (_, filename) = val_community_agent(key)?;
+    let patch = &VAL_COMMUNITY.patch;
+    let stem = filename.strip_suffix(".png")?;
+    if patch.split('.').count() != 4
+        || !patch.split('.').all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return None;
+    }
+    if stem.is_empty() || !stem.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_') {
+        return None;
+    }
+    Some(format!("{VAL_CDRAGON_HOST}/{patch}/{VAL_CDRAGON_PORTRAITS}/{filename}"))
+}
+
+fn prefer_val_community_portrait(
+    key: &str,
+    get_png: impl FnOnce(&str) -> Result<Vec<u8>>,
+    fallback: impl FnOnce() -> Result<Option<Vec<u8>>>,
+) -> Result<Option<Vec<u8>>> {
+    if let Some(url) = val_community_url(key) {
+        if let Ok(bytes) = get_png(&url) {
+            // PNG IHDR color type 6 is RGBA. These are isolated, transparent
+            // character renders rather than social cards or square thumbnails.
+            if image_mime(&bytes) == Some("image/png") && bytes.get(25) == Some(&6) {
+                return Ok(Some(bytes));
+            }
+        }
+    }
+    fallback()
+}
+
 fn accepted(key: &str) -> bool {
     key.len() < 80
         && (VAL.assets.contains_key(key)
+            || val_community_agent(key).is_some()
             || matches!(key, "lol-map-11" | "lol-map-12" | "lol-badge-rift" | "lol-badge-aram")
             || key
                 .strip_prefix("lol-centered-")
@@ -463,12 +519,25 @@ impl ArtworkCache {
         (folder, file)
     }
 
+    fn cached_artwork(&self, key: &str, folder: &Path, path: &Path) -> Option<Vec<u8>> {
+        read_cached(folder, path).or_else(|| {
+            // If a newer agent previously used the website fallback for its
+            // poster, keep that cached image available without changing the
+            // avatar's key or overwriting its file.
+            if VAL.assets.contains_key(key) {
+                return None;
+            }
+            let (slug, _) = val_community_agent(key)?;
+            read_cached(folder, &folder.join(format!("val-agent-{slug}.img")))
+        })
+    }
+
     fn cached(&self, key: &str) -> Option<Vec<u8>> {
         if !accepted(key) {
             return None;
         }
         let (folder, path) = self.cache_path(key);
-        read_cached(&folder, &path)
+        self.cached_artwork(key, &folder, &path)
     }
 
     pub fn get(&self, key: &str, online: bool) -> Option<Vec<u8>> {
@@ -501,7 +570,7 @@ impl ArtworkCache {
             return None;
         }
         let (folder, path) = self.cache_path(key);
-        if let Some(bytes) = read_cached(&folder, &path) {
+        if let Some(bytes) = self.cached_artwork(key, &folder, &path) {
             report(Phase::Ready, None);
             return Some(bytes);
         }
@@ -569,6 +638,21 @@ impl ArtworkCache {
     }
 
     fn download(&self, key: &str, report: &dyn Fn(Phase, Option<Reason>)) -> Result<Option<Vec<u8>>> {
+        prefer_val_community_portrait(
+            key,
+            |url| {
+                report(Phase::Download, None);
+                // Keep an optional extra provider from holding the existing
+                // Riot fallback up when CommunityDragon is unavailable.
+                let response = self.client.get(url).timeout(Duration::from_secs(5)).call()?;
+                ensure!(response.status() == 200, "CommunityDragon VAL portrait response");
+                capped(response.into_reader(), MAX_IMAGE)
+            },
+            || self.download_existing(key, report),
+        )
+    }
+
+    fn download_existing(&self, key: &str, report: &dyn Fn(Phase, Option<Reason>)) -> Result<Option<Vec<u8>>> {
         let fetch_image = |url: &str| {
             report(Phase::Download, None);
             self.fetch_image(url)
@@ -630,7 +714,9 @@ impl ArtworkCache {
             let image = official_val_page_image(&html).ok_or(Fault(Reason::Metadata))?;
             return fetch_image(&image);
         }
-        if let Some(slug) = val_agent_slug(key) {
+        if let Some(slug) =
+            val_agent_slug(key).or_else(|| val_community_agent(key).map(|(slug, _)| slug))
+        {
             report(Phase::Metadata, None);
             let page = format!("https://playvalorant.com/en-us/agents/{slug}/");
             let mut response = self.client.get(&page).call()?;
@@ -887,6 +973,78 @@ mod tests {
         assert!(folder.join("game-icon-lol-square-v1.img").exists());
         assert_eq!(fs::read(stale).unwrap(), JPEG);
         assert!(game_icon_page("game-icon-lol").is_none());
+    }
+
+    const JETT_SPLASH: &str = "val-splash-ADD6443A-41BD-E414-F6AD-E58D267F4E95";
+    const HUSH_SPLASH: &str = "val-splash-DDD5A15C-4FBE-42FA-3789-11A55CA5EE04";
+    const VETO_SPLASH: &str = "val-splash-92EEEF5D-43B5-1D4A-8D03-B3927A09034B";
+    const MIKS_SPLASH: &str = "val-splash-7C8A4701-4DE6-9355-B254-E09BC2A34B72";
+    const RGBA_PNG_HEADER: &[u8] =
+        b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\x08\0\0\0\x07\x44\x08\x06";
+
+    #[test]
+    fn val_community_paths_are_pinned_and_only_for_known_splash_keys() {
+        assert_eq!(VAL_COMMUNITY.portraits.len(), 30);
+        assert_eq!(
+            val_community_url(JETT_SPLASH).unwrap(),
+            "https://explore.communitydragon.org/val/13.10.00.5893614/shootergame/content/ui/shared/icons/character/full_portraits/tx_character_fullportrait_wushu2.png"
+        );
+        assert_eq!(
+            val_community_agent(HUSH_SPLASH),
+            Some(("hush", "tx_character_fullportrait_hush.png"))
+        );
+        assert_eq!(
+            val_community_agent(VETO_SPLASH),
+            Some(("veto", "tx_character_fullportrait_pine.png"))
+        );
+        for (uuid, _) in VAL_COMMUNITY.portraits.values() {
+            let key = format!("val-splash-{uuid}");
+            assert!(accepted(&key) && val_community_url(&key).is_some(), "{uuid}");
+        }
+        for key in [
+            JETT, "val-agent-miks", "val-map-page-abyss", "game-icon-val",
+            "val-splash-FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF",
+            "val-splash-../../characters.png", "lol-centered-Syndra",
+        ] {
+            assert!(val_community_url(key).is_none(), "{key}");
+        }
+    }
+
+    #[test]
+    fn val_community_poster_uses_existing_provider_on_error_or_invalid_image() {
+        assert_eq!(
+            prefer_val_community_portrait(
+                JETT_SPLASH,
+                |_| Ok(RGBA_PNG_HEADER.to_vec()),
+                || panic!("preferred PNG should prevent fallback"),
+            ).unwrap().unwrap(),
+            RGBA_PNG_HEADER,
+        );
+        for input in [Ok(b"not an image".to_vec()), Err(anyhow::anyhow!("timeout"))] {
+            assert_eq!(
+                prefer_val_community_portrait(HUSH_SPLASH, |_| input, || Ok(Some(JPEG.to_vec())))
+                    .unwrap().unwrap(),
+                JPEG,
+            );
+        }
+        assert_eq!(
+            prefer_val_community_portrait(JETT, |_| panic!("square avatar used CommunityDragon"),
+                || Ok(Some(JPEG.to_vec()))).unwrap().unwrap(),
+            JPEG,
+        );
+    }
+
+    #[test]
+    fn val_poster_switch_keeps_existing_and_legacy_offline_cache() {
+        let home = tempfile::tempdir().unwrap();
+        let cache = ArtworkCache::new(home.path());
+        assert!(cache.get_with(JETT_SPLASH, true, |_| Ok(Some(JPEG.to_vec()))).is_some());
+        assert_eq!(cache.get(JETT_SPLASH, false).unwrap(), JPEG);
+        assert!(cache.get_with("val-agent-miks", true, |_| Ok(Some(JPEG.to_vec()))).is_some());
+        assert_eq!(cache.cached(MIKS_SPLASH).unwrap(), JPEG);
+        assert_eq!(cache.get(MIKS_SPLASH, false).unwrap(), JPEG);
+        assert_eq!(cache.get_with(MIKS_SPLASH, true, |_| panic!("legacy cache hit used network")).unwrap(), JPEG);
+        assert!(!cache.cache_path(MIKS_SPLASH).1.exists(), "do not migrate or overwrite cache on read");
     }
 
     #[test]
