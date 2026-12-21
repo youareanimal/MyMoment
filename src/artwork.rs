@@ -595,14 +595,16 @@ impl ArtworkCache {
         let url = format!(
             "{CDRAGON}/plugins/rcp-be-lol-game-data/global/default/v1/champions/{champion}.json"
         );
+        let pbe_url = url.replace(CDRAGON, CDRAGON_PBE);
         let response = match self.client.get(&url).call() {
             Ok(response) if response.status() == 200 => response,
-            Err(ureq::Error::Status(403 | 404 | 410, _)) => {
-                provider.skin_bases.insert(skin_id, None);
-                return Ok(None);
-            }
-            Err(error) => return Err(error.into()),
-            Ok(_) => anyhow::bail!("unexpected CommunityDragon response"),
+            _ => match self.client.get(&pbe_url).call() {
+                Ok(response) if response.status() == 200 => response,
+                _ => {
+                    provider.skin_bases.insert(skin_id, None);
+                    return Ok(None);
+                }
+            },
         };
         let metadata: serde_json::Value =
             serde_json::from_slice(&capped(response.into_reader(), 1_000_000)?)?;
