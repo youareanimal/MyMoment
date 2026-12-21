@@ -17,6 +17,9 @@ const manifests: Record<string, Index> = import.meta.glob<Index>("./*-art.json",
   import: "default",
 });
 export const hasLocalArtwork = Object.keys(manifests).length > 0;
+// The public release does not embed game art. Keep static assets for the
+// local Vite preview, but force the desktop release through native cache URLs.
+const useBundledArtwork = import.meta.env.MODE !== "public-release";
 const tables = (["lol", "val"] as const).map((game) => {
   const data = manifests["./" + game + "-art.json"];
   const table = (values: Record<string, string> = {}) => {
@@ -54,20 +57,20 @@ export function matchArtwork(
   const table = tables.find((entry) => entry.game === game);
   // iCreate can send a localized epithet plus name; the champion code is stable.
   const byCode =
-    game === "lol" && heroEn ? table?.portraits.get(keyFor(heroEn)) : undefined;
+    useBundledArtwork && game === "lol" && heroEn ? table?.portraits.get(keyFor(heroEn)) : undefined;
   const online = fetchArtwork(game, hero, map, heroEn);
-  const localPortrait = hero ? table?.portraits.get(keyFor(hero)) : undefined;
+  const localPortrait = useBundledArtwork && hero ? table?.portraits.get(keyFor(hero)) : undefined;
   const localSplash =
-    (hero ? table?.splashes.get(keyFor(hero)) : undefined) ??
-    (heroEn ? table?.splashes.get(keyFor(heroEn)) : undefined);
+    useBundledArtwork && hero ? table?.splashes.get(keyFor(hero)) : undefined;
+  const localSplashEn = useBundledArtwork && heroEn ? table?.splashes.get(keyFor(heroEn)) : undefined;
   const splashFallback = game === "val" ? (localSplash ?? localPortrait) : localPortrait;
   return {
-    portrait: byCode ?? (hero ? table?.portraits.get(keyFor(hero)) : undefined) ?? online.portrait,
-    backdrop: (map ? table?.maps.get(keyFor(map)) : undefined) ?? online.backdrop,
+    portrait: byCode ?? localPortrait ?? (useBundledArtwork && hero ? table?.portraits.get(keyFor(hero)) : undefined) ?? online.portrait,
+    backdrop: (useBundledArtwork && map ? table?.maps.get(keyFor(map)) : undefined) ?? online.backdrop,
     // Newer VAL agents can have a local pose before the public catalog gains a
     // matching wide splash. Keep the recording visible with that verified
     // bundled pose instead of leaving an empty poster slot.
-    splash: online.splash ?? splashFallback,
+    splash: online.splash ?? (localSplashEn ?? splashFallback),
     splashFallback,
   };
 }
@@ -174,4 +177,5 @@ export function matchBannerArtwork(...args: Parameters<typeof matchArtwork>) {
   const original = /^\/game-art\/val\/match-splash\/(Riot-[a-z0-9-]{1,24}\.webp)$/.exec(result.splash);
   return original ? { ...result, splash: "/__val-portrait/" + original[1] } : result;
 }
+
 
