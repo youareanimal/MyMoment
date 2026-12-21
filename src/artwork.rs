@@ -80,6 +80,15 @@ fn skin_id(key: &str) -> Option<i64> {
     .then_some(id)
 }
 
+fn centered_skin_id(key: &str) -> Option<i64> {
+    let value = key.strip_prefix("lol-centered-skin-")?;
+    let id = value.parse::<i64>().ok()?;
+    (value == id.to_string()
+        && (1000..1_000_000_000).contains(&id)
+        && CHAMPION_BASES.contains_key(&(id / 1000)))
+    .then_some(id)
+}
+
 fn accepted(key: &str) -> bool {
     key.len() < 80
         && (VAL.assets.contains_key(key)
@@ -88,6 +97,10 @@ fn accepted(key: &str) -> bool {
                 .strip_prefix("lol-portrait-")
                 .or_else(|| key.strip_prefix("lol-splash-"))
                 .is_some_and(|hero| CHAMPIONS.contains(hero))
+            || key
+                .strip_prefix("lol-centered-")
+                .is_some_and(|hero| CHAMPIONS.contains(hero))
+            || centered_skin_id(key).is_some()
             || skin_id(key).is_some())
 }
 
@@ -303,6 +316,68 @@ impl ArtworkCache {
             return Ok(Some(decode_entry(entry, &data)?));
         }
 
+        // Center IMG is selected from Tencent's authoritative hero JSON. A skin
+        // must resolve its own center image before the base champion image.
+        if let Some(skin) = centered_skin_id(key) {
+            let champion = skin / 1000;
+            CHAMPION_BASES
+                .get(&champion)
+                .context("unknown LoL centered skin champion")?;
+            let url = format!("https://game.gtimg.cn/images/lol/act/img/js/hero/{champion}.js");
+            let response = self.client.get(&url).call()?;
+            ensure!(response.status() == 200, "Tencent hero response");
+            let metadata: serde_json::Value =
+                serde_json::from_slice(&capped(response.into_reader(), 2_000_000)?)?;
+            let center = metadata["skins"]
+                .as_array()
+                .and_then(|skins| {
+                    skins.iter().find(|entry| {
+                        entry["skinId"]
+                            .as_str()
+                            .and_then(|value| value.parse::<i64>().ok())
+                            .or_else(|| entry["skinId"].as_i64())
+                            == Some(skin)
+                    })
+                })
+                .and_then(|entry| entry["centerImg"].as_str())
+                .filter(|value| {
+                    value.starts_with("https://game.gtimg.cn/images/lol/act/img/center/")
+                        && value.ends_with(".jpg")
+                })
+                .context("missing Tencent skin centerImg")?;
+            return self.fetch_image(center);
+        }
+        if let Some(hero) = key.strip_prefix("lol-centered-") {
+            let (champion, _) = CHAMPION_BASES
+                .iter()
+                .find(|(_, code)| code.eq_ignore_ascii_case(hero))
+                .context("unknown LoL centered champion")?;
+            let url = format!("https://game.gtimg.cn/images/lol/act/img/js/hero/{champion}.js");
+            let response = self.client.get(&url).call()?;
+            ensure!(response.status() == 200, "Tencent hero response");
+            let metadata: serde_json::Value =
+                serde_json::from_slice(&capped(response.into_reader(), 2_000_000)?)?;
+            let expected = champion.checked_mul(1000).context("invalid LoL champion id")?;
+            let center = metadata["skins"]
+                .as_array()
+                .and_then(|skins| {
+                    skins.iter().find(|entry| {
+                        entry["skinId"]
+                            .as_str()
+                            .and_then(|value| value.parse::<i64>().ok())
+                            .or_else(|| entry["skinId"].as_i64())
+                            == Some(expected)
+                    })
+                })
+                .and_then(|entry| entry["centerImg"].as_str())
+                .filter(|value| {
+                    value.starts_with("https://game.gtimg.cn/images/lol/act/img/center/")
+                        && value.ends_with(".jpg")
+                })
+                .context("missing Tencent centerImg")?;
+            return self.fetch_image(center);
+        }
+
         // Exact client badges mirrored by CommunityDragon, never bundled with the app.
         let badge = match key {
             "lol-badge-rift" => Some("classic_sru"),
@@ -510,6 +585,8 @@ mod tests {
     #[test]
     fn only_known_public_asset_keys() {
         assert!(accepted("lol-portrait-Syndra"));
+        assert!(accepted("lol-centered-Syndra"));
+        assert!(accepted("lol-centered-skin-134006"));
         assert!(accepted("lol-skin-134006"));
         assert!(accepted("lol-skin-777044"));
         assert!(accepted(JETT));
@@ -637,3 +714,4 @@ mod tests {
         }
     }
 }
+
