@@ -1,3 +1,6 @@
+Warning: truncated output (original token count: 26246)
+Total output lines: 2552
+
 import { createRoot } from "react-dom/client";
 import { RecordingUsage } from "./recording-usage";
 import { SidebarRail, SidebarCollapseToggle } from "./sidebar-rail";
@@ -121,22 +124,22 @@ async function controlWindow(action: "minimize" | "toggleMaximize" | "close") {
 }
 function WindowControls() {
   return (
-    <div className="windowControls" role="group" aria-label="窗口控制" data-tauri-drag-region="false">
-      <button type="button" aria-label="最小化" title="最小化" onClick={() => void controlWindow("minimize")}><Minus aria-hidden="true" /></button>
-      <button type="button" aria-label="最大化或还原" title="最大化或还原" onClick={() => void controlWindow("toggleMaximize")}><Square aria-hidden="true" /></button>
-      <button type="button" aria-label="关闭" title="关闭" onClick={() => void controlWindow("close")}><X aria-hidden="true" /></button>
+    <div className="windowControls" role="group" aria-label="���ڿ���" data-tauri-drag-region="false">
+      <button type="button" aria-label="��С��" title="��С��" onClick={() => void controlWindow("minimize")}><Minus aria-hidden="true" /></button>
+      <button type="button" aria-label="��󻯻�ԭ" title="��󻯻�ԭ" onClick={() => void controlWindow("toggleMaximize")}><Square aria-hidden="true" /></button>
+      <button type="button" aria-label="�ر�" title="�ر�" onClick={() => void controlWindow("close")}><X aria-hidden="true" /></button>
     </div>
   );
 }
 const sections: Record<string, [string, LucideIcon]> = {
-  all: ["全部录像", LayoutGrid],
-  star: ["我的收藏", Heart],
-  dup: ["重复录像", Copy],
-  bad: ["异常文件", TriangleAlert],
-  offline: ["离线录像", HardDrive],
-  hidden: ["已隐藏", EyeOff],
-  storage: ["存储管理", Database],
-  settings: ["设置", Settings],
+  all: ["ȫ��¼��", LayoutGrid],
+  star: ["�ҵ��ղ�", Heart],
+  dup: ["�ظ�¼��", Copy],
+  bad: ["�쳣�ļ�", TriangleAlert],
+  offline: ["����¼��", HardDrive],
+  hidden: ["������", EyeOff],
+  storage: ["�洢����", Database],
+  settings: ["����", Settings],
 };
 const initials = {
   collections: [],
@@ -155,10 +158,10 @@ if (webPreview && typeof window !== "undefined") {
   document.documentElement.dataset.webPreview = "1";
 }
 const previewVideo = (video: Partial<Video> & Pick<Video, "id" | "game" | "account" | "match" | "hero">): Video => ({
-  kind: "精彩集锦", path: "", size: 1280 * 1024 * 1024, mtime: Date.now(),
+  kind: "���ʼ���", path: "", size: 1280 * 1024 * 1024, mtime: Date.now(),
   duration: 92_000, w: 1920, h: 1080, issue: "", online: true, hidden: false,
   star: false, collection: "", hash: "preview-" + video.id, linked: true, award: "",
-  tags: [], alias: "", mode: "排位模式", map: "召唤师峡谷", won: true,
+  tags: [], alias: "", mode: "��λģʽ", map: "�ٻ�ʦϿ��", won: true,
   kills: 12, deaths: 4, assists: 8, ...video,
 });
 const previewLibrary: Library = {
@@ -166,26 +169,26 @@ const previewLibrary: Library = {
   items: [
     previewVideo({
       id: 1, game: "lol", account: "preview-lol", match: "preview-match-1",
-      hero: "瑟提", heroEn: "Sett", skinId: 875038,
+      hero: "ɪ��", heroEn: "Sett", skinId: 875038,
       skinBanner: "/game-art/lol/preview-sett-spirit-blossom.jpg",
-      skinName: "灵魂莲华 瑟提",
+      skinName: "������� ɪ��",
     }),
     previewVideo({
       id: 5, game: "lol", account: "preview-lol", match: "preview-match-5",
-      hero: "时光守护者", heroEn: "Zilean", map: "", mode: "海克斯大乱斗",
+      hero: "ʱ���ػ���", heroEn: "Zilean", map: "", mode: "����˹���Ҷ�",
       previewSplash: "/game-art/lol/preview-zilean.jpg",
     }),
     previewVideo({
       id: 2, game: "val", account: "preview-val", match: "preview-match-2",
-      hero: "Miks", map: "Ascent", mode: "竞技模式", won: false,
+      hero: "Miks", map: "Ascent", mode: "����ģʽ", won: false,
     }),
     previewVideo({
       id: 3, game: "val", account: "preview-val", match: "preview-match-3",
-      hero: "Waylay", map: "Bind", mode: "竞技模式",
+      hero: "Waylay", map: "Bind", mode: "����ģʽ",
     }),
     previewVideo({
       id: 4, game: "val", account: "preview-val", match: "preview-match-4",
-      hero: "Veto", map: "Haven", mode: "竞技模式",
+      hero: "Veto", map: "Haven", mode: "����ģʽ",
     }),
   ],
 };
@@ -307,6 +310,7 @@ function MatchSection({
   const clipListId = useId();
   const [failedCentered,setFailedCentered]=useState<Set<string>>(()=>new Set());
   const [failedArtwork,setFailedArtwork]=useState<Set<string>>(()=>new Set());
+  const artworkEpoch = useArtworkEpoch();
   const showClips = !compact || expanded;
   const clipRegion = useRef<HTMLDivElement>(null);
   const clipMotion = useRef<Animation | null>(null);
@@ -368,13 +372,13 @@ function MatchSection({
   const kinds = new Map<string, number>();
   if (compact) {
     for (const item of items) {
-      const key = item.kind || "其他";
+      const key = item.kind || "����";
       kinds.set(key, (kinds.get(key) ?? 0) + 1);
     }
   }
   const kindSummary = [...kinds]
     .map(([kind, count]) => kind + " " + count)
-    .join(" · ");
+    .join(" �� ");
   const identity = matchIdentity(items[0]);
   const details = identity ? matchDetails(items) : undefined;
   const time = details?.time === undefined ? undefined : new Date(details.time);
@@ -390,18 +394,20 @@ function MatchSection({
     ? items[0].previewSplash
     : undefined;
   let centered=centeredHero(items,code);
-  if(centered&&failedCentered.has(centerPath(centered)))centered=centeredHero(items,code,true);
-  if(centered&&failedCentered.has(centerPath(centered)))centered=undefined;
-  // An equipped skin is the most specific artwork available. The generic
-  // champion splash is only a fallback when the skin route is absent.
-  const skinArt = centered?.skinId !== undefined ? centerPath(centered) : undefined;
+  const centerSrc = (value: Parameters<typeof centerPath>[0]) => centerPath(value, artworkEpoch, localOnlyArtwork());
+  if(centered&&failedCentered.has(centerSrc(centered)))centered=centeredHero(items,code,true);
+  if(centered&&failedCentered.has(centerSrc(centered)))centered=undefined;
+  // LoL poster priority is skin Center IMG -> base champion Center IMG ->
+  // Portrait. The skin splash patch is metadata only and never outranks the
+  // verified centered art.
+  const skinArt = centered?.skinId !== undefined ? centerSrc(centered) : undefined;
   const baseCentered = centered?.skinId !== undefined ? centeredHero(items,code,true) : centered;
   const candidates = (game === "lol"
-    ? [skinArt, baseCentered ? centerPath(baseCentered) : undefined, portrait]
+    ? [skinArt, baseCentered ? centerSrc(baseCentered) : undefined, portrait]
     : [fullArt, previewSplash, splashFallback, portrait])
     .filter((value): value is string => !!value && !failedArtwork.has(value));
   const splash = candidates[0];
-  const activeCentered=baseCentered&&splash===centerPath(baseCentered)?baseCentered:undefined;
+  const activeCentered=baseCentered&&splash===centerSrc(baseCentered)?baseCentered:undefined;
   const localPose = !!splash && splash.startsWith("/game-art/") &&
     !splash.startsWith("/game-art/lol/preview-");
   const artStyle=splash ? {
@@ -412,14 +418,14 @@ function MatchSection({
   const { mapUnknown, aramIconOnly, inlineMapBadge, inlineMapLabel, mapLabel } =
     matchMapView(game, details?.map, details?.mode, !!identity);
   const championTitle = game === "lol" ? nationalChampionTitle(details?.hero ?? details?.heroLabel, details?.heroEn) : undefined;
-  const heading = championTitle || details?.heroLabel || details?.hero || (identity ? "已关联对局" : "未关联对局");
+  const heading = championTitle || details?.heroLabel || details?.hero || (identity ? "�ѹ����Ծ�" : "δ�����Ծ�");
   const headingHint =
     identity && !identity.synthetic
-      ? "对局 #" + identity.id.toUpperCase()
+      ? "�Ծ� #" + identity.id.toUpperCase()
       : heading;
 
   const outcome =
-    details?.won === undefined ? "胜负未确认" : details.won ? "胜利" : "失败";
+    details?.won === undefined ? "ʤ��δȷ��" : details.won ? "ʤ��" : "ʧ��";
   const resultLines = (<>
     <strong
       className={
@@ -430,15 +436,15 @@ function MatchSection({
             : "negative"
       }
     >
-      {identity ? outcome : "独立录像"}
+      {identity ? outcome : "����¼��"}
       {details?.score && (
-        <small className="score" title={(isFixtureMatch(items)?"示例比分 · ":"")+matchScoreTitle(game)}>
+        <small className="score" title={(isFixtureMatch(items)?"ʾ���ȷ� �� ":"")+matchScoreTitle(game)}>
           {details.score}
         </small>
       )}
     </strong>
     <span title={details?.mode}>
-      {details?.mode || (identity ? "模式未记录" : "")}
+      {details?.mode || (identity ? "ģʽδ��¼" : "")}
     </span>
   </>);
   return (
@@ -464,8 +470,8 @@ function MatchSection({
             <span className="matchAmbientCopy matchAmbientCopy--center" />
             <span className="matchAmbientCopy matchAmbientCopy--right" />
           </div>
-          <button type="button" className="posterAmbientDrag" aria-label="拖动本条目海报背景"
-            title="拖动海报背景；不移动前景或地图"><GripHorizontal size={15} aria-hidden="true" /></button>
+          <button type="button" className="posterAmbientDrag" aria-label="�϶�����Ŀ��������"
+            title="�϶��������������ƶ�ǰ�����ͼ"><GripHorizontal size={15} aria-hidden="true" /></button>
         </Fragment>}
         <div className="matchHeroBackdrop" data-no-poster={!splash||undefined} aria-hidden="true">
           <div className="matchHeroArt" data-centered={activeCentered?.file} data-skin-id={activeCentered?.skinId} style={artStyle}>
@@ -514,7 +520,7 @@ function MatchSection({
           <div className="heroInfo" data-poster-copy="hero">
             <strong title={heading}>{heading}</strong>
             <span className={details?.kda ? "matchKda" : undefined}>
-              {details?.kda || (identity ? "战绩未记录" : "未确认所属对局")}
+              {details?.kda || (identity ? "ս��δ��¼" : "δȷ�������Ծ�")}
             </span>
           </div>
           <div className="resultText" data-poster-copy="result">
@@ -535,14 +541,14 @@ function MatchSection({
                 hour: "2-digit",
                 minute: "2-digit",
                 hour12: false,
-              }) || "时间未知"}
+              }) || "ʱ��δ֪"}
             </strong>
-            <span title={kindSummary}>{locale(items.length)} 条录像</span>
+            <span title={kindSummary}>{locale(items.length)} ��¼��</span>
           </div>
         </div>
         <div className="mapStripe" data-map-unknown={mapUnknown||undefined}>
           {!aramIconOnly && backdrop && <div className="matchStripeMapArt"><Art src={backdrop} /></div>}
-          {!aramIconOnly && (mapLabel || mapUnknown) && <b data-poster-copy="map" title={mapUnknown ? "当前录像资料没有记录具体地图" : details?.map}>
+          {!aramIconOnly && (mapLabel || mapUnknown) && <b data-poster-copy="map" title={mapUnknown ? "��ǰ¼������û�м�¼�����ͼ" : details?.map}>
             {mapLabel && <span className="matchMapName">{mapLabel}</span>}
           </b>}
         </div>
@@ -551,16 +557,16 @@ function MatchSection({
             type="button"
             className="matchExpand"
             aria-label={
-              (showClips ? "收起录像" : "展开录像") +
-              " · " +
+              (showClips ? "����¼��" : "չ��¼��") +
+              " �� " +
               headingHint +
-              " · " +
+              " �� " +
               locale(items.length) +
-              " 条"
+              " ��"
             }
             aria-expanded={showClips}
             aria-controls={clipListId}
-            title={showClips ? "收起录像" : "展开录像"}
+            title={showClips ? "����¼��" : "չ��¼��"}
             onClick={toggleWithFeedback}
           >
             <span className="matchClickFeedback" aria-hidden="true" />
@@ -614,31 +620,31 @@ function AccountSection({
     <section
       className="accountSection"
       data-game={first.game}
-      aria-label={games[first.game] + " · " + account(first)}
+      aria-label={games[first.game] + " �� " + account(first)}
     >
       <h2 className={hideHeading ? "sr-only" : undefined}>
         <Glyph game={first.game} />
         <span>
-          {games[first.game]} · {account(first)}
+          {games[first.game]} �� {account(first)}
         </span>
-        <small>{locale(videos.length)} 条</small>
+        <small>{locale(videos.length)} ��</small>
       </h2>
       {(firstPaintLimit ? matches.slice(0, firstPaintLimit) : matches).map(({ key, items, orderTime }, index) => {
         const d = dayKey(orderTime),
           date = new Date(orderTime);
         const relative =
           d === dayKey(+today)
-            ? "今天"
+            ? "����"
             : d === dayKey(+yesterday)
-              ? "昨天"
+              ? "����"
               : "";
         const count = dayCounts.get(d)!;
         const groupCount = [
-          count.matches ? count.matches + " 场" : "",
-          count.loose ? count.loose + " 条未关联" : "",
+          count.matches ? count.matches + " ��" : "",
+          count.loose ? count.loose + " ��δ����" : "",
         ]
           .filter(Boolean)
-          .join(" · ");
+          .join(" �� ");
         return (
           <Fragment key={key}>
             {(!index || dayKey(matches[index - 1].orderTime) !== d) && (
@@ -647,15 +653,15 @@ function AccountSection({
                 <span>
                   {orderTime > 0
                     ? (date.getFullYear() !== today.getFullYear()
-                        ? date.getFullYear() + "年"
+                        ? date.getFullYear() + "��"
                         : "") +
                       (date.getMonth() + 1) +
-                      "月" +
+                      "��" +
                       date.getDate() +
-                      "日"
-                    : "日期未知"}
+                      "��"
+                    : "����δ֪"}
                 </span>
-                <small>（{groupCount}）</small>
+                <small>��{groupCount}��</small>
               </div>
             )}
             <MatchSection
@@ -705,7 +711,7 @@ function FacetChips({
               className="facetChip"
               key={value}
               aria-pressed={selected === value}
-              title={value + " · " + locale(count) + " 条录像"}
+              title={value + " �� " + locale(count) + " ��¼��"}
               onClick={() => change(selected === value ? "" : value)}
             >
               <span>{value}</span>
@@ -714,7 +720,7 @@ function FacetChips({
           ))}
         </div>
       ) : (
-        <p className="facetEmpty">当前范围没有记录{label}</p>
+        <p className="facetEmpty">��ǰ��Χû�м�¼{label}</p>
       )}
     </fieldset>
   );
@@ -750,7 +756,7 @@ function LibraryAccountHeading({ entries, selected, onSelect }: {
     document.addEventListener("pointerdown", outside);
     return () => document.removeEventListener("pointerdown", outside);
   }, [open]);
-  if (!entries.length) return <h1>暂无账号</h1>;
+  if (!entries.length) return <h1>�����˺�</h1>;
   return (
     <div className="libraryAccountHeading" ref={root}
       onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false); }}
@@ -769,22 +775,22 @@ function LibraryAccountHeading({ entries, selected, onSelect }: {
       <h1>
         <button type="button" ref={trigger} className="libraryAccountTrigger"
           aria-expanded={open} aria-haspopup="menu" aria-controls={open ? id : undefined}
-          aria-label={"切换账号，当前：" + (active?.label ?? "选择账号")}
+          aria-label={"�л��˺ţ���ǰ��" + (active?.label ?? "ѡ���˺�")}
           onClick={() => open ? close() : setOpen(true)}
         >
-          <span title={active?.label}>{active?.label ?? "选择账号"}</span>
+          <span title={active?.label}>{active?.label ?? "ѡ���˺�"}</span>
           <ChevronDown aria-hidden="true" />
         </button>
       </h1>
       {accountMenu.present && (
-        <div className="libraryAccountMenu" id={id} ref={menu} role="menu" aria-label="切换账号"
+        <div className="libraryAccountMenu" id={id} ref={menu} role="menu" aria-label="�л��˺�"
           data-disclosure-motion={open ? "open" : "leaving"} aria-hidden={!open || undefined}
           onTransitionEnd={accountMenu.finish} onPointerDownCapture={accountMenu.shield} onClickCapture={accountMenu.shield}>
           {entries.map(({ key, label, n }) => (
             <button key={key} type="button" role="menuitemradio" aria-checked={key === selected} inert={!open}
               onClick={() => { onSelect(key); close(); }}>
               <span className="libraryAccountMeta">
-                <b title={label}>{label}</b><small>{locale(n)} 条录像</small>
+                <b title={label}>{label}</b><small>{locale(n)} ��¼��</small>
               </span>
               {key === selected && <Check aria-hidden="true" />}
             </button>
@@ -796,12 +802,12 @@ function LibraryAccountHeading({ entries, selected, onSelect }: {
 }
 
 const settingsSections = [
-  { id: "appearance", label: "外观", detail: "主题、布局和游戏图标", icon: Palette },
-  { id: "startup", label: "启动", detail: "默认游戏、对局展开", icon: LayoutGrid },
-  { id: "sources", label: "录像目录", detail: "添加目录、扫描状态", icon: FolderOpen },
-  { id: "recording", label: "录制设置", detail: "查看游戏账号的录制配置", icon: Clapperboard },
-  { id: "artwork", label: "游戏素材", detail: "下载与本地缓存", icon: Image },
-  { id: "updates", label: "更新与关于", detail: "版本和更新说明", icon: ArrowDownToLine },
+  { id: "appearance", label: "���", detail: "���⡢���ֺ���Ϸͼ��", icon: Palette },
+  { id: "startup", label: "����", detail: "Ĭ����Ϸ���Ծ�չ��", icon: LayoutGrid },
+  { id: "sources", label: "¼��Ŀ¼", detail: "����Ŀ¼��ɨ��״̬", icon: FolderOpen },
+  { id: "recording", label: "¼������", detail: "�鿴��Ϸ�˺ŵ�¼������", icon: Clapperboard },
+  { id: "artwork", label: "��Ϸ�ز�", detail: "�����뱾�ػ���", icon: Image },
+  { id: "updates", label: "���������", detail: "�汾�͸���˵��", icon: ArrowDownToLine },
 ] as const;
 type SettingsSection = (typeof settingsSections)[number]["id"];
 
@@ -943,11 +949,11 @@ function App() {
     });
   };
   const themeArt = useMemo(() => {
-    const defaultHero = theme === "lol" ? "暗黑元首" : "捷风";
+    const defaultHero = theme === "lol" ? "����Ԫ��" : "�ݷ�";
     const sample = matchArtwork(
       theme,
       defaultHero,
-      theme === "lol" ? "召唤师峡谷" : "亚海悬城",
+      theme === "lol" ? "�ٻ�ʦϿ��" : "�Ǻ�����",
       theme === "lol" ? "Syndra" : undefined,
     );
     if (sample.portrait && sample.backdrop) return sample;
@@ -1048,9 +1054,9 @@ function App() {
   const reload = async () => {
     if (webPreview) {
       const response = await fetch("/__preview/library", { cache: "no-store" });
-      if (!response.ok) throw new Error("真实录像库不可用");
+      if (!response.ok) throw new Error("��ʵ¼��ⲻ����");
       const data = await response.json() as Library;
-      if (!Array.isArray(data.items)) throw new Error("真实录像库格式异常");
+      if (!Array.isArray(data.items)) throw new Error("��ʵ¼����ʽ�쳣");
       setLib(data);
       const previewRecords: Recording[] = [];
       const seen = new Set<string>();
@@ -1065,7 +1071,7 @@ function App() {
           accountLabel: item.alias || item.displayName || item.account,
           scope: "account",
           write: false,
-          reason: "Web 预览只读取录像索引，未读取录制设置日志。",
+          reason: "Web Ԥ��ֻ��ȡ¼��������δ��ȡ¼��������־��",
           snapshot: null,
         });
       }
@@ -1104,42 +1110,42 @@ function App() {
   ) {
     if (webPreview) {
       if (working.current) {
-        if (!silent) setToast("请等待当前任务完成");
+        if (!silent) setToast("��ȴ���ǰ�������");
         return;
       }
       if (op === "scan") {
         working.current = true;
-        if (!silent) setBusy("正在读取本机真实录像库");
+        if (!silent) setBusy("���ڶ�ȡ������ʵ¼���");
         try {
           await reload();
-          if (!silent) setToast("已重新读取本机真实录像库");
+          if (!silent) setToast("�����¶�ȡ������ʵ¼���");
         } catch {
-          setToast("本机真实录像库暂时不可用");
+          setToast("������ʵ¼�����ʱ������");
         } finally {
           setBusy("");
           working.current = false;
         }
         return;
       }
-      if (!silent) setToast("Web 预览为只读模式，请在桌面版中执行此操作");
+      if (!silent) setToast("Web Ԥ��Ϊֻ��ģʽ�������������ִ�д˲���");
       return;
     }
     if (working.current) {
-      if (!silent) setToast("请等待当前任务完成");
+      if (!silent) setToast("��ȴ���ǰ�������");
       return;
     }
     working.current = true;
     const titles: Record<string, string> = {
-      scan: "正在更新录像库",
-      duplicates: "正在核对文件内容",
-      export: "正在复制录像",
-      archive: "正在归档",
-      source: "正在导入目录",
-      archiveDir: "选择归档目录",
-      relocate: "正在核对和迁移整目录",
-      undoMove: "正在恢复原目录",
+      scan: "���ڸ���¼���",
+      duplicates: "���ں˶��ļ�����",
+      export: "���ڸ���¼��",
+      archive: "���ڹ鵵",
+      source: "���ڵ���Ŀ¼",
+      archiveDir: "ѡ��鵵Ŀ¼",
+      relocate: "���ں˶Ժ�Ǩ����Ŀ¼",
+      undoMove: "���ڻָ�ԭĿ¼",
     };
-    setBusy(titles[op] || "正在更新");
+    setBusy(titles[op] || "���ڸ���");
     try {
       const result = await call<any>(op, ids, value);
       if (result === null) return;
@@ -1148,11 +1154,11 @@ function App() {
         setReport(r);
         if (!silent)
           setToast(
-            "索引已更新 · " +
+            "�����Ѹ��� �� " +
               locale(r.total) +
-              " 个文件，复用 " +
+              " ���ļ������� " +
               locale(r.reused) +
-              " 条",
+              " ��",
           );
       } else if (op === "relocate" || op === "undoMove") {
         setReport(result.report);
@@ -1164,23 +1170,23 @@ function App() {
         go("dup");
         setToast(
           result.groups +
-            " 组 · " +
+            " �� �� " +
             result.files +
-            " 个文件 · 重复占用 " +
+            " ���ļ� �� �ظ�ռ�� " +
             size(result.bytes),
         );
       } else if (op === "archive" || op === "export") {
-        setToast("已复制 " + result + " 个文件，原件保留");
+        setToast("�Ѹ��� " + result + " ���ļ���ԭ������");
         return;
       } else if (op === "trash" || op === "hide" || op === "restore") {
         setView(0);
         clearBatch();
         setToast(
           op === "hide"
-            ? "已移出录像库，可从“已隐藏”恢复"
+            ? "���Ƴ�¼��⣬�ɴӡ������ء��ָ�"
             : op === "restore"
-              ? "已恢复索引"
-              : "已移到回收站",
+              ? "�ѻָ�����"
+              : "���Ƶ�����վ",
         );
       } else if (
         op === "collection" ||
@@ -1188,7 +1194,7 @@ function App() {
         op === "untag" ||
         op === "alias"
       ) {
-        setToast("已更新 " + ids.length + " 条记录");
+        setToast("�Ѹ��� " + ids.length + " ����¼");
         clearBatch();
       }
       await reload();
@@ -1204,17 +1210,17 @@ function App() {
   }
   useEffect(() => {
     if (webPreview) {
-      setBusy("正在读取本机真实录像库");
+      setBusy("���ڶ�ȡ������ʵ¼���");
       reload()
         .catch(() => {
           setLib(previewLibrary);
-          setToast("本机真实录像库暂时不可用，当前显示预览数据");
+          setToast("������ʵ¼�����ʱ�����ã���ǰ��ʾԤ������");
         })
         .finally(() => setBusy(""));
       return;
     }
     reload()
-      .catch(() => setToast("本地索引暂时不可用"))
+      .catch(() => setToast("����������ʱ������"))
       .finally(() => run("scan", [], "", true));
     let ticks = 0,
       pending = 0;
@@ -1236,131 +1242,7 @@ function App() {
       if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "k" || dialog) return;
       e.preventDefault();
       if (filtersOpen && searchBox.current) { searchBox.current.focus(); return; }
-      focusSearchPending.current = true;
-      if (page === "storage" || page === "settings") go("all");
-      setFiltersOpen(true);
-    };
-    document.addEventListener("keydown", key);
-    return () => document.removeEventListener("keydown", key);
-  });
-  useEffect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => setToast(""), 4800);
-    return () => clearTimeout(t);
-  }, [toast]);
-  useLayoutEffect(() => {
-    const saved = pendingLibraryRestore.current;
-    if (saved) {
-      // An old view can still receive an artwork/library update while React
-      // prepares a concurrent game change. Do not consume the target's scroll yet.
-      if (saved.page === page && saved.game === game) {
-        pendingLibraryRestore.current = undefined;
-        scroll.current?.scrollTo(0, saved.top);
-      }
-      return;
-    }
-    scroll.current?.scrollTo(0, 0);
-    setSelection(old => old.length ? [] : old);
-    setLimit(48);
-    setExpandedMatches(old => old.size ? new Set() : old);
-  }, [search, page, game, filters, compact]);
-  useEffect(() => {
-    if (!firstPaint) return;
-    let timer = 0;
-    const frame = requestAnimationFrame(() => {
-      timer = window.setTimeout(() => startTransition(() =>
-        setFirstPaint(value => value === firstPaint ? undefined : value)
-      ), 0);
-    });
-    return () => { cancelAnimationFrame(frame); clearTimeout(timer); };
-  }, [firstPaint]);
-  useEffect(() => {
-    if (!openFirstOnStartup.current || page !== "all" || !grouped.length) return;
-    openFirstOnStartup.current = false;
-    if (search || Object.entries(filters).some(([k,v]) => k !== "account" && v)) return;
-    const first = newestMatchGroups(grouped[0].items)[0];
-    if (first) setExpandedMatches(new Set([first.key]));
-  }, [page, filters, grouped, search]);
-  useEffect(() => {
-    if (!sentinel.current) return;
-    const io = new IntersectionObserver(
-      (es) => {
-        if (es[0].isIntersecting) {
-          setLimit((k) => Math.max(k, duplicateClips) + 48);
-          setVisibleLimit((k) => k + 32);
-        }
-      },
-      { root: scroll.current, rootMargin: "350px" },
-    );
-    io.observe(sentinel.current);
-    return () => io.disconnect();
-  }, [page, limit, filtered.length, duplicateClips, grouped.length]);
-  const visibleGrouped = useMemo(
-    () => visibleLimit >= grouped.length
-      ? grouped
-      : grouped.slice(0, visibleLimit),
-    [grouped, visibleLimit],
-  );
-  const moreGroups = grouped.length - visibleGrouped.length;
-  useEffect(() => {
-    setVisibleLimit(32);
-  }, [page, game, search, filters]);
-  const open = (name: string) => {
-    setDialog(name);
-    setVal("");
-  };
-  const filterDisclosure = useDisclosurePresence(filtersOpen);
-  useTriggerDisclosureMotion({
-    open: filtersOpen, present: filterDisclosure.present, anchor: filterToggle, panel: filterPane,
-    scroll, keyboardRequested: focusSearchPending, scope: page, completeExit: filterDisclosure.completeExit,
-  });
-  useEffect(() => {
-    if (!filtersOpen) return;
-    if (focusSearchPending.current) {
-      focusSearchPending.current = false;
-      searchBox.current?.focus({ preventScroll: true });
-    } else filterPane.current?.focus({ preventScroll: true });
-    const outside = (event: PointerEvent) => {
-      const target = event.target;
-      if (!(target instanceof Node) || filterPane.current?.contains(target) || filterToggle.current?.contains(target)) return;
-      const focused = document.activeElement;
-      if (focused instanceof HTMLElement && filterPane.current?.contains(focused)) focused.blur();
-      setFiltersOpen(false);
-    };
-    document.addEventListener("pointerdown", outside);
-    return () => document.removeEventListener("pointerdown", outside);
-  }, [filtersOpen, page]);
-
-  const closeFilters = () => {
-    setFiltersOpen(false);
-    filterToggle.current?.focus({ preventScroll: true });
-  };
-  const activeFilters = (
-    Object.entries(filters) as [keyof Filters, string][]
-  ).filter(([key, value]) => key !== "account" && value);
-  const fcount = activeFilters.length + Number(Boolean(search.trim()));
-  const ids = current ? [current.id] : selection;
-  const field = (k: keyof Filters, value: string) => {
-    if (k === "account" && page === "all" && game && value) {
-      gameAccounts.current[game] = value;
-      savePreference(libraryAccountKey(game), value);
-      setView(0);
-      clearBatch();
-    }
-    setFilters((prev) => {
-      const next = { ...prev, [k]: value };
-      if (k !== "account" || value === prev.account) return next;
-      const videos = value
-        ? gameScope.filter((v) => v.game + v.account === value)
-        : gameScope;
-      for (const facet of facetKeys) {
-        if (
-          next[facet] &&
-          !videos.some((v) => facetValue(v, facet) === next[facet])
-        )
-          next[facet] = "";
-      }
-      if (next.status && !videos.some((v) => status(v) === next.status))
+      focusSearchPendin…1246 tokens truncated…) === next.status))
         next.status = "";
       if (next.tag && !videos.some((v) => v.tags.includes(next.tag)))
         next.tag = "";
@@ -1393,7 +1275,7 @@ function App() {
     <label>
       {label}
       <select value={filters[k]} onChange={(e) => field(k, e.target.value)}>
-        <option value="">全部</option>
+        <option value="">ȫ��</option>
         {values.map((t) =>
           Array.isArray(t) ? (
             <option value={t[0]} key={t[0]}>
@@ -1418,16 +1300,16 @@ function App() {
       key,
       v,
       n,
-      label: game ? account(v) : games[v.game] + " · " + account(v),
+      label: game ? account(v) : games[v.game] + " �� " + account(v),
     }));
   }, [game, gameScope]);
   const accountLabel = filters.account
     ? (accountEntries.find((entry) => entry.key === filters.account)?.label ??
-      "所选账号")
-    : "全部账号";
+      "��ѡ�˺�")
+    : "ȫ���˺�";
   const scopeLabel =
     game || !filters.account
-      ? [game ? games[game] : "全部游戏", accountLabel].join(" · ")
+      ? [game ? games[game] : "ȫ����Ϸ", accountLabel].join(" �� ")
       : accountLabel;
   const total = summary(visible);
   const lolBytes = summary(visible.filter(v => v.game === "lol"));
@@ -1473,23 +1355,23 @@ function App() {
   const filterLabel = (key: keyof Filters, value: string) => {
     switch (key) {
       case "win":
-        return value === "true" ? "胜利" : "失败";
+        return value === "true" ? "ʤ��" : "ʧ��";
       case "favorite":
-        return value === "true" ? "已收藏" : "未收藏";
+        return value === "true" ? "���ղ�" : "δ�ղ�";
       case "duration":
         return (
           (
             {
-              "1": "1 分钟以内",
-              "2": "1 至 5 分钟",
-              "3": "5 分钟以上",
+              "1": "1 ��������",
+              "2": "1 �� 5 ����",
+              "3": "5 ��������",
             } as Record<string, string>
           )[value] ?? value
         );
       case "from":
-        return "开始 " + value;
+        return "��ʼ " + value;
       case "to":
-        return "结束 " + value;
+        return "���� " + value;
       default:
         return value;
     }
@@ -1517,7 +1399,7 @@ function App() {
             }));
           }}
         >
-          {g ? <Glyph game={g} /> : <span className="gameFilterLabel">全部</span>}
+          {g ? <Glyph game={g} /> : <span className="gameFilterLabel">ȫ��</span>}
         </button>
       ))}
     </div>
@@ -1532,7 +1414,7 @@ function App() {
     const skin = matchLoLSkin(items, code);
     const artwork = matchArtwork(current.game, current.hero, current.map, current.heroEn);
     const base = centeredHero(items, code, true);
-    const basePath = base ? centerPath(base) : undefined;
+    const basePath = base ? centerPath(base, artworkEpoch, localOnlyArtwork()) : undefined;
     const fallback = current.game === "lol"
       ? basePath || artwork.portrait
       : artwork.splash || artwork.portrait;
@@ -1555,7 +1437,7 @@ function App() {
       onClick={() => (filtersOpen ? closeFilters() : setFiltersOpen(true))}
     >
       <SlidersHorizontal />
-      筛选{fcount ? " · " + fcount : ""}
+      ɸѡ{fcount ? " �� " + fcount : ""}
     </Button>
   );
   return (
@@ -1570,23 +1452,23 @@ function App() {
         <Logo />
         <div className="navScroll">
           <h4 className="mm-sidebar-library-heading">
-            <span>录像库</span>
+            <span>¼���</span>
             <SidebarCollapseToggle />
           </h4>
           <div className="libraryNav">{nav("all")}</div>
           {["star", "dup", "bad", "offline", "hidden"].map(nav)}
           <h4 className="mm-sidebar-categories">
-            <span>我的分类</span>
-            <button type="button" title="创建分类" aria-label="创建分类" onClick={() => open("new")}>
+            <span>�ҵķ���</span>
+            <button type="button" title="��������" aria-label="��������" onClick={() => open("new")}>
               <Plus />
             </button>
           </h4>
           {collections.length ? (
             collections.map((c) => nav("c:" + c))
           ) : (
-            <button className="nav" type="button" title="创建分类" aria-label="创建分类" onClick={() => open("new")}>
+            <button className="nav" type="button" title="��������" aria-label="��������" onClick={() => open("new")}>
               <FolderPlus />
-              <span className="flex-1 truncate text-left">创建分类</span>
+              <span className="flex-1 truncate text-left">��������</span>
             </button>
           )}
         </div>
@@ -1598,7 +1480,7 @@ function App() {
       </SidebarRail>
       <div className="workspace">
         <header data-tauri-drag-region="deep">
-          <div className="gameTabs" role="group" aria-label="切换游戏">
+          <div className="gameTabs" role="group" aria-label="�л���Ϸ">
             {(["lol", "val"] as const).map((g) => (
               <button
                 key={g}
@@ -1633,13 +1515,13 @@ function App() {
             ) : report ? (
               <>
                 <CheckCheck />
-                已同步
+                ��ͬ��
               </>
             ) : null}
           </span>
           <Button
             variant="icon"
-            title="刷新录像库"
+            title="ˢ��¼���"
             disabled={!!busy}
             onClick={() => run("scan")}
           >
@@ -1670,7 +1552,7 @@ function App() {
                             .map(matchGroup),
                         ).size,
                       )}{" "}
-                      局 · {locale(filtered.length)} 条
+                      �� �� {locale(filtered.length)} ��
                     </span>
                   ) : (
                     <span className="counter">{locale(filtered.length)}</span>
@@ -1682,13 +1564,13 @@ function App() {
                       onClick={() => open("removeCollection")}
                     >
                       <Trash2 />
-                      移除分类
+                      �Ƴ�����
                     </Button>
                   )}
                   {page === "dup" && (
                     <Button disabled={!!busy} onClick={() => run("duplicates")}>
                       <Copy />
-                      检查重复
+                      ����ظ�
                     </Button>
                   )}
                   <Button
@@ -1701,7 +1583,7 @@ function App() {
                     }}
                   >
                     <SquareCheckBig />
-                    {batch ? "完成选择" : "批量管理"}
+                    {batch ? "���ѡ��" : "��������"}
                   </Button>
                   {page === "all" && filterButton}
                 </>
@@ -1709,7 +1591,7 @@ function App() {
             </div>
             {page === "settings" ? (
               <div className="settingsLayout">
-                <nav className="settingsNavigation" aria-label="设置分类">
+                <nav className="settingsNavigation" aria-label="���÷���">
                   {settingsSections.map(({ id, label, detail, icon: Icon }) => (
                     <button key={id} type="button"
                       aria-current={settingsSection === id ? "page" : undefined}
@@ -1735,7 +1617,7 @@ function App() {
                       ref={sourcesHeading}
                       tabIndex={-1}
                     >
-                      录像目录
+                      ¼��Ŀ¼
                     </h2>
                     <Button
                       variant="solid"
@@ -1743,11 +1625,11 @@ function App() {
                       onClick={() => open("add")}
                     >
                       <FolderPlus />
-                      添加目录
+                      ����Ŀ¼
                     </Button>
                   </div>
                   <p>
-                    从官方录像库和已知录像目录自动发现，也可以添加历史目录。仅记录路径，不复制原片。
+                    �ӹٷ�¼������֪¼��Ŀ¼�Զ����֣�Ҳ����������ʷĿ¼������¼·����������ԭƬ��
                   </p>
                   {lib.sources.map((s) => (
                     <div className="settingRow" key={s.path}>
@@ -1756,50 +1638,50 @@ function App() {
                         {s.path}
                       </span>
                       <small>
-                        {s.online ? (s.manual ? "手动" : "自动") : "离线"}
+                        {s.online ? (s.manual ? "�ֶ�" : "�Զ�") : "����"}
                       </small>
                       {s.manual && (
                         <Button
                           variant="quiet"
                           onClick={() => run("removeSource", [], s.path)}
                         >
-                          停止扫描
+                          ֹͣɨ��
                         </Button>
                       )}
                     </div>
                   ))}
                 </section>
                 <section>
-                  <h2>扫描状态</h2>
+                  <h2>ɨ��״̬</h2>
                   <p>
                     {report
-                      ? "已发现 " +
+                      ? "�ѷ��� " +
                         report.total +
-                        " 个文件 · 官方关联 " +
+                        " ���ļ� �� �ٷ����� " +
                         report.linked +
-                        " · 待稳定 " +
+                        " �� ���ȶ� " +
                         report.pending +
-                        " · 无法访问 " +
+                        " �� �޷����� " +
                         report.unreadable +
-                        " · 离线目录 " +
+                        " �� ����Ŀ¼ " +
                         report.offline_sources
-                      : "正在加载"}
+                      : "���ڼ���"}
                   </p>
                   {report?.warnings.map((s, i) => (
                     <p key={i}>{s}</p>
                   ))}
                 </section>
                     <section className="settingsStorageLink">
-                      <div><h2>副本归档</h2><p>归档目录、重复检查和原片迁移统一在「存储空间」管理。</p></div>
-                      <Button onClick={() => go("storage")}>前往存储空间 <ChevronRight aria-hidden="true" /></Button>
+                      <div><h2>�����鵵</h2><p>�鵵Ŀ¼���ظ�����ԭƬǨ��ͳһ�ڡ��洢�ռ䡹������</p></div>
+                      <Button onClick={() => go("storage")}>ǰ���洢�ռ� <ChevronRight aria-hidden="true" /></Button>
                     </section>
                   </>}
                   {settingsSection === "startup" && (
                     <section>
-                      <h2>启动设置</h2>
-                      <p>下次打开软件时生效。</p>
+                      <h2>��������</h2>
+                      <p>�´δ�����ʱ��Ч��</p>
                       <div className="settingRow">
-                        <span id="startup-game-label" className="flex-1">默认游戏</span>
+                        <span id="startup-game-label" className="flex-1">Ĭ����Ϸ</span>
                         <div className="flex gap-2" aria-labelledby="startup-game-label" role="group">
                           {(["lol", "val"] as const).map(g => (
                             <Button key={g} aria-pressed={startupGame === g} onClick={() => {
@@ -1810,7 +1692,7 @@ function App() {
                         </div>
                       </div>
                       <label className="settingRow">
-                        <span className="flex-1">启动时自动展开首场对局</span>
+                        <span className="flex-1">����ʱ�Զ�չ���׳��Ծ�</span>
                         <input type="checkbox" checked={startupExpand} onChange={event => {
                           const checked = event.currentTarget.checked;
                           setStartupExpand(checked);
@@ -1830,10 +1712,10 @@ function App() {
                   </>}
                   {settingsSection === "artwork" && <>
                 <section>
-                  <h2>游戏素材</h2>
-                  <p>优先使用本地缓存，缺少的头像、原画和地图会在后台从 Riot 下载。</p>
+                  <h2>��Ϸ�ز�</h2>
+                  <p>����ʹ�ñ��ػ��棬ȱ�ٵ�ͷ��ԭ���͵�ͼ���ں�̨�� Riot ���ء�</p>
                   <label className="settingRow">
-                    <span className="flex-1">仅使用本地素材和缓存</span>
+                    <span className="flex-1">��ʹ�ñ����زĺͻ���</span>
                     <input type="checkbox" checked={localOnlyArtwork()}
                       onChange={(event) => setLocalOnlyArtwork(event.currentTarget.checked)} />
                   </label>
@@ -1842,7 +1724,7 @@ function App() {
                   {settingsSection === "updates" && <>
                     <UpdatePanel />
                 <footer>
-                  MyMoment {DISPLAY_BUILD_VERSION}　·　Your games. Your moments. One place.
+                  MyMoment {DISPLAY_BUILD_VERSION}������Your games. Your moments. One place.
                 </footer>
                   </>}
                 </div>
@@ -1850,7 +1732,7 @@ function App() {
             ) : page === "storage" ? (
               <div className="panelList">
                 <section>
-                  <p>录像总占用 · {locale(visible.length)} 个本地文件</p>
+                  <p>¼����ռ�� �� {locale(visible.length)} �������ļ�</p>
                   <div className="big">{size(total)}</div>
                   {(["lol", "val"] as const).map((g) => {
                     const a = visible.filter((v) => v.game === g);
@@ -1858,7 +1740,7 @@ function App() {
                       <div key={g} className="settingRow">
                         <Glyph game={g} />
                         <b>{games[g]}</b>
-                        <span className="flex-1">{a.length} 个文件</span>
+                        <span className="flex-1">{a.length} ���ļ�</span>
                         <b>{size(summary(a))}</b>
                         <Button
                           variant="icon"
@@ -1870,53 +1752,53 @@ function App() {
                     );
                   })}
                   <p>
-                    包含异常文件，已隐藏和离线录像除外。容量按 1024 进制计算。
+                    �����쳣�ļ��������غ�����¼����⡣������ 1024 ���Ƽ��㡣
                   </p>
                 </section>
                 <section>
-                  <h2>重复录像</h2>
+                  <h2>�ظ�¼��</h2>
                   <p>
-                    先按文件大小和分段摘要筛选，再用完整 SHA-256
-                    一一核对。不会删除任何副本。
+                    �Ȱ��ļ���С�ͷֶ�ժҪɸѡ���������� SHA-256
+                    һһ�˶ԡ�����ɾ���κθ�����
                   </p>
                   <div className="settingRow">
                     <div className="flex-1">
                       {Array.from(counts.values()).filter((n) => n > 1).length}{" "}
-                      组 · {pages.dup.length} 个重复文件
+                      �� �� {pages.dup.length} ���ظ��ļ�
                     </div>
-                    <Button onClick={() => go("dup")}>查看</Button>
+                    <Button onClick={() => go("dup")}>�鿴</Button>
                     <Button
                       variant="solid"
                       disabled={!!busy}
                       onClick={() => run("duplicates")}
                     >
-                      开始检查
+                      ��ʼ���
                     </Button>
                   </div>
                 </section>
                 <section>
-                  <h2>副本归档</h2>
+                  <h2>�����鵵</h2>
                   <p>
                     {lib.prefs.archive ||
-                      "选择归档目录后，可在批量管理中将录像复制到其他磁盘。"}
+                      "ѡ��鵵Ŀ¼�󣬿������������н�¼���Ƶ��������̡�"}
                   </p>
                   <Button onClick={() => run("archiveDir")}>
                     <Archive />
-                    设置归档目录
+                    ���ù鵵Ŀ¼
                   </Button>
                 </section>
                 <section>
-                  <h2>原片迁移</h2>
+                  <h2>ԭƬǨ��</h2>
                   <p>
-                    打开一条录像，选择「管理 → 迁移整个录像目录」。仅支持本地
-                    NTFS 上只含 MP4 和 JPEG 的独立对局或 record
-                    目录。须退出游戏、录制组件和 WeGame。
+                    ��һ��¼��ѡ�񡸹��� �� Ǩ������¼��Ŀ¼������֧�ֱ���
+                    NTFS ��ֻ�� MP4 �� JPEG �Ķ����Ծֻ� record
+                    Ŀ¼�����˳���Ϸ��¼������� WeGame��
                   </p>
                   <p>
-                    迁移会在原位置保留目录联接。访问、删除或写入原路径时，操作会作用于目标盘。回迁前请保持目标盘在线。
+                    Ǩ�ƻ���ԭλ�ñ���Ŀ¼���ӡ����ʡ�ɾ����д��ԭ·��ʱ��������������Ŀ���̡���Ǩǰ�뱣��Ŀ�������ߡ�
                   </p>
                   {!lib.moves.length && (
-                    <small className="muted">暂无迁移记录</small>
+                    <small className="muted">����Ǩ�Ƽ�¼</small>
                   )}
                   {lib.moves.map((move) => (
                     <div className="settingRow" key={move.id}>
@@ -1924,15 +1806,15 @@ function App() {
                       <div className="flex-1 min-w-0">
                         <b>
                           {move.phase !== "active"
-                            ? "等待恢复"
+                            ? "�ȴ��ָ�"
                             : move.online
-                              ? "联接正常"
-                              : "目标不可用"}
+                              ? "��������"
+                              : "Ŀ�겻����"}
                         </b>
                         <p className="break-all">
-                          原路径　{move.src}
+                          ԭ·����{move.src}
                           <br />
-                          目标　　{move.dst}
+                          Ŀ�ꡡ��{move.dst}
                         </p>
                       </div>
                       <Button
@@ -1940,7 +1822,7 @@ function App() {
                         onClick={() => run("undoMove", [move.id])}
                       >
                         <Undo2 />
-                        {move.phase === "active" ? "撤销迁移" : "恢复路径"}
+                        {move.phase === "active" ? "����Ǩ��" : "�ָ�·��"}
                       </Button>
                     </div>
                   ))}
@@ -1959,9 +1841,9 @@ function App() {
                   <div
                     className="activeVideoFilters"
                     role="group"
-                    aria-label="当前筛选"
+                    aria-label="��ǰɸѡ"
                   >
-                    <span>当前筛选</span>
+                    <span>��ǰɸѡ</span>
                     {activeFilters.map(([key, value]) => {
                       const label = filterLabel(key, value);
                       return (
@@ -1969,7 +1851,7 @@ function App() {
                           key={key}
                           type="button"
                           title={label}
-                          aria-label={"移除筛选：" + label}
+                          aria-label={"�Ƴ�ɸѡ��" + label}
                           onClick={() => field(key, "")}
                         >
                           <span>{label}</span>
@@ -2001,19 +1883,19 @@ function App() {
                       <div className="videoFilterHead" inert={!filtersOpen}>
                         <div className="videoFilterHeading">
                           <SlidersHorizontal aria-hidden="true" />
-                          <h2 id="video-filter-title">筛选录像</h2>
+                          <h2 id="video-filter-title">ɸѡ¼��</h2>
                         </div>
                         <Button
                           variant="icon"
                           type="button"
-                          aria-label="关闭筛选"
-                          title="关闭筛选"
+                          aria-label="�ر�ɸѡ"
+                          title="�ر�ɸѡ"
                           onClick={closeFilters}
                         >
                           <X aria-hidden="true" />
                         </Button>
                         <p className="videoFilterScope" title={scopeLabel}>
-                          <span>范围</span> {scopeLabel}
+                          <span>��Χ</span> {scopeLabel}
                         </p>
                       </div>
                       <div className="videoFilterScroll" inert={!filtersOpen}>
@@ -2022,12 +1904,12 @@ function App() {
                           <input
                             ref={searchBox}
                             value={search}
-                            aria-label="搜索录像"
+                            aria-label="����¼��"
                             onChange={(e) => setSearch(e.target.value)}
-                            placeholder="搜索英雄、地图、模式或标签…"
+                            placeholder="����Ӣ�ۡ���ͼ��ģʽ���ǩ��"
                           />
                           {search ? (
-                            <button type="button" aria-label="清空关键词" title="清空" onClick={() => { setSearch(""); searchBox.current?.focus(); }}>
+                            <button type="button" aria-label="��չؼ���" title="���" onClick={() => { setSearch(""); searchBox.current?.focus(); }}>
                               <X />
                             </button>
                           ) : (
@@ -2035,7 +1917,7 @@ function App() {
                           )}
                         </div>
                         <p className="facetCaption">
-                          数字为当前范围内的录像数。
+                          ����Ϊ��ǰ��Χ�ڵ�¼������
                         </p>
                         {facetKeys.map((key) => (
                           <FacetChips
@@ -2044,13 +1926,13 @@ function App() {
                             label={
                               key === "hero"
                                 ? game === "lol"
-                                  ? "英雄"
+                                  ? "Ӣ��"
                                   : game === "val"
-                                    ? "特工"
-                                    : "英雄 / 特工"
+                                    ? "�ع�"
+                                    : "Ӣ�� / �ع�"
                                 : key === "map"
-                                  ? "地图"
-                                  : "模式"
+                                  ? "��ͼ"
+                                  : "ģʽ"
                             }
                             scope={scope}
                             selected={filters[key]}
@@ -2058,27 +1940,27 @@ function App() {
                           />
                         ))}
                         <fieldset className="videoFacet moreFilters">
-                          <legend>其他条件</legend>
+                          <legend>��������</legend>
                           <div className="filters videoFilterFields">
                             {page !== "all" &&
                               options(
                                 "account",
-                                "游戏账号",
+                                "��Ϸ�˺�",
                                 accountEntries.map(
                                   (a) => [a.key, a.label] as [string, string],
                                 ),
                               )}
                             {options(
                               "status",
-                              "关联状态",
+                              "����״̬",
                               unique(scope.map(status)),
                             )}
-                            {options("win", "对局结果", [
-                              ["true", "胜利"],
-                              ["false", "失败"],
+                            {options("win", "�Ծֽ��", [
+                              ["true", "ʤ��"],
+                              ["false", "ʧ��"],
                             ])}
                             <label>
-                              开始日期
+                              ��ʼ����
                               <input
                                 type="date"
                                 value={filters.from}
@@ -2086,25 +1968,25 @@ function App() {
                               />
                             </label>
                             <label>
-                              结束日期
+                              ��������
                               <input
                                 type="date"
                                 value={filters.to}
                                 onChange={(e) => field("to", e.target.value)}
                               />
                             </label>
-                            {options("duration", "视频时长", [
-                              ["1", "1 分钟以内"],
-                              ["2", "1 至 5 分钟"],
-                              ["3", "5 分钟以上"],
+                            {options("duration", "��Ƶʱ��", [
+                              ["1", "1 ��������"],
+                              ["2", "1 �� 5 ����"],
+                              ["3", "5 ��������"],
                             ])}
-                            {options("favorite", "收藏状态", [
-                              ["true", "已收藏"],
-                              ["false", "未收藏"],
+                            {options("favorite", "�ղ�״̬", [
+                              ["true", "���ղ�"],
+                              ["false", "δ�ղ�"],
                             ])}
                             {options(
                               "tag",
-                              "自定义标签",
+                              "�Զ����ǩ",
                               unique(scope.flatMap((v) => v.tags)),
                             )}
                           </div>
@@ -2112,8 +1994,8 @@ function App() {
                       </div>
                       <div className="videoFilterFoot" inert={!filtersOpen}>
                         <span role="status">
-                          显示 {locale(filtered.length)} /{" "}
-                          {locale(scope.length)} 条
+                          ��ʾ {locale(filtered.length)} /{" "}
+                          {locale(scope.length)} ��
                         </span>
                         <Button
                           variant="quiet"
@@ -2121,7 +2003,7 @@ function App() {
                           disabled={!fcount}
                           onClick={resetFilters}
                         >
-                          清除条件
+                          �������
                         </Button>
                       </div>
                     </section>
@@ -2129,18 +2011,18 @@ function App() {
                   <div className="recordingResults">
                     {page === "hidden" && (
                       <p className="hint">
-                        仅隐藏了索引，原文件仍在磁盘上。点击卡片恢复。
+                        ��������������ԭ�ļ����ڴ����ϡ������Ƭ�ָ���
                       </p>
                     )}
                     {page === "bad" && (
                       <p className="hint">
-                        这些文件可能尚未录制完成或缺少媒体索引。MyMoment
-                        不会尝试修复或删除原件。
+                        ��Щ�ļ�������δ¼����ɻ�ȱ��ý��������MyMoment
+                        ���᳢���޸���ɾ��ԭ����
                       </p>
                     )}
                     {page === "offline" && (
                       <p className="hint">
-                        录像目录未挂载或文件已移动。重新连接磁盘后刷新即可复查。
+                        ¼��Ŀ¼δ���ػ��ļ����ƶ����������Ӵ��̺�ˢ�¼��ɸ��顣
                       </p>
                     )}
                     {batch && (
@@ -2157,14 +2039,14 @@ function App() {
                           }
                         >
                           <Check />
-                          已选 {selection.length} /{" "}
-                          {batchClips.length ? "全选" : "展开对局后选择"}
+                          ��ѡ {selection.length} /{" "}
+                          {batchClips.length ? "ȫѡ" : "չ���Ծֺ�ѡ��"}
                         </Button>
                         <div className="flex-1" />
                         {page === "hidden" ? (
                           <Button onClick={() => run("restore", ids)}>
                             <Undo2 />
-                            恢复
+                            �ָ�
                           </Button>
                         ) : (
                           <>
@@ -2173,44 +2055,44 @@ function App() {
                               onClick={() => run("star", ids)}
                             >
                               <Heart />
-                              收藏
+                              �ղ�
                             </Button>
                             <Button
                               disabled={!ids.length}
                               onClick={() => open("manage")}
                             >
                               <Tags />
-                              管理
+                              ����
                             </Button>
                             <Button
                               disabled={!ids.length}
                               onClick={() => run("export", ids)}
                             >
                               <ArrowDownToLine />
-                              导出
+                              ����
                             </Button>
                             <Button
                               disabled={!ids.length}
                               onClick={() => open("archive")}
                             >
                               <Archive />
-                              归档
+                              �鵵
                             </Button>
                             <Button
                               disabled={!ids.length}
                               onClick={() => open("hide")}
                             >
                               <EyeOff />
-                              隐藏
+                              ����
                             </Button>
                             {selectedForRecycle && (
                               <Button
                                 disabled={!!busy}
-                                title="移到 Windows 回收站"
+                                title="�Ƶ� Windows ����վ"
                                 onClick={() => recycle(selectedForRecycle)}
                               >
                                 <Trash2 />
-                                删除录像
+                                ɾ��¼��
                               </Button>
                             )}
                           </>
@@ -2227,22 +2109,22 @@ function App() {
                         <h2>
                           {busy ||
                             (page === "dup"
-                              ? "尚无重复检查结果"
-                              : "没有符合条件的录像")}
+                              ? "�����ظ������"
+                              : "û�з���������¼��")}
                         </h2>
                         {!busy &&
                           (fcount || search ? (
-                            <Button onClick={clear}>清除筛选</Button>
+                            <Button onClick={clear}>���ɸѡ</Button>
                           ) : page === "dup" ? (
                             <Button
                               variant="solid"
                               onClick={() => run("duplicates")}
                             >
-                              检查重复文件
+                              ����ظ��ļ�
                             </Button>
                           ) : page === "all" ? (
                             <Button onClick={openSources}>
-                              前往录像目录设置
+                              ǰ��¼��Ŀ¼����
                             </Button>
                           ) : null)}
                       </div>
@@ -2250,8 +2132,8 @@ function App() {
                       duplicatePage.groups.map(({ key, items }, i) => (
                         <div className="grouped" key={key}>
                           <h2>
-                            {"重复组 " + (i + 1) + " · " + size(items[0].size)}
-                            <small>{items.length} 条</small>
+                            {"�ظ��� " + (i + 1) + " �� " + size(items[0].size)}
+                            <small>{items.length} ��</small>
                           </h2>
                           <div className="cards">
                             {items.map((v) => card(v))}
@@ -2290,7 +2172,7 @@ function App() {
         </div>
       </div>
       {current && (
-        <FloatingPlayerWindow clip={current.id} artwork={playerArtwork} caption={current.kind || "对局片段"}
+        <FloatingPlayerWindow clip={current.id} artwork={playerArtwork} caption={current.kind || "�Ծ�Ƭ��"}
           close={closePlayer} blocked={!!dialog || filtersOpen} concealed={filtersOpen}>
           <Player key={current.id + "-" + current.mtime} v={current}
             blocked={!!dialog || filtersOpen} close={closePlayer} manage={() => open("manage")}
@@ -2299,10 +2181,10 @@ function App() {
         </FloatingPlayerWindow>
       )}
       {page === "settings" && dialog === "add" && (
-        <Modal name="添加录像目录" close={() => open("")}>
+        <Modal name="����¼��Ŀ¼" close={() => open("")}>
           <p>
-            选择游戏后指定本地目录。将收录其中的 MP4、WebM
-            文件，跳过回放和录制临时文件。
+            ѡ����Ϸ��ָ������Ŀ¼������¼���е� MP4��WebM
+            �ļ��������طź�¼����ʱ�ļ���
           </p>
           {(["lol", "val"] as const).map((g) => (
             <button
@@ -2322,7 +2204,7 @@ function App() {
         </Modal>
       )}
       {dialog === "new" && (
-        <Modal name="新建分类" close={() => open("")}>
+        <Modal name="�½�����" close={() => open("")}>
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -2335,26 +2217,26 @@ function App() {
             <div className="manage">
               <input
                 autoFocus
-                placeholder="名称，例如 排位集锦"
+                placeholder="���ƣ����� ��λ����"
                 maxLength={60}
                 value={val}
                 onChange={(e) => setVal(e.target.value)}
               />
             </div>
-            <p>创建后，在录像的“管理”菜单中为单条或多条录像指定分类。</p>
+            <p>��������¼��ġ��������˵���Ϊ���������¼��ָ�����ࡣ</p>
             <div className="actions">
               <Button type="submit" variant="solid" disabled={!val.trim()}>
-                创建分类
+                ��������
               </Button>
             </div>
           </form>
         </Modal>
       )}
       {dialog === "removeCollection" && (
-        <Modal name="移除分类" close={() => open("")}>
-          <p>移除“{heading}”分类。录像和索引全部保留。</p>
+        <Modal name="�Ƴ�����" close={() => open("")}>
+          <p>�Ƴ���{heading}�����ࡣ¼�������ȫ��������</p>
           <div className="actions">
-            <Button onClick={() => open("")}>取消</Button>
+            <Button onClick={() => open("")}>ȡ��</Button>
             <Button
               variant="solid"
               onClick={() => {
@@ -2362,17 +2244,17 @@ function App() {
                 go("all");
               }}
             >
-              移除分类
+              �Ƴ�����
             </Button>
           </div>
         </Modal>
       )}
       {dialog === "manage" && (
-        <Modal name={"管理 " + ids.length + " 条录像"} close={() => open("")}>
+        <Modal name={"���� " + ids.length + " ��¼��"} close={() => open("")}>
           <div className="manage">
             {current && (
               <p>
-                当前分类　{current.collection || "未分类"}　·　
+                ��ǰ���ࡡ{current.collection || "δ����"}������
                 {account(current)}
               </p>
             )}
@@ -2389,7 +2271,7 @@ function App() {
             <input
               autoFocus
               maxLength={60}
-              placeholder="输入标签、分类名称或账号别名"
+              placeholder="�����ǩ���������ƻ��˺ű���"
               list="saved"
               value={val}
               onChange={(e) => setVal(e.target.value)}
@@ -2410,7 +2292,7 @@ function App() {
                 }}
               >
                 <Tags />
-                添加标签
+                ���ӱ�ǩ
               </Button>
               <Button
                 onClick={() => {
@@ -2419,7 +2301,7 @@ function App() {
                 }}
               >
                 <Folder />
-                {val.trim() ? "设为分类" : "移出分类"}
+                {val.trim() ? "��Ϊ����" : "�Ƴ�����"}
               </Button>
               {current?.account && (
                 <Button
@@ -2428,7 +2310,7 @@ function App() {
                     open("");
                   }}
                 >
-                  {val.trim() ? "设为账号别名" : "清除别名"}
+                  {val.trim() ? "��Ϊ�˺ű���" : "�������"}
                 </Button>
               )}
             </div>
@@ -2440,11 +2322,11 @@ function App() {
               }}
             >
               <Heart />
-              取消收藏
+              ȡ���ղ�
             </Button>
             <Button onClick={() => open("archive")}>
               <Archive />
-              复制归档
+              ���ƹ鵵
             </Button>
             {current?.online &&
               !current.issue &&
@@ -2460,7 +2342,7 @@ function App() {
                   }}
                 >
                   <Undo2 />
-                  在存储管理中撤销迁移
+                  �ڴ洢�����г���Ǩ��
                 </Button>
               ) : (
                 <Button
@@ -2472,21 +2354,21 @@ function App() {
                   }}
                 >
                   <HardDrive />
-                  迁移整个录像目录…
+                  Ǩ������¼��Ŀ¼��
                 </Button>
               ))}
             <Button onClick={() => open("hide")}>
               <EyeOff />
-              仅移除索引
+              ���Ƴ�����
             </Button>
             {current && canRecycle(current) && (
               <Button
                 disabled={!!busy}
                 onClick={() => recycle(current)}
-                title="移到 Windows 回收站"
+                title="�Ƶ� Windows ����վ"
               >
                 <Trash2 />
-                删除录像
+                ɾ��¼��
               </Button>
             )}
           </div>
@@ -2494,24 +2376,24 @@ function App() {
       )}
       {["hide", "archive"].includes(dialog) && (
         <Modal
-          name={dialog === "archive" ? "复制归档" : "仅移除录像索引？"}
+          name={dialog === "archive" ? "���ƹ鵵" : "���Ƴ�¼��������"}
           close={() => open("")}
         >
           <p>
             {dialog === "hide"
-              ? "将隐藏 " +
+              ? "������ " +
                 ids.length +
-                " 条索引，原始视频完整保留。重新扫描不会自动收录，可从“已隐藏”恢复。"
+                " ��������ԭʼ��Ƶ��������������ɨ�費���Զ���¼���ɴӡ������ء��ָ���"
               : lib.prefs.archive
-                ? "复制 " +
+                ? "���� " +
                   ids.length +
-                  " 个文件到 " +
+                  " ���ļ��� " +
                   lib.prefs.archive +
-                  "，原件保留。"
-                : "请先选择副本归档目录，之后重新发起归档。"}
+                  "��ԭ��������"
+                : "����ѡ�񸱱��鵵Ŀ¼��֮�����·���鵵��"}
           </p>
           <div className="actions">
-            <Button onClick={() => open("")}>取消</Button>
+            <Button onClick={() => open("")}>ȡ��</Button>
             <Button
               variant="solid"
               onClick={() => {
@@ -2525,10 +2407,10 @@ function App() {
               }}
             >
               {dialog === "hide"
-                ? "仅移除索引"
+                ? "���Ƴ�����"
                 : lib.prefs.archive
-                  ? "开始归档"
-                  : "选择目录"}
+                  ? "��ʼ�鵵"
+                  : "ѡ��Ŀ¼"}
             </Button>
           </div>
         </Modal>
@@ -2543,6 +2425,7 @@ function App() {
   );
 }
 createRoot(document.getElementById("root")!).render(<App />);
+
 
 
 
