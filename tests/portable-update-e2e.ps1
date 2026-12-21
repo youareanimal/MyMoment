@@ -31,6 +31,7 @@ try {
     New-Item -ItemType Directory -Path $install, $bundle, $job -Force | Out-Null
     $app = Join-Path $install 'MyMoment.exe'
     $new = Join-Path $bundle 'MyMoment.exe'
+    $linkedFixture = Join-Path $case 'new-app-fixture.exe'
     $oldProcess = $null
     $worker = $null
     try {
@@ -38,8 +39,11 @@ try {
       rustc $fixture -o $app
       if ($LASTEXITCODE -ne 0) { throw 'Cannot build the old app fixture.' }
       $env:MOMENT_FIXTURE_ROLE = 'new'
-      rustc $fixture -o $new
+      # Link outside the bundle: MSVC may emit a PDB alongside the executable.
+      # Production likewise packages just its explicitly chosen files.
+      rustc $fixture -o $linkedFixture
       if ($LASTEXITCODE -ne 0) { throw 'Cannot build the new app fixture.' }
+      Copy-Item -LiteralPath $linkedFixture -Destination $new
       [IO.File]::WriteAllText((Join-Path $install 'moment-scan.exe'), 'old scanner')
       [IO.File]::WriteAllText((Join-Path $bundle 'moment-scan.exe'), 'MZ new scanner')
       [IO.File]::WriteAllText((Join-Path $install 'MyMoment-appearance.json'), 'keep my settings')
@@ -49,6 +53,9 @@ try {
       Copy-Item -LiteralPath $helper -Destination $job
       $zip = Join-Path $job 'release.zip'
       Compress-Archive -LiteralPath $bundle -DestinationPath $zip
+      $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+      try { Write-Host ('Fixture ZIP: ' + ($archive.Entries.FullName -join ', ')) }
+      finally { $archive.Dispose() }
       $digest = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
       $oldHash = (Get-FileHash -LiteralPath $app -Algorithm SHA256).Hash
       $newHash = (Get-FileHash -LiteralPath $new -Algorithm SHA256).Hash
