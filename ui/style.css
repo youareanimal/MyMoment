@@ -52,18 +52,22 @@ svg {
   grid-template-columns: 208px minmax(0, 1fr);
   user-select: none;
 }
-.shell > .workspace > header { cursor: default; }
-.windowControls {
+.shell > .workspace > header {
+  --window-button-width: 46px;
+  --window-controls-width: calc(3 * var(--window-button-width));
+  cursor: default;
+}
+.shell > .workspace > header .windowControls {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 1;
   display: flex;
-  align-items: center;
-  align-self: stretch;
   gap: 0;
-  margin-left: auto;
 }
 .shell > .workspace > header .windowControls button {
-  width: 46px;
+  width: var(--window-button-width);
   height: 32px;
-  align-self: center;
   flex: none;
   margin: 0;
   padding: 0;
@@ -75,8 +79,8 @@ svg {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
 }
-.shell > .workspace > header .windowControls button:first-child {
-  margin-left: auto;
+.shell > .workspace > header .windowControls button:focus-visible {
+  outline-offset: -2px;
 }
 /* The wide in-app preview keeps poster crops visible. At narrow widths the
    existing responsive avatar fallback remains authoritative. */
