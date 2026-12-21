@@ -89,7 +89,7 @@ fn centered_skin_id(key: &str) -> Option<i64> {
     .then_some(id)
 }
 
-fn val_slug(key: &str, prefix: &str) -> Option<&str> {
+fn val_slug<'a>(key: &'a str, prefix: &str) -> Option<&'a str> {
     let slug = key.strip_prefix(prefix)?;
     (!slug.is_empty()
         && slug.len() <= 40
