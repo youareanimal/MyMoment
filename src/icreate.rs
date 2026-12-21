@@ -8,7 +8,7 @@ use serde_json::{json, Value as V};
 use std::{collections::BTreeSet, io::Read};
 
 mod import;
-pub(crate) use import::verified_kda;
+pub(crate) use import::{key_has_alias_spelling, legacy_official_aliases, verified_kda};
 fn list(v: &V) -> impl Iterator<Item = &V> {
     v.as_array().into_iter().flatten()
 }

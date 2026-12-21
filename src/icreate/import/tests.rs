@@ -196,6 +196,12 @@ fn mixed_document_saves_a_verified_full_record_and_highlight_together() {
     let broken = video(&t, ACCT, NEW, CLIP_2);
     let mut invalid_video = clip(NEW, &broken);
     invalid_video["videoSize"] = json!("incorrect type");
+    let mut directory_spelling = clip(NEW, &broken);
+    directory_spelling["videoSrc"] = json!(format!(
+        "{}{}.",
+        broken.display(),
+        std::path::MAIN_SEPARATOR
+    ));
     scan(&mut t.db, &t.env).unwrap();
     let before = list_library(&t.db).unwrap();
     let before = before["items"].as_array().unwrap();
@@ -222,7 +228,10 @@ fn mixed_document_saves_a_verified_full_record_and_highlight_together() {
     let highlight_row = game(NEW, json!([highlight_doc]));
     let mixed = json!([
         record_row,
-        game(NEW, json!([highlight_doc, invalid_video])),
+        game(
+            NEW,
+            json!([highlight_doc, invalid_video, directory_spelling])
+        ),
         game(EXTRA, Value::Null),
         game("not-a-match-id", json!([])),
     ]);
@@ -232,7 +241,7 @@ fn mixed_document_saves_a_verified_full_record_and_highlight_together() {
             matches: 2,
             skipped_matches: 1,
             skipped_video_lists: 1,
-            skipped_videos: 1,
+            skipped_videos: 2,
             conflicts: 0,
         })
     );
@@ -613,6 +622,9 @@ fn stats_backfill_is_read_only_and_requires_validated_account_and_exact_match_id
     let no_history = video(&t, ACCT, EXTRA, CLIP);
     let not_verified = video(&t, ACCT, FOURTH, CLIP);
     let different_size = video(&t, ACCT, NEW, CLIP_2);
+    let legacy_current = video(&t, ACCT, NEW, "00000000000000000000000000000003.mp4");
+    let legacy_separator = video(&t, ACCT, NEW, "00000000000000000000000000000004.mp4");
+    let legacy_observed_video = video(&t, ACCT, NEW, "00000000000000000000000000000005.mp4");
     let mut inaccurate = clip(NEW, &different_size);
     inaccurate["videoSize"] = json!(inaccurate["videoSize"].as_i64().unwrap() + 1);
     assert_eq!(
@@ -631,6 +643,29 @@ fn stats_backfill_is_read_only_and_requires_validated_account_and_exact_match_id
     history(&t.db, OTHER, NEW, true);
     history(&t.db, ACCT, FOURTH, false);
     scan(&mut t.db, &t.env).unwrap();
+    let sep = std::path::MAIN_SEPARATOR;
+    for alias in [
+        format!("{}{sep}.", legacy_current.display()),
+        format!("{}{sep}", legacy_separator.display()),
+    ] {
+        // An old binding may still occupy the lexical equivalent of this
+        // path, even though its raw key can't join with the observed video.
+        t.db.execute(
+            "INSERT INTO official VALUES(?1,?2,?3,'','',1,'{}',0)",
+            params![file_key(Path::new(&alias)), format!("lol:{OTHER}"), EXTRA],
+        )
+        .unwrap();
+    }
+    let alias = alternate_spelling(&legacy_observed_video, &format!(".{sep}"));
+    t.db.execute(
+        "UPDATE videos SET key=?1 WHERE key=?2",
+        params![
+            file_key(Path::new(&alias)),
+            file_key(&legacy_observed_video)
+        ],
+    )
+    .unwrap();
+
     let lib = list_library(&t.db).unwrap();
     let rows = lib["items"].as_array().unwrap();
     let item = |p: &Path| rows.iter().find(|v| v["path"] == json!(p)).unwrap();
@@ -639,8 +674,49 @@ fn stats_backfill_is_read_only_and_requires_validated_account_and_exact_match_id
     assert_eq!(item(&proved)["match"], NEW);
     assert_eq!(item(&proved)["linked"], false);
     assert!(ownership(&t.db, &proved).is_none());
-    for path in [foreign, no_history, not_verified, different_size] {
+    for path in [
+        foreign,
+        no_history,
+        not_verified,
+        different_size,
+        legacy_current,
+        legacy_separator,
+        legacy_observed_video,
+    ] {
         assert_eq!(item(&path)["linked"], false);
         assert_eq!(verified_kda(item(&path)), None);
     }
+}
+
+#[test]
+fn only_the_confirmed_official_account_can_supply_playback_markers() {
+    let mut t = test();
+    let h = video(&t, ACCT, NEW, CLIP);
+    assert_eq!(
+        commit(
+            &mut t.db,
+            "markers",
+            json!([game(NEW, json!([clip(NEW, &h)]))])
+        ),
+        Ok(Outcome::Complete)
+    );
+    scan(&mut t.db, &t.env).unwrap();
+    let key = file_key(&h);
+    let id: i64 =
+        t.db.query_row("SELECT id FROM videos WHERE key=?1", [&key], |r| r.get(0))
+            .unwrap();
+    t.db.execute(
+        "INSERT INTO events VALUES(?1,?2,1400,'kill')",
+        params![key, format!("lol:{OTHER}")],
+    )
+    .unwrap();
+    t.db.execute(
+        "INSERT INTO events VALUES(?1,?2,2800,'double')",
+        params![key, format!("lol:{ACCT}")],
+    )
+    .unwrap();
+    assert_eq!(
+        library_markers(&t.db, id).unwrap(),
+        json!([{"ms":1000,"type":"kill"},{"ms":2800,"type":"double"}])
+    );
 }

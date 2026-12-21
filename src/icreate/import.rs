@@ -164,10 +164,17 @@ struct VideoEntry {
 }
 
 fn video_entry(account: &str, mid: &str, game: &Value, v: &Value) -> Option<(String, VideoEntry)> {
-    let original = Path::new(text(v, "videoSrc"));
+    let raw = text(v, "videoSrc");
+    let original = Path::new(raw);
     // Validate before forming a comparable path: never let normalization
     // hide parent traversal or accept a new kind of Windows path.
-    if !local_path(original) {
+    if !local_path(original)
+        // A trailing separator or current-directory component describes a
+        // directory, not a verified clip.
+        || raw.ends_with(['/', '\\'])
+        || raw.ends_with("/.")
+        || raw.ends_with(r"\.")
+    {
         return None;
     }
     let path: PathBuf = original.components().collect();
@@ -325,13 +332,7 @@ impl Batch {
             }
         }
         if !self.videos.is_empty() {
-            let mut aliases = database(
-                tx.prepare("SELECT key FROM official WHERE instr(key,?1)>0 OR instr(key,?2)>0"),
-            )?;
-            let rows =
-                database(aliases.query_map(params![r"\\", r"\.\"], |r| r.get::<_, String>(0)))?;
-            for raw in rows {
-                let key = comparable_legacy_key(&database(raw)?);
+            for key in database(legacy_official_aliases(tx))? {
                 if self.videos.contains_key(&key) {
                     conflicts.insert(key);
                 }
@@ -454,6 +455,45 @@ impl Batch {
         }
         Ok(())
     }
+}
+
+const DOUBLE_SEPARATOR: &str = r"\\";
+const INNER_CURRENT_DIR: &str = r"\.\";
+const TRAILING_CURRENT_DIR: &str = r"\.";
+
+pub(crate) fn key_has_alias_spelling(key: &str) -> bool {
+    key.contains(DOUBLE_SEPARATOR)
+        || key.contains(INNER_CURRENT_DIR)
+        || key.ends_with(TRAILING_CURRENT_DIR)
+        || key.ends_with('\\')
+}
+
+/// Earlier imports stored lexical aliases as separate keys. Treat them as
+/// occupied for both importing and read-only fallbacks, without rewriting any
+/// existing keys. This is not a filesystem identity or link resolution.
+pub(crate) fn legacy_official_aliases(db: &Connection) -> rusqlite::Result<BTreeSet<String>> {
+    let mut stmt = db.prepare(
+        "SELECT key FROM official WHERE instr(key,?1)>0 OR instr(key,?2)>0
+         OR substr(key,-2)=?3 OR substr(key,-1)=?4",
+    )?;
+    let rows = stmt.query_map(
+        params![
+            DOUBLE_SEPARATOR,
+            INNER_CURRENT_DIR,
+            TRAILING_CURRENT_DIR,
+            "\\"
+        ],
+        |r| r.get::<_, String>(0),
+    )?;
+    let mut aliases = BTreeSet::new();
+    for raw in rows {
+        let raw = raw?;
+        let comparable = comparable_legacy_key(&raw);
+        if raw != comparable {
+            aliases.insert(comparable);
+        }
+    }
+    Ok(aliases)
 }
 
 fn comparable_legacy_key(key: &str) -> String {
