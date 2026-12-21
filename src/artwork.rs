@@ -407,6 +407,20 @@ fn best_effort<T>(value: Result<Option<T>>, uncertain: &mut Option<anyhow::Error
     }
 }
 
+// A forbidden response used to be treated like a missing image. Preserve its
+// reason without skipping the previously supported next artwork provider.
+fn continue_after_forbidden<T>(
+    value: Result<Option<T>>, uncertain: &mut Option<anyhow::Error>,
+) -> Result<Option<T>> {
+    match value {
+        Err(error) if failure_reason(&error, Reason::Unavailable) == Reason::Forbidden => {
+            *uncertain = Some(error);
+            Ok(None)
+        }
+        value => value,
+    }
+}
+
 fn finish_lookup<T>(value: Option<T>, uncertain: Option<anyhow::Error>) -> Result<Option<T>> {
     match (value, uncertain) {
         (None, Some(err)) => Err(err),
@@ -699,7 +713,7 @@ impl ArtworkCache {
                 report(Phase::Metadata, None);
                 let index = best_effort(self.skin_index(base), &mut uncertain);
                 if let Some(url) = index.as_deref().and_then(|entry| entry.splash(base)) {
-                    if let Some(bytes) = fetch_image(url)? {
+                    if let Some(bytes) = continue_after_forbidden(fetch_image(url), &mut uncertain)? {
                         return Ok(Some(bytes));
                     }
                 }
@@ -713,24 +727,24 @@ impl ArtworkCache {
             report(Phase::Metadata, None);
             let index = best_effort(self.skin_index(champion), &mut uncertain);
             if let Some(url) = index.as_deref().and_then(|entry| entry.splash(skin_id)) {
-                if let Some(bytes) = fetch_image(url)? {
+                if let Some(bytes) = continue_after_forbidden(fetch_image(url), &mut uncertain)? {
                     return Ok(Some(bytes));
                 }
             }
             let number = skin_id - champion * 1000;
             let direct = format!("{DDRAGON}/cdn/img/champion/splash/{code}_{number}.jpg");
-            if let Some(bytes) = fetch_image(&direct)? {
+            if let Some(bytes) = continue_after_forbidden(fetch_image(&direct), &mut uncertain)? {
                 return Ok(Some(bytes));
             }
             let Some(base) = index.as_deref().and_then(|entry| entry.bases.get(&skin_id)).copied() else {
                 return finish_lookup(None, uncertain);
             };
             if base == skin_id {
-                return Ok(None);
+                return finish_lookup(None, uncertain);
             }
             let number = base - champion * 1000;
             if !(0..1000).contains(&number) {
-                return Ok(None);
+                return finish_lookup(None, uncertain);
             }
             format!("{DDRAGON}/cdn/img/champion/splash/{code}_{number}.jpg")
         } else {
@@ -1054,6 +1068,20 @@ mod tests {
         assert_eq!(state.get(), Some((Phase::Failed, Some(Reason::Forbidden))));
         assert_eq!(cache.get_inner(next, true, |_| Ok(Some(JPEG.to_vec())), &report).unwrap(), JPEG);
         assert_eq!(state.get(), Some((Phase::Ready, None)));
+    }
+
+    #[test]
+    fn a_forbidden_legacy_source_does_not_skip_a_working_later_provider() {
+        let forbidden = || {
+            let response = ureq::Response::new(403, "Forbidden", "never expose body").unwrap();
+            ureq::Error::Status(403, response).into()
+        };
+        let mut previous = None;
+        assert!(continue_after_forbidden::<Vec<u8>>(Err(forbidden()), &mut previous).unwrap().is_none());
+        assert_eq!(finish_lookup(Some(JPEG), previous).unwrap().unwrap(), JPEG);
+        let mut previous = None;
+        assert!(continue_after_forbidden::<Vec<u8>>(Err(forbidden()), &mut previous).unwrap().is_none());
+        assert_eq!(failure_reason(&finish_lookup::<&[u8]>(None, previous).unwrap_err(), Reason::Unavailable), Reason::Forbidden);
     }
 
     #[test]
