@@ -396,6 +396,7 @@ export function AppearancePanel({ game, appearance, chooseGame, themeBinding, go
             appearance.tune(game, { paper });
         }}>
           <option value="builtin">内置背景图</option><option value="off">无背景图</option>
+          <option value="val-ribbon">原默认背景图</option>
           {game === "val" && <option value="val-legacy">原版内置背景图</option>}
           {profile.custom && <option value="personal">本地图</option>}
         </select>
