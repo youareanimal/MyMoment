@@ -150,13 +150,17 @@ const valLookup = (local: Record<string, string>, catalog: Record<string, string
 const valPortrait = valLookup(valIndex.portrait, catalogAliases.portrait, "agent");
 const valSplash = valLookup(valIndex.portrait, catalogAliases.splash, "agent");
 const valMap = valLookup(valIndex.backdrop, catalogAliases.map, "map");
+const valAgentFallback = (value?: string) => {
+  const slug = value?.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  return slug && /^[a-z0-9-]{1,40}$/.test(slug) ? "val-agent-" + slug : undefined;
+};
 function fetchArtwork(game: Game, hero?: string, map?: string, heroEn?: string) {
   if (!usingDesktop()) return {};
   const url = (key?: string) => artworkUrl(key, artworkEpoch, localOnly);
   if (game === "val") return {
-    portrait: url(valPortrait(hero) ?? valPortrait(heroEn)),
+    portrait: url(valPortrait(hero) ?? valPortrait(heroEn) ?? valAgentFallback(heroEn ?? hero)),
     backdrop: url(valMap(map)),
-    splash: url(valSplash(hero) ?? valSplash(heroEn)),
+    splash: url(valSplash(hero) ?? valSplash(heroEn) ?? valAgentFallback(heroEn ?? hero)),
   };
   const code = (heroEn && lolCodes.get(keyFor(heroEn))) || (hero && lolCodes.get(keyFor(hero)));
   const mapId = map && lolMaps.get(keyFor(map));
