@@ -6,7 +6,7 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde_json::{json, Value};
 use std::{
     collections::{btree_map::Entry, BTreeMap, BTreeSet},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -164,13 +164,18 @@ struct VideoEntry {
 }
 
 fn video_entry(account: &str, mid: &str, game: &Value, v: &Value) -> Option<(String, VideoEntry)> {
-    let path = Path::new(text(v, "videoSrc"));
+    let original = Path::new(text(v, "videoSrc"));
+    // Validate before forming a comparable path: never let normalization
+    // hide parent traversal or accept a new kind of Windows path.
+    if !local_path(original) {
+        return None;
+    }
+    let path: PathBuf = original.components().collect();
     let parent = path.parent()?;
     let root = parent.parent()?;
-    if !local_path(path)
-        || !root
-            .file_name()
-            .is_some_and(|s| s.eq_ignore_ascii_case(account))
+    if !root
+        .file_name()
+        .is_some_and(|s| s.eq_ignore_ascii_case(account))
         || !parent
             .file_name()
             .is_some_and(|s| s == mid || s.eq_ignore_ascii_case("record"))
@@ -192,7 +197,7 @@ fn video_entry(account: &str, mid: &str, game: &Value, v: &Value) -> Option<(Str
         String::new()
     };
     Some((
-        file_key(path),
+        file_key(&path),
         VideoEntry {
             mid: mid.into(),
             root: root.to_string_lossy().into_owned(),
@@ -287,41 +292,99 @@ impl Batch {
             || self.conflicts != 0
     }
 
-    fn avoid_reassignments(&mut self, tx: &Transaction<'_>, account: &str) -> Result<(), Stage> {
-        let mut owner = database(tx.prepare("SELECT account,mid FROM official WHERE key=?1"))?;
-        let mut conflicts = Vec::new();
+    /// New keys are comparable via validated path components. Past versions
+    /// may have kept an alternate spelling. Protect these old bindings too;
+    /// do not migrate their keys or create a second binding for the same path.
+    fn inspect_bindings(
+        &mut self,
+        tx: &Transaction<'_>,
+        account: &str,
+    ) -> Result<BTreeSet<String>, Stage> {
+        let mut owner = database(tx.prepare("SELECT account,mid,size FROM official WHERE key=?1"))?;
+        let mut foreign_events = database(
+            tx.prepare("SELECT EXISTS(SELECT 1 FROM events WHERE key=?1 AND account IS NOT ?2)"),
+        )?;
+        let mut conflicts = BTreeSet::new();
+        let mut same_file = BTreeSet::new();
         for (key, video) in &self.videos {
-            let old: Option<(String, String)> = database(
+            let old: Option<(Option<String>, Option<String>, Option<i64>)> = database(
                 owner
-                    .query_row([key], |r| Ok((r.get(0)?, r.get(1)?)))
+                    .query_row([key], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
                     .optional(),
             )?;
-            if old.is_some_and(|(id, mid)| id != account || mid != video.mid) {
-                conflicts.push(key.clone());
+            if let Some((id, mid, size)) = old {
+                if id.as_deref() != Some(account) || mid.as_deref() != Some(video.mid.as_str()) {
+                    conflicts.insert(key.clone());
+                } else if size == Some(video.size) {
+                    same_file.insert(key.clone());
+                }
+            }
+            if database(foreign_events.query_row(params![key, account], |r| r.get::<_, bool>(0)))? {
+                // An old orphan marker can otherwise claim this global key.
+                conflicts.insert(key.clone());
+            }
+        }
+        if !self.videos.is_empty() {
+            let mut aliases = database(
+                tx.prepare("SELECT key FROM official WHERE instr(key,?1)>0 OR instr(key,?2)>0"),
+            )?;
+            let rows =
+                database(aliases.query_map(params![r"\\", r"\.\"], |r| r.get::<_, String>(0)))?;
+            for raw in rows {
+                let key = comparable_legacy_key(&database(raw)?);
+                if self.videos.contains_key(&key) {
+                    conflicts.insert(key);
+                }
             }
         }
         self.conflicts += conflicts.len();
         for key in conflicts {
             self.videos.remove(&key);
+            same_file.remove(&key);
         }
-        Ok(())
+        Ok(same_file)
     }
 
-    fn keep_confirmed_kda(&mut self, tx: &Transaction<'_>, account: &str) -> Result<(), Stage> {
+    fn reconcile_metadata(
+        &mut self,
+        tx: &Transaction<'_>,
+        account: &str,
+        partial: bool,
+    ) -> Result<BTreeSet<String>, Stage> {
         let mut read =
             database(tx.prepare("SELECT meta FROM matches WHERE account=?1 AND mid=?2"))?;
+        let mut refresh_history = BTreeSet::new();
         for (mid, meta) in &mut self.matches {
-            if verified_kda(meta).is_some() {
+            if !partial && verified_kda(meta).is_some() {
                 continue;
             }
             let old: Option<String> = database(
                 read.query_row(params![account, mid], |r| r.get(0))
                     .optional(),
             )?;
-            let Some(kda) = old
+            let mut old = old
                 .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-                .and_then(|meta| verified_kda(&meta))
-            else {
+                .filter(Value::is_object);
+            if partial {
+                if let Some(mut prior) = old.take() {
+                    let refresh = ["mode", "map"].map(|k| prior[k].clone());
+                    // Never erase fields in the old verified match. New
+                    // fields only enrich it when the overlapping facts agree.
+                    combine(&mut prior, std::mem::take(meta));
+                    if ["mode", "map"]
+                        .iter()
+                        .zip(refresh)
+                        .any(|(&k, v)| prior[k] != v)
+                    {
+                        refresh_history.insert(mid.clone());
+                    }
+                    *meta = prior;
+                } else {
+                    refresh_history.insert(mid.clone());
+                }
+                continue;
+            }
+            let Some(kda) = old.as_ref().and_then(verified_kda) else {
                 continue;
             };
             // Don't mix in values from an older result if the new file
@@ -336,10 +399,15 @@ impl Batch {
                 }
             }
         }
-        Ok(())
+        Ok(refresh_history)
     }
 
-    fn save(&self, tx: &Transaction<'_>, account: &str) -> Result<(), Stage> {
+    fn save(
+        &self,
+        tx: &Transaction<'_>,
+        account: &str,
+        preserve: Option<&BTreeSet<String>>,
+    ) -> Result<(), Stage> {
         for (mid, meta) in &self.matches {
             database(tx.execute(
                 "INSERT INTO matches(account,mid,meta) VALUES(?1,?2,?3)
@@ -348,6 +416,12 @@ impl Batch {
             ))?;
         }
         for (key, v) in &self.videos {
+            // The exact key, account, match, and size still identify the
+            // same indexed recording. A partial snapshot is not authority
+            // to replace its cover, properties, or previously known marks.
+            if preserve.is_some_and(|files| files.contains(key)) {
+                continue;
+            }
             let written = database(tx.execute(
                 "INSERT INTO official(key,account,mid,root,poster,size,extra,processing)
                  VALUES(?1,?2,?3,?4,?5,?6,?7,0)
@@ -382,6 +456,21 @@ impl Batch {
     }
 }
 
+fn comparable_legacy_key(key: &str) -> String {
+    // The database spelling uses backslashes even for the Unix test copy.
+    // Fold only duplicate separators and current-directory components.
+    let parts = key
+        .split('\\')
+        .filter(|p| !p.is_empty() && *p != ".")
+        .collect::<Vec<_>>()
+        .join("\\");
+    if key.starts_with('\\') {
+        format!("\\{parts}")
+    } else {
+        parts
+    }
+}
+
 pub(super) fn apply(
     db: &mut Connection,
     source: &str,
@@ -409,9 +498,9 @@ pub(super) fn apply(
     {
         return Err(Stage::Empty);
     }
-    batch.avoid_reassignments(&tx, &id)?;
-    batch.keep_confirmed_kda(&tx, &id)?;
+    let same_file = batch.inspect_bindings(&tx, &id)?;
     let partial = batch.partial();
+    let refresh_history = batch.reconcile_metadata(&tx, &id, partial)?;
     if !partial {
         for table in ["official", "matches", "events"] {
             database(tx.execute(&format!("DELETE FROM {table} WHERE account=?1"), [&id]))?;
@@ -426,14 +515,14 @@ pub(super) fn apply(
             [partial_source(source)],
         ))?;
     } else {
-        for mid in batch.matches.keys() {
+        for mid in refresh_history {
             database(tx.execute(
                 "DELETE FROM scan_state WHERE source=?1",
                 [format!("lol-display:{account}/{mid}")],
             ))?;
         }
     }
-    batch.save(&tx, &id)?;
+    batch.save(&tx, &id, partial.then_some(&same_file))?;
     database(tx.execute(
         "INSERT INTO scan_state(source,fingerprint,count) VALUES(?1,?2,?3)
          ON CONFLICT(source) DO UPDATE SET fingerprint=excluded.fingerprint,count=excluded.count",

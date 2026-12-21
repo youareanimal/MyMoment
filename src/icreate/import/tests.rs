@@ -75,6 +75,14 @@ fn video(t: &Test, account: &str, dir: &str, filename: &str) -> PathBuf {
         .unwrap();
     p
 }
+fn alternate_spelling(path: &Path, between: &str) -> String {
+    let sep = std::path::MAIN_SEPARATOR;
+    format!(
+        "{}{sep}{between}{}",
+        path.parent().unwrap().display(),
+        path.file_name().unwrap().to_string_lossy()
+    )
+}
 fn clip(mid: &str, p: &Path) -> Value {
     json!({
         "videoSrc": p, "videoSize": fs::metadata(p).unwrap().len(),
@@ -206,10 +214,15 @@ fn mixed_document_saves_a_verified_full_record_and_highlight_together() {
     let mut continuous = clip(NEW, &record);
     continuous["highLightName"] = json!("全程录像");
     let record_row = game(NEW, json!([continuous]));
-    let highlight_row = game(NEW, json!([clip(NEW, &highlight)]));
+    let mut highlight_doc = clip(NEW, &highlight);
+    highlight_doc["videoSrc"] = json!(alternate_spelling(
+        &highlight,
+        &std::path::MAIN_SEPARATOR.to_string()
+    ));
+    let highlight_row = game(NEW, json!([highlight_doc]));
     let mixed = json!([
         record_row,
-        game(NEW, json!([clip(NEW, &highlight), invalid_video])),
+        game(NEW, json!([highlight_doc, invalid_video])),
         game(EXTRA, Value::Null),
         game("not-a-match-id", json!([])),
     ]);
@@ -346,6 +359,12 @@ fn duplicate_and_conflicting_matches_and_paths_never_steal_an_existing_link() {
     let foreign = video(&t, ACCT, NEW, CLIP_2);
     let good = video(&t, ACCT, NEW, CLIP);
     let conflicting_mid = video(&t, ACCT, FOURTH, CLIP);
+    let orphan = video(&t, ACCT, EXTRA, CLIP);
+    let legacy_occupied = video(&t, ACCT, EXTRA, CLIP_2);
+    let odd_spelling =
+        alternate_spelling(&legacy_occupied, &format!(".{}", std::path::MAIN_SEPARATOR));
+    let old_alias_key = file_key(Path::new(&odd_spelling));
+    assert_ne!(old_alias_key, file_key(&legacy_occupied));
     assert_eq!(
         commit(
             &mut t.db,
@@ -359,6 +378,29 @@ fn duplicate_and_conflicting_matches_and_paths_never_steal_an_existing_link() {
         params![file_key(&foreign), format!("lol:{OTHER}"), NEW],
     )
     .unwrap();
+    t.db.execute(
+        "INSERT INTO official VALUES(?1,?2,?3,'','',1,'{}',0)",
+        params![old_alias_key, format!("lol:{OTHER}"), EXTRA],
+    )
+    .unwrap();
+    t.db.execute(
+        "INSERT INTO events VALUES(?1,?2,1000,'kill')",
+        params![file_key(&orphan), format!("lol:{OTHER}")],
+    )
+    .unwrap();
+    let mut alternative_path = clip(EXTRA, &ambiguous);
+    alternative_path["videoSrc"] = json!(alternate_spelling(
+        &ambiguous,
+        &format!(
+            ".{}{}",
+            std::path::MAIN_SEPARATOR,
+            std::path::MAIN_SEPARATOR
+        )
+    ));
+    assert_ne!(
+        file_key(Path::new(alternative_path["videoSrc"].as_str().unwrap())),
+        file_key(&ambiguous)
+    );
     let mut contradictory = game(FOURTH, json!([]));
     contradictory["gameInfo"]["stats"]["kills"] = json!(19);
     let mut bad_local_path = clip(NEW, &good);
@@ -380,7 +422,14 @@ fn duplicate_and_conflicting_matches_and_paths_never_steal_an_existing_link() {
                         bad_local_path
                     ])
                 ),
-                game(EXTRA, json!([clip(EXTRA, &ambiguous)])),
+                game(
+                    EXTRA,
+                    json!([
+                        alternative_path,
+                        clip(EXTRA, &orphan),
+                        clip(EXTRA, &legacy_occupied)
+                    ])
+                ),
                 game(FOURTH, json!([clip(FOURTH, &conflicting_mid)])),
                 contradictory,
             ])
@@ -390,7 +439,7 @@ fn duplicate_and_conflicting_matches_and_paths_never_steal_an_existing_link() {
             skipped_matches: 1,
             skipped_video_lists: 0,
             skipped_videos: 1,
-            conflicts: 3,
+            conflicts: 5,
         })
     );
     assert_eq!(
@@ -406,8 +455,113 @@ fn duplicate_and_conflicting_matches_and_paths_never_steal_an_existing_link() {
         Some((format!("lol:{ACCT}"), NEW.into()))
     );
     assert_eq!(ownership(&t.db, &ambiguous), None);
+    assert_eq!(ownership(&t.db, &orphan), None);
+    assert_eq!(ownership(&t.db, &legacy_occupied), None);
+    assert_eq!(
+        ownership(&t.db, Path::new(&odd_spelling)),
+        Some((format!("lol:{OTHER}"), EXTRA.into()))
+    );
     assert_eq!(ownership(&t.db, &conflicting_mid), None);
     assert_eq!(match_meta(&t.db, FOURTH), None);
+}
+
+#[test]
+fn partial_refresh_keeps_existing_metadata_and_old_marks_only_for_the_same_file() {
+    let mut t = test();
+    let h = video(&t, ACCT, NEW, CLIP);
+    let mut previous_clip = clip(NEW, &h);
+    let poster = h.with_extension("jpeg");
+    previous_clip["videoPoster"] = json!(poster);
+    assert_eq!(
+        commit(
+            &mut t.db,
+            "original",
+            json!([game(NEW, json!([previous_clip]))])
+        ),
+        Ok(Outcome::Complete)
+    );
+    t.db.execute(
+        "UPDATE matches SET meta=json_set(meta,'$.skinId',134006) WHERE mid=?1",
+        [NEW],
+    )
+    .unwrap();
+    let prior_meta = match_meta(&t.db, NEW).unwrap();
+    let state = format!("lol-display:{ACCT}/{NEW}");
+    t.db.execute("INSERT INTO scan_state VALUES(?1,'historical',0)", [&state])
+        .unwrap();
+    let key = file_key(&h);
+    let marks = |db: &Connection| -> Vec<i64> {
+        db.prepare("SELECT ms FROM events WHERE key=?1 ORDER BY ms")
+            .unwrap()
+            .query_map([&key], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    };
+    let mut thin_clip = clip(NEW, &h);
+    thin_clip["highLightName"] = Value::Null;
+    thin_clip["fps"] = Value::Null;
+    thin_clip["clips"] = json!([]);
+    let mut thin_match = game(NEW, json!([thin_clip]));
+    thin_match["gameInfo"]["stats"] = json!({"kills":0});
+    thin_match["gameInfo"]["queue_id"] = Value::Null;
+    thin_match["gameInfo"]["map_name"] = Value::Null;
+    thin_match["gameInfo"]["matches_time"] = Value::Null;
+    let malformed = json!({"gameInfo":{}});
+    assert!(matches!(
+        commit(
+            &mut t.db,
+            "partial-unchanged-file",
+            json!([malformed, thin_match])
+        ),
+        Ok(Outcome::Partial { matches: 1, .. })
+    ));
+    assert_eq!(full(&t.db), (indexed_token("original"), 1));
+    assert_eq!(match_meta(&t.db, NEW), Some(prior_meta.clone()));
+    assert_eq!(marks(&t.db), vec![1000]);
+    assert_eq!(
+        t.db.query_row("SELECT poster FROM official WHERE key=?1", [&key], |r| {
+            r.get::<_, String>(0)
+        })
+        .unwrap(),
+        poster.to_string_lossy()
+    );
+    assert_eq!(
+        t.db.query_row(
+            "SELECT fingerprint FROM scan_state WHERE source=?1",
+            [&state],
+            |r| r.get::<_, String>(0)
+        )
+        .unwrap(),
+        "historical"
+    );
+
+    let mut new_bytes = fs::read(&h).unwrap(); // This is the synthetic fixture.
+    new_bytes.push(0);
+    fs::write(&h, &new_bytes).unwrap();
+    let mut new_clip = clip(NEW, &h);
+    new_clip["clips"][0]["events"][0]["anchors"][0]["time"] = json!(2400);
+    thin_match["videos"] = json!([new_clip]);
+    assert!(matches!(
+        commit(
+            &mut t.db,
+            "partial-new-file",
+            json!([malformed, thin_match])
+        ),
+        Ok(Outcome::Partial { matches: 1, .. })
+    ));
+    assert_eq!(match_meta(&t.db, NEW), Some(prior_meta));
+    assert_eq!(
+        marks(&t.db),
+        vec![2400],
+        "the old timestamps belong to a different-sized file"
+    );
+    assert_eq!(
+        t.db.query_row("SELECT size FROM official WHERE key=?1", [&key], |r| r
+            .get::<_, usize>(0))
+            .unwrap(),
+        new_bytes.len()
+    );
 }
 
 #[test]
