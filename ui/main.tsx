@@ -98,6 +98,7 @@ import {PosterDock,usePosterLayout} from "./poster-desktop";
 import { applyPosterRightEdge } from "./poster-right-edge";
 import {centeredHero,centerPath,isFixtureMatch,matchLoLSkin} from "./centered-hero";
 import { matchMapView } from "./match-map";
+import { artworkUrl } from "./online-art";
 import {canonicalChampionCode,nationalChampionTitle} from "./champion-names";
 import type {CSSProperties} from "react";
 import { AppearancePanel, useAppearance } from "./appearance-panel";
@@ -308,6 +309,12 @@ function MatchSection({
   const [failedCentered,setFailedCentered]=useState<Set<string>>(()=>new Set());
   const [failedArtwork,setFailedArtwork]=useState<Set<string>>(()=>new Set());
   const artworkEpoch = useArtworkEpoch();
+  useEffect(() => {
+    // The native cache may recover after its cooldown or an online event;
+    // retry all previously failed candidates on the next artwork epoch.
+    setFailedCentered(new Set());
+    setFailedArtwork(new Set());
+  }, [artworkEpoch]);
   const showClips = !compact || expanded;
   const clipRegion = useRef<HTMLDivElement>(null);
   const clipMotion = useRef<Animation | null>(null);
@@ -414,6 +421,7 @@ function MatchSection({
   } as CSSProperties : undefined;
   const { mapUnknown, aramIconOnly, inlineMapBadge, inlineMapLabel, mapLabel } =
     matchMapView(game, details?.map, details?.mode, !!identity);
+  const inlineMapBadgeSrc = artworkUrl(inlineMapBadge, artworkEpoch, localOnlyArtwork());
   const championTitle = game === "lol" ? nationalChampionTitle(details?.hero ?? details?.heroLabel, details?.heroEn) : undefined;
   const heading = championTitle || details?.heroLabel || details?.hero || (identity ? "已关联对局" : "未关联对局");
   const headingHint =
@@ -522,8 +530,8 @@ function MatchSection({
           </div>
           <div className="resultText" data-poster-copy="result">
             <div className="matchResultWithMap">
-              {inlineMapBadge ? (
-                <img className="matchResultMapBadge" src={inlineMapBadge}
+              {inlineMapBadgeSrc ? (
+                <img className="matchResultMapBadge" src={inlineMapBadgeSrc}
                   alt={inlineMapLabel} title={inlineMapLabel} width={28} height={28} loading="lazy" />
               ) : (
                 <i className="matchResultMapSpacer" aria-hidden="true" />
