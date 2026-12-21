@@ -3,6 +3,7 @@
 mod explorer;
 
 use anyhow::{ensure, Context, Result};
+use moment::artwork::queue::{ArtResult, ArtworkQueue};
 use moment::*;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use rusqlite::{Connection, OpenFlags};
@@ -14,14 +15,13 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, SyncSender, TrySendError},
         Arc, Mutex,
     },
     time::Duration,
 };
 use tauri::{
     http::{Request, Response},
-    Manager, UriSchemeResponder,
+    Manager,
 };
 
 struct Runtime {
@@ -30,7 +30,6 @@ struct Runtime {
     watcher: Mutex<Option<RecommendedWatcher>>,
     dirty: Arc<AtomicBool>,
     thumbs: Mutex<()>,
-    artwork: artwork::ArtworkCache,
 }
 impl Runtime {
     fn reader(&self) -> Result<Connection> {
@@ -290,31 +289,6 @@ fn serve(rt: &Runtime, req: Request<Vec<u8>>) -> Result<Response<Vec<u8>>> {
         .trim_start_matches('/')
         .split_once('/')
         .context("route")?;
-    if kind == "art" {
-        let local_only = req
-            .uri()
-            .query()
-            .is_some_and(|query| query.split('&').any(|pair| pair == "local=1"));
-        let bytes = rt
-            .artwork
-            .get(
-                key,
-                req.method().as_str() == "GET" && !local_only && !cfg!(feature = "smoke"),
-            )
-            .context("artwork unavailable")?;
-        let mime = artwork::image_mime(&bytes).context("not an artwork image")?;
-        let len = bytes.len();
-        return Ok(Response::builder()
-            .header("Content-Type", mime)
-            .header("Content-Length", len)
-            .header("Cache-Control", "private, max-age=3600")
-            .header("X-Content-Type-Options", "nosniff")
-            .body(if req.method().as_str() == "HEAD" {
-                Vec::new()
-            } else {
-                bytes
-            })?);
-    }
     let id = key.parse::<i64>()?;
     let db = rt.reader()?;
     let p = verified(&db, id)?;
@@ -400,8 +374,6 @@ fn appearance_config() -> std::result::Result<Option<String>, String> {
         .map_err(|_| "外观配置不是 UTF-8。".into())
 }
 
-type ArtJob = (Request<Vec<u8>>, UriSchemeResponder);
-
 fn request_status(status: u16) -> Response<Vec<u8>> {
     Response::builder()
         .status(status)
@@ -410,20 +382,22 @@ fn request_status(status: u16) -> Response<Vec<u8>> {
         .expect("fixed HTTP response")
 }
 
-// Keep slow artwork traffic out of the shared video/IPC blocking pool. Two
-// independent bounded queues allow either game to load while the other is offline.
-fn art_queue(state: Arc<Runtime>, name: &str) -> SyncSender<ArtJob> {
-    let (sender, receiver) = mpsc::sync_channel::<ArtJob>(64);
-    std::thread::Builder::new()
-        .name(format!("artwork-{name}"))
-        .spawn(move || {
-            for (request, responder) in receiver {
-                let response = serve(&state, request).unwrap_or_else(|_| request_status(404));
-                responder.respond(response);
-            }
-        })
-        .expect("start artwork worker");
-    sender
+fn art_response(result: ArtResult, head: bool) -> Response<Vec<u8>> {
+    let bytes = match result {
+        ArtResult::Found(bytes) => bytes,
+        ArtResult::Missing => return request_status(404),
+        ArtResult::Busy => return request_status(503),
+    };
+    let Some(mime) = artwork::image_mime(&bytes) else {
+        return request_status(404);
+    };
+    Response::builder()
+        .header("Content-Type", mime)
+        .header("Content-Length", bytes.len())
+        .header("Cache-Control", "private, max-age=3600")
+        .header("X-Content-Type-Options", "nosniff")
+        .body(if head { Vec::new() } else { Arc::unwrap_or_clone(bytes) })
+        .expect("fixed artwork response")
 }
 
 #[cfg(windows)]
@@ -465,11 +439,12 @@ fn main() {
         watcher: Mutex::new(None),
         dirty: Arc::new(AtomicBool::new(false)),
         thumbs: Mutex::new(()),
-        artwork: artwork::ArtworkCache::new(&home),
     });
     let media_state = state.clone();
-    let lol_art = art_queue(state.clone(), "lol");
-    let val_art = art_queue(state.clone(), "val");
+    let artwork = Arc::new(artwork::ArtworkCache::new(&home));
+    // Keep both artwork stages outside the shared media/IPC blocking pool.
+    let lol_art = ArtworkQueue::new(artwork.clone(), "lol");
+    let val_art = ArtworkQueue::new(artwork, "val");
     let builder = tauri::Builder::default()
         .manage(state)
         .register_asynchronous_uri_scheme_protocol("moment", move |_ctx, req, resp| {
@@ -479,18 +454,16 @@ fn main() {
                 .trim_start_matches('/')
                 .strip_prefix("art/")
             {
-                let queue = if key.starts_with("val-") {
-                    &val_art
-                } else {
-                    &lol_art
-                };
-                match queue.try_send((req, resp)) {
-                    Ok(()) => (),
-                    Err(TrySendError::Full((_, response)))
-                    | Err(TrySendError::Disconnected((_, response))) => {
-                        response.respond(request_status(503))
-                    }
+                let head = req.method().as_str() == "HEAD";
+                if !head && req.method().as_str() != "GET" {
+                    resp.respond(request_status(404));
+                    return;
                 }
+                let local_only = req.uri().query()
+                    .is_some_and(|query| query.split('&').any(|pair| pair == "local=1"));
+                let queue = if artwork::is_val_key(key) { &val_art } else { &lol_art };
+                queue.submit(key, !head && !local_only && !cfg!(feature = "smoke"),
+                    move |result| resp.respond(art_response(result, head)));
                 return;
             }
             let rt = media_state.clone();
