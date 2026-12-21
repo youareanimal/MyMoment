@@ -1,6 +1,6 @@
 name: Build and Release
 
-# 合并进 main（即合并 PR 产生的 push）后自动触发；每次用 run_number 生成唯一 tag 的新 Release
+# �ϲ��� main�����ϲ� PR ������ push�����Զ�������ÿ���� run_number ����Ψһ tag ���� Release
 on:
   push:
     branches: [main]
@@ -41,7 +41,7 @@ jobs:
         run: |
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
           $cargoVersion = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
-          if ($cargoVersion -ne $version) { throw "版本不一致：package.json=$version，Cargo.toml=$cargoVersion" }
+          if ($cargoVersion -ne $version) { throw "�汾��һ�£�package.json=$version��Cargo.toml=$cargoVersion" }
           "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "release_version=$version.${{ github.run_number }}" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
@@ -56,7 +56,10 @@ jobs:
       - name: Verify public frontend payload
         shell: pwsh
         run: |
+          # Public builds intentionally contain only the software mark and the
+          # two abstract defaults. Every game asset is native/cache backed.
           $expected = @{
+            'brand/mymoment-vault-c-192.png' = '85a51cfd8c9962f65283d56a9c081baaa248312a7ee2c9bd0c0dcbd1b416a152'
             'default-art/lol-default.webp' = 'cc705d30ce234156e3e3995a5ca7d7b06d322741bd88081342db2aac58cf6ce1'
             'default-art/val-default.webp' = '87f0586f20fc3b61f0b81365b11c3bba6b53c101ced23aa2d5825db0d0382930'
           }
@@ -78,7 +81,7 @@ jobs:
           foreach ($file in $files) {
             if ($file -ne 'index.html' -and !$expected.ContainsKey($file) -and
                 $file -notmatch '^assets/[a-zA-Z0-9_.-]+\.(?:js|css)$') {
-              throw "Unexpected public frontend file: $file"
+              throw "Unexpected public-release file: $file"
             }
           }
 
@@ -122,3 +125,4 @@ jobs:
             release/MyMoment-${{ steps.version.outputs.release_version }}-win64-portable.zip.sha256
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
