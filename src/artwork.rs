@@ -21,6 +21,8 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+mod lol_maps;
+
 const MAX_IMAGE: usize = 12_000_000;
 /// Total artwork cache budget per game directory. Oldest cached images are evicted first.
 const MAX_CACHE_BYTES: u64 = 512 * 1024 * 1024;
@@ -266,6 +268,7 @@ fn accepted(key: &str) -> bool {
             || val_map_image(key).is_some()
             || key == "game-icon-lol"
             || game_icon_page(key).is_some()
+            || lol_maps::source(key).is_some()
             || skin_id(key).is_some())
 }
 
@@ -734,6 +737,13 @@ impl ArtworkCache {
                     report(Phase::Failed, Some(reason));
                     return None;
                 }
+                if lol_maps::source(key).is_some() {
+                    // Failure of an optional map image cannot stall its
+                    // same-map fallback or unrelated champion art.
+                    provider.retry.lock().ok()?.deferred.insert(key.to_owned(), (Instant::now() + RETRY, reason));
+                    report(Phase::Retry, Some(reason));
+                    return None;
+                }
                 provider.retry.lock().ok()?.cooldown = Some((Instant::now() + RETRY, reason));
                 report(Phase::Failed, Some(reason));
                 return None;
@@ -863,6 +873,10 @@ impl ArtworkCache {
             let html = String::from_utf8(capped(response.into_reader(), 8_000_000)?)?;
             let image = official_val_page_image(&html).ok_or(Fault(Reason::Metadata))?;
             return fetch_image(&image);
+        }
+
+        if let Some(src) = lol_maps::source(key) {
+            return fetch_image(src);
         }
 
         // Centered artwork uses CommunityDragon's parent skin mapping, including chromas.

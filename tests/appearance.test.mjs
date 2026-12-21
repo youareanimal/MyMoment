@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { changeLolMapPicture, lolMapPictureCatalog, parseLolMapPictures, selectedLolMapPictureKeys } from "../ui/lol-map-pictures.ts";
+import { matchMapView } from "../ui/match-map.ts";
+import { artworkUrl } from "../ui/online-art.ts";
 import {
   appearanceFormat, appearanceRevision, defaultAppearance, defaultConfig, defaultMatchSpotlight,
   defaultMatchSpotlightOpacity, defaultPair, isRasterData,
@@ -160,4 +163,74 @@ test("hero text rails are set by the profile, not the row's artwork", () => {
     /:has\([^{}]*\.matchHero(?:Art|Backdrop|Avatar)\b[^{}]*\.heroInfo\b[^{}]*\{[^{}]*\b(?:inset(?:-[\w-]+)?|left|right|translate|transform)\s*:/,
     "switching between skin, champion, and portrait art must not move the hero text rail",
   );
+});
+
+test("LoL map recognition never turns a generic ARAM mode or map12 into a specific bridge", () => {
+  for (const [name, id, badge] of [
+    ["召唤师峡谷", "rift", "lol-badge-rift"],
+    ["召唤师峡谷（经典）", "rift", undefined],
+    ["Map11", "rift", undefined],
+    ["Summoner’s Rift", "rift", "lol-badge-rift"],
+    ["嚎哭深渊", "abyss", "lol-badge-aram"],
+    ["咆哮深淵", "abyss", undefined],
+    ["屠夫之橋", "butcher", undefined],
+    ["Butcher’s Bridge", "butcher", "lol-badge-aram"],
+    ["绽灵桥", "koeshin", undefined],
+    ["莲华栈桥", "koeshin", undefined],
+    ["Koeshin's Crossing", "koeshin", undefined],
+  ]) {
+    const view = matchMapView("lol", name, undefined, true);
+    assert.equal(view.lolMap, id, name);
+    assert.equal(view.inlineMapBadge, badge, name);
+    assert.equal(view.mapUnknown, false, name);
+  }
+  for (const raw of [undefined, "", "12", "Map 12", "ARAM", "海克斯大乱斗", "未识别", "进步之桥"]) {
+    const view = matchMapView("lol", raw, "大乱斗", true);
+    assert.equal(view.lolMap, undefined, raw);
+    assert.equal(view.inlineMapBadge, "lol-badge-aram", raw);
+    assert.deepEqual(selectedLolMapPictureKeys({koeshin:"lol-map-picture-koeshin-scene"}, view.lolMap), []);
+  }
+  assert.equal(matchMapView("lol", "屠夫之桥", "大乱斗", false).lolMap, undefined);
+  assert.equal(matchMapView("val", "Howling Abyss", "ARAM", true).lolMap, undefined);
+  assert.equal(matchMapView("val", "亚海悬城", "普通", true).mapLabel, "亚海悬城");
+});
+
+test("LoL picture settings retain separate known choices and only same-map fallbacks", () => {
+  const raw = JSON.stringify({
+    rift: "lol-map-picture-rift-north", abyss: "lol-map-12",
+    butcher: "lol-map-picture-butcher-scene", koeshin: "lol-map-picture-koeshin-minimap",
+    val: "val-bogus", other: "https://example.org/img",
+  });
+  const prefs = parseLolMapPictures(raw);
+  assert.deepEqual(Object.keys(prefs), ["rift", "abyss", "butcher", "koeshin"]);
+  assert.deepEqual(parseLolMapPictures(JSON.stringify(prefs)), prefs);
+  assert.deepEqual(parseLolMapPictures("bad-json"), {});
+  assert.deepEqual(parseLolMapPictures('{"rift":"https://example.org/img","abyss":"lol-map-picture-koeshin-scene"}'), {});
+  assert.deepEqual(selectedLolMapPictureKeys({}, "rift"), []);
+  assert.deepEqual(selectedLolMapPictureKeys(prefs, "rift"), ["lol-map-picture-rift-north", "lol-map-11"]);
+  assert.deepEqual(selectedLolMapPictureKeys(prefs, "abyss"), ["lol-map-12"]);
+  assert.deepEqual(selectedLolMapPictureKeys(prefs, "butcher"), ["lol-map-picture-butcher-scene", "lol-map-picture-butcher-minimap"]);
+  assert.deepEqual(selectedLolMapPictureKeys(prefs, "koeshin"), ["lol-map-picture-koeshin-minimap", "lol-map-picture-koeshin-scene"]);
+  const reset = changeLolMapPicture(prefs, "rift", "");
+  assert.deepEqual(reset, { abyss: prefs.abyss, butcher: prefs.butcher, koeshin: prefs.koeshin });
+  assert.equal(changeLolMapPicture(prefs, "abyss", prefs.rift), prefs);
+  for (const [id, row] of Object.entries(lolMapPictureCatalog)) {
+    for (const {key} of row.choices) {
+      assert.match(artworkUrl(key, 9, true), /^http:\/\/moment\.localhost\/art\/lol-map-[a-z0-9-]+\?v=9&local=1$/);
+      const fallbacks = selectedLolMapPictureKeys({[id]:key}, id);
+      assert.ok(fallbacks.every(name => row.choices.some(option => option.key === name)));
+    }
+  }
+  assert.equal(artworkUrl("lol-map-picture-arbitrary-url", 0, false), undefined);
+});
+
+test("LoL map UI options have an exact native allowlist and do not widen shared visibility", () => {
+  const ui = Object.values(lolMapPictureCatalog)
+    .flatMap(row => row.choices.map(({key}) => key)).filter(key => key.startsWith("lol-map-picture-"));
+  const backend = readFileSync(new URL("../src/artwork/lol_maps.rs", import.meta.url), "utf8");
+  const mapped = [...backend.matchAll(/"(lol-map-picture-[a-z0-9-]+)" => "https:\/\/(?:raw\.communitydragon\.org|cmsassets\.rgpub\.io)\//g)]
+    .map(match => match[1]);
+  assert.deepEqual(new Set(mapped), new Set(ui));
+  const css = readFileSync(new URL("../ui/poster.css", import.meta.url), "utf8");
+  assert.match(css, /data-poster-hidden~="mapArt"[^{}]*\.matchStripeMapArt:not\(\[data-selected-lol-map-picture\]\)/);
 });

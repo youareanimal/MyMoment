@@ -337,7 +337,8 @@ html[data-poster-profile-scope][data-poster-hide-art-games~="val"] .shell .accou
 html[data-poster-profile-scope][data-poster-hide-art-games~="lol"] .shell .accountMatch[data-game="lol"] .stripe .matchHeroAvatar,
 html[data-poster-profile-scope][data-poster-hide-art-games~="val"] .shell .accountMatch[data-game="val"] .stripe .matchHeroAvatar {visibility:hidden!important;}
 html[data-poster-hidden~="mapArt"] .shell .stripe .mapStripe {background:none;}
-html[data-poster-hidden~="mapArt"] .shell .stripe .matchStripeMapArt,
+/* An explicit LoL picture only opts its own slot into visibility. */
+html[data-poster-hidden~="mapArt"] .shell .stripe .matchStripeMapArt:not([data-selected-lol-map-picture]),
 html[data-poster-hidden~="mapArt"] .shell .stripe .mapStripe::after {visibility:hidden;}
 html[data-poster-hidden~="hero"] .shell .stripe [data-poster-copy="hero"],
 html[data-poster-hidden~="result"] .shell .stripe [data-poster-copy="result"],

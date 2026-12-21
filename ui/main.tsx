@@ -102,6 +102,8 @@ import {PosterDock,usePosterLayout} from "./poster-desktop";
 import { applyPosterRightEdge } from "./poster-right-edge";
 import {centeredHero,centerPath,isFixtureMatch,matchLoLSkin} from "./centered-hero";
 import { matchMapView } from "./match-map";
+import { LolMapPictureSettings, SelectedLolMapPicture } from "./lol-map-picture-controls";
+import { changeLolMapPicture, lolMapPictureStorageKey, parseLolMapPictures, selectedLolMapPictureKeys, type LolMap, type LolMapPictures } from "./lol-map-pictures";
 import { artworkUrl } from "./online-art";
 import {canonicalChampionCode,nationalChampionTitle} from "./champion-names";
 import type {CSSProperties} from "react";
@@ -302,12 +304,14 @@ function MatchSection({
   compact,
   expanded,
   toggle,
+  lolMapPictures,
 }: {
   items: Video[];
   card: (v: Video, grouped?: boolean) => React.ReactNode;
   compact: boolean;
   expanded: boolean;
   toggle: () => void;
+  lolMapPictures: LolMapPictures;
 }) {
   const clipListId = useId();
   const artworkHintControl = useRef<ArtworkHintControl>(null);
@@ -419,9 +423,12 @@ function MatchSection({
     ...(activeCentered?{"--mmp-face-x":activeCentered.faceX+"%","--mmp-face-y":activeCentered.faceY+"%",
       "--mmp-centered-height":activeCentered.height+"px","--mmp-anchor-y":activeCentered.anchorY+"px"}:{}),
   } as CSSProperties : undefined;
-  const { mapUnknown, aramIconOnly, inlineMapBadge, inlineMapLabel, mapLabel } =
+  const { lolMap, mapUnknown, aramIconOnly, inlineMapBadge, inlineMapLabel, mapLabel } =
     matchMapView(game, details?.map, details?.mode, !!identity);
   const inlineMapBadgeSrc = artworkUrl(inlineMapBadge, artworkEpoch, localOnlyArtwork());
+  const selectedMapSources = selectedLolMapPictureKeys(lolMapPictures, lolMap)
+    .map(key => artworkUrl(key, artworkEpoch, localOnlyArtwork()))
+    .filter((url): url is string => !!url);
   const championTitle = game === "lol" ? nationalChampionTitle(details?.hero ?? details?.heroLabel, details?.heroEn) : undefined;
   const heading = championTitle || details?.heroLabel || details?.hero || (identity ? "已关联对局" : "未关联对局");
   const headingHint =
@@ -571,7 +578,9 @@ function MatchSection({
           </div>
         </div>
         <div className="mapStripe" data-map-unknown={mapUnknown||undefined}>
-          {!aramIconOnly && backdrop && <div className="matchStripeMapArt"><Art src={backdrop} /></div>}
+          {selectedMapSources.length ? (
+            <SelectedLolMapPicture key={selectedMapSources.join("|")} sources={selectedMapSources} />
+          ) : !aramIconOnly && backdrop && <div className="matchStripeMapArt"><Art src={backdrop} /></div>}
           {!aramIconOnly && (mapLabel || mapUnknown) && <b data-poster-copy="map" title={mapUnknown ? "当前录像资料没有记录具体地图" : details?.map}>
             {mapLabel && <span className="matchMapName">{mapLabel}</span>}
           </b>}
@@ -623,6 +632,7 @@ function AccountSection({
   expandedMatches,
   toggleMatch,
   card,
+  lolMapPictures,
 }: {
   videos: Video[];
   hideHeading: boolean;
@@ -631,6 +641,7 @@ function AccountSection({
   expandedMatches: ReadonlySet<string>;
   toggleMatch: (key: string, items: Video[]) => void;
   card: (v: Video, grouped?: boolean) => React.ReactNode;
+  lolMapPictures: LolMapPictures;
 }) {
   const [first] = videos;
   const matches = useMemo(() => newestMatchGroups(videos), [videos]);
@@ -695,6 +706,7 @@ function AccountSection({
             )}
             <MatchSection
               items={items}
+              lolMapPictures={lolMapPictures}
               compact={compact}
               expanded={expandedMatches.has(key)}
               toggle={() => toggleMatch(key, items)}
@@ -836,6 +848,7 @@ const settingsSections = [
   { id: "sources", label: "录像目录", detail: "添加目录、扫描状态", icon: FolderOpen },
   { id: "recording", label: "录制设置", detail: "查看游戏账号的录制配置", icon: Clapperboard },
   { id: "artwork", label: "游戏素材", detail: "下载与本地缓存", icon: Image },
+  { id: "map-pictures", label: "地图图片", detail: "仅英雄联盟录像", icon: Image },
   { id: "updates", label: "更新与关于", detail: "版本和更新说明", icon: ArrowDownToLine },
 ] as const;
 type SettingsSection = (typeof settingsSections)[number]["id"];
@@ -864,6 +877,16 @@ function App() {
   const [startupExpand, setStartupExpand] = useState(readStartupExpand);
   const openFirstOnStartup = useRef(startupExpand);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("appearance");
+  const [lolMapPictures, setLolMapPictures] = useState<LolMapPictures>(() => {
+    try { return parseLolMapPictures(localStorage.getItem(lolMapPictureStorageKey)); }
+    catch { return {}; }
+  });
+  function selectLolMapPicture(map: LolMap, key: string) {
+    const next = changeLolMapPicture(lolMapPictures, map, key);
+    if (next === lolMapPictures) return;
+    setLolMapPictures(next);
+    savePreference(lolMapPictureStorageKey, JSON.stringify(next));
+  }
   const [filterDraft, setFilters] = useState(prefs),
     [filtersOpen, setFiltersOpen] = useState(false),
     [dialog, setDialog] = useState(""),
@@ -1937,6 +1960,8 @@ function App() {
                   </label>
                 </section>
                   </>}
+                  {settingsSection === "map-pictures" &&
+                    <LolMapPictureSettings pictures={lolMapPictures} onChange={selectLolMapPicture} />}
                   {settingsSection === "updates" && <>
                     <UpdatePanel />
                 <footer>
@@ -2368,6 +2393,7 @@ function App() {
                           videos={items}
                           hideHeading={page === "all" && !!filters.account}
                           firstPaintLimit={page === "all" ? firstPaint?.rows : undefined}
+                          lolMapPictures={lolMapPictures}
                           compact={compact}
                           expandedMatches={expandedMatches}
                           toggleMatch={toggleMatch}
