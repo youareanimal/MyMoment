@@ -48,6 +48,13 @@ jobs:
       - name: Install npm dependencies
         run: npm ci
 
+      - name: Select release channel and test frontend
+        id: channel
+        run: |
+          node --experimental-strip-types --test tests/appearance.test.mjs tests/online-art.test.mjs tests/context-menu.test.mjs tests/player-window-size.test.mjs tests/release-channel.test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/release-channel.mjs
+
       - name: Build frontend
         env:
           VITE_MYMOMENT_BUILD_VERSION: ${{ steps.version.outputs.release_version }}
@@ -111,7 +118,8 @@ jobs:
           $hash = (Get-FileHash "release/$bundle-portable.zip" -Algorithm SHA256).Hash.ToLower()
           "$hash  $bundle-portable.zip" | Set-Content -Encoding ascii "release/$bundle-portable.zip.sha256"
 
-      - name: Publish GitHub Release
+      - name: Publish Preview
+        if: steps.channel.outputs.stable == 'false'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.version.outputs.release_version }}
@@ -127,3 +135,10 @@ jobs:
             release/MyMoment-${{ steps.version.outputs.release_version }}-win64-portable.zip.sha256
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish the explicitly approved stable merge
+        if: steps.channel.outputs.stable == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_VERSION: ${{ steps.version.outputs.release_version }}
+        run: node scripts/publish-stable.mjs
