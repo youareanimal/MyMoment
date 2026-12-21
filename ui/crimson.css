@@ -265,9 +265,11 @@ select,
 .shell > .workspace > header {
   border-color: var(--line);
   background: var(--base);
+  --header-gap: clamp(7px, 0.86vw, 22px);
   height: var(--b);
-  padding: 0 var(--gut) 0 0;
-  gap: clamp(7px, 0.86vw, 22px);
+  /* Reserve space for the three controls without padding their anchored box. */
+  padding: 0 calc(var(--window-controls-width) + var(--header-gap)) 0 0;
+  gap: var(--header-gap);
   position: relative;
   isolation: isolate;
   overflow: hidden;
@@ -1624,17 +1626,19 @@ main .pageTitle .libraryCounts {
     height: 34px;
   }
   .shell > .workspace > header {
+    --header-gap: 5px;
     flex-wrap: wrap;
-    gap: 5px;
-    padding: 0 7px 6px;
+    padding: 0 calc(var(--window-controls-width) + var(--header-gap)) 6px 7px;
   }
   header .gameTabs {
     --tab-height: 42px;
     width: 100%;
+    min-width: 0;
     height: var(--tab-height);
   }
   .gameTabs button {
     flex: 1;
+    min-width: 0;
   }
   .search {
     padding: 0 8px;
