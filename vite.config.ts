@@ -9,6 +9,8 @@ const publicReleaseFiles = [
   "brand/mymoment-vault-c-192.png",
   "default-art/lol-default.webp",
   "default-art/val-default.webp",
+  "default-art/val-red-ribbon.png",
+  "default-art/val-red-streaks.png",
 ] as const;
 
 function publicReleaseArtwork(): Plugin {
