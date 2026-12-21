@@ -89,14 +89,30 @@ fn centered_skin_id(key: &str) -> Option<i64> {
     .then_some(id)
 }
 
-fn val_agent_slug(key: &str) -> Option<&str> {
-    let slug = key.strip_prefix("val-agent-")?;
+fn val_slug(key: &str, prefix: &str) -> Option<&str> {
+    let slug = key.strip_prefix(prefix)?;
     (!slug.is_empty()
         && slug.len() <= 40
         && slug.as_bytes().iter().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
         && !slug.starts_with('-')
         && !slug.ends_with('-'))
         .then_some(slug)
+}
+
+fn val_agent_slug(key: &str) -> Option<&str> {
+    val_slug(key, "val-agent-")
+}
+
+fn val_map_slug(key: &str) -> Option<&str> {
+    val_slug(key, "val-map-page-")
+}
+
+fn game_icon_page(key: &str) -> Option<&'static str> {
+    match key {
+        "game-icon-lol" => Some("https://www.leagueoflegends.com/en-us/"),
+        "game-icon-val" => Some("https://playvalorant.com/en-us/"),
+        _ => None,
+    }
 }
 
 fn accepted(key: &str) -> bool {
@@ -112,6 +128,8 @@ fn accepted(key: &str) -> bool {
                 .is_some_and(|hero| CHAMPIONS.contains(hero))
             || centered_skin_id(key).is_some()
             || val_agent_slug(key).is_some()
+            || val_map_slug(key).is_some()
+            || game_icon_page(key).is_some()
             || skin_id(key).is_some())
 }
 
@@ -125,6 +143,8 @@ pub fn image_mime(bytes: &[u8]) -> Option<&'static str> {
         .then_some("image/png")
     } else if bytes.starts_with(b"\xff\xd8\xff") && bytes.ends_with(b"\xff\xd9") {
         Some("image/jpeg")
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
     } else {
         None
     }
@@ -137,7 +157,7 @@ fn capped<R: Read>(input: R, limit: usize) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn official_val_agent_image(html: &str) -> Option<String> {
+fn official_val_page_image(html: &str) -> Option<String> {
     for marker in [
         "property=\"og:image\"",
         "property='og:image'",
@@ -156,6 +176,7 @@ fn official_val_agent_image(html: &str) -> Option<String> {
                 || url.starts_with("https://images.contentstack.io/")
                 || url.starts_with("https://valorant.dyn.riotcdn.net/")
                 || url.starts_with("https://playvalorant.com/")
+                || url.starts_with("https://lolstatic-a.akamaihd.net/")
             {
                 return Some(url);
             }
@@ -357,6 +378,28 @@ impl ArtworkCache {
         // The public catalog is updated manually and can lag new agents. Use
         // the official agent page as a bounded fallback so a clean release
         // still shows newer agents (for example Miks, Waylay, and Veto).
+        if let Some(page) = game_icon_page(key) {
+            let mut response = self.client.get(page).call()?;
+            if matches!(response.status(), 301 | 302 | 307 | 308) {
+                let location = response
+                    .header("Location")
+                    .context("official game page redirect missing location")?;
+                let official_host = if page.contains("leagueoflegends.com") {
+                    "https://www.leagueoflegends.com/"
+                } else {
+                    "https://playvalorant.com/"
+                };
+                ensure!(
+                    location.starts_with(official_host),
+                    "official game page redirected off host"
+                );
+                response = self.client.get(location).call()?;
+            }
+            ensure!(response.status() == 200, "official game page");
+            let html = String::from_utf8(capped(response.into_reader(), 8_000_000)?)?;
+            let image = official_val_page_image(&html).context("official game logo missing")?;
+            return self.fetch_image(&image);
+        }
         if let Some(slug) = val_agent_slug(key) {
             let page = format!("https://playvalorant.com/en-us/agents/{slug}/");
             let mut response = self.client.get(&page).call()?;
@@ -372,8 +415,27 @@ impl ArtworkCache {
             }
             ensure!(response.status() == 200, "VALORANT official agent page");
             let html = String::from_utf8(capped(response.into_reader(), 8_000_000)?)?;
-            let image = official_val_agent_image(&html)
+            let image = official_val_page_image(&html)
                 .context("official VALORANT agent image missing")?;
+            return self.fetch_image(&image);
+        }
+        if let Some(slug) = val_map_slug(key) {
+            let page = format!("https://playvalorant.com/en-us/maps/{slug}/");
+            let mut response = self.client.get(&page).call()?;
+            if matches!(response.status(), 301 | 302 | 307 | 308) {
+                let location = response
+                    .header("Location")
+                    .context("VALORANT map page redirect missing location")?;
+                ensure!(
+                    location.starts_with("https://playvalorant.com/"),
+                    "VALORANT map page redirected off official host"
+                );
+                response = self.client.get(location).call()?;
+            }
+            ensure!(response.status() == 200, "VALORANT official map page");
+            let html = String::from_utf8(capped(response.into_reader(), 8_000_000)?)?;
+            let image = official_val_page_image(&html)
+                .context("official VALORANT map image missing")?;
             return self.fetch_image(&image);
         }
 
@@ -652,6 +714,9 @@ mod tests {
         assert!(accepted("lol-skin-777044"));
         assert!(accepted(JETT));
         assert!(accepted("val-agent-miks"));
+        assert!(accepted("val-map-page-abyss"));
+        assert!(accepted("game-icon-lol"));
+        assert!(accepted("game-icon-val"));
         assert!(accepted("lol-badge-rift"));
         assert!(accepted("lol-badge-aram"));
         for invalid in [
@@ -668,20 +733,24 @@ mod tests {
             "lol-skin-../../Syndra",
             "val-agent-../miks",
             "val-agent-Miks",
+            "val-map-page-../abyss",
+            "game-icon-unknown",
         ] {
             assert!(!accepted(invalid), "{invalid}");
         }
         assert_eq!(skin_id("lol-skin-134006"), Some(134006));
         assert_eq!(skin_id("lol-skin-777044"), Some(777044));
         assert_eq!(val_agent_slug("val-agent-miks"), Some("miks"));
+        assert_eq!(val_map_slug("val-map-page-abyss"), Some("abyss"));
         assert_eq!(
-            official_val_agent_image(
+            official_val_page_image(
                 r#"<meta property="og:image" content="https://cmsassets.rgpub.io/sanity/images/a.png">"#
             ),
             Some("https://cmsassets.rgpub.io/sanity/images/a.png".to_owned())
         );
         assert!(!version("1.2./3"));
         assert!(version("16.23.1"));
+        assert_eq!(image_mime(b"RIFFxxxxWEBP"), Some("image/webp"));
     }
 
     #[test]
