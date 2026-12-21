@@ -446,66 +446,6 @@ impl ArtworkCache {
 
         // Center IMG is selected from Tencent's authoritative hero JSON. A skin
         // must resolve its own center image before the base champion image.
-        if let Some(skin) = centered_skin_id(key) {
-            let champion = skin / 1000;
-            CHAMPION_BASES
-                .get(&champion)
-                .context("unknown LoL centered skin champion")?;
-            let url = format!("https://game.gtimg.cn/images/lol/act/img/js/hero/{champion}.js");
-            let response = self.client.get(&url).call()?;
-            ensure!(response.status() == 200, "Tencent hero response");
-            let metadata: serde_json::Value =
-                serde_json::from_slice(&capped(response.into_reader(), 2_000_000)?)?;
-            let center = metadata["skins"]
-                .as_array()
-                .and_then(|skins| {
-                    skins.iter().find(|entry| {
-                        entry["skinId"]
-                            .as_str()
-                            .and_then(|value| value.parse::<i64>().ok())
-                            .or_else(|| entry["skinId"].as_i64())
-                            == Some(skin)
-                    })
-                })
-                .and_then(|entry| entry["centerImg"].as_str())
-                .filter(|value| {
-                    value.starts_with("https://game.gtimg.cn/images/lol/act/img/center/")
-                        && value.ends_with(".jpg")
-                })
-                .context("missing Tencent skin centerImg")?;
-            return self.fetch_image(center);
-        }
-        if let Some(hero) = key.strip_prefix("lol-centered-") {
-            let (champion, _) = CHAMPION_BASES
-                .iter()
-                .find(|(_, code)| code.eq_ignore_ascii_case(hero))
-                .context("unknown LoL centered champion")?;
-            let url = format!("https://game.gtimg.cn/images/lol/act/img/js/hero/{champion}.js");
-            let response = self.client.get(&url).call()?;
-            ensure!(response.status() == 200, "Tencent hero response");
-            let metadata: serde_json::Value =
-                serde_json::from_slice(&capped(response.into_reader(), 2_000_000)?)?;
-            let expected = champion.checked_mul(1000).context("invalid LoL champion id")?;
-            let center = metadata["skins"]
-                .as_array()
-                .and_then(|skins| {
-                    skins.iter().find(|entry| {
-                        entry["skinId"]
-                            .as_str()
-                            .and_then(|value| value.parse::<i64>().ok())
-                            .or_else(|| entry["skinId"].as_i64())
-                            == Some(expected)
-                    })
-                })
-                .and_then(|entry| entry["centerImg"].as_str())
-                .filter(|value| {
-                    value.starts_with("https://game.gtimg.cn/images/lol/act/img/center/")
-                        && value.ends_with(".jpg")
-                })
-                .context("missing Tencent centerImg")?;
-            return self.fetch_image(center);
-        }
-
         // Exact client badges mirrored by CommunityDragon, never bundled with the app.
         let badge = match key {
             "lol-badge-rift" => Some("classic_sru"),
@@ -529,7 +469,7 @@ impl ArtworkCache {
             };
             let folder = if skin_number == 0 { "base".to_owned() } else { format!("skin{skin_number}") };
             let file = format!("{champion}_splash_centered_{skin_number}.jpg");
-            let path = format!("/plugins/rcp-be-lol-game-data/global/default/assets/characters/{champion}/skins/{folder}/images/{file}");
+            let path = provider.skin_paths.get(&parent_id).and_then(|url| url.strip_prefix(CDRAGON).map(str::to_owned)).unwrap_or_else(|| format!("/plugins/rcp-be-lol-game-data/global/default/assets/characters/{champion}/skins/{folder}/images/{file}"));
             let pbe = format!("{CDRAGON_PBE}{path}");
             if let Some(bytes) = self.fetch_image(&pbe)? {
                 return Ok(Some(bytes));
