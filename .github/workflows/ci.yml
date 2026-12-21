@@ -33,7 +33,7 @@ jobs:
         run: npm ci
 
       - name: Test appearance, artwork and context menus
-        run: node --experimental-strip-types --test tests/appearance.test.mjs tests/online-art.test.mjs tests/context-menu.test.mjs tests/player-window-size.test.mjs
+        run: node --experimental-strip-types --test tests/appearance.test.mjs tests/online-art.test.mjs tests/context-menu.test.mjs tests/player-window-size.test.mjs tests/release-channel.test.mjs
 
       - name: Build frontend
         run: npm run build -- --mode public-release
