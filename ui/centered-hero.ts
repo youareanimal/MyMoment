@@ -61,7 +61,7 @@ export function matchLoLSkin(items:readonly Video[],code?:string):LoLSkin|undefi
       (id!==undefined&&v.skinId!==id))return;
     id=v.skinId;
   }
-  if(id===undefined)return;
+  if(id===undefined||id===championBase)return;
   const selected=id;
   const matched=items.filter(v=>v.skinId===selected);
   const artBase=consensus(matched,(v)=>typeof v.skinArtBase==="boolean"?v.skinArtBase:undefined)===true;
@@ -83,7 +83,7 @@ export function centeredHero(items:readonly Video[], code?:string,skipSkin=false
   const actual=!skipSkin?matchLoLSkin(items,code):undefined;
   // A selected skin uses its own Tencent Center IMG first. The splash patch
   // remains metadata only and is intentionally not used as the primary art.
-  if(actual)return focal(String(actual.id),actual.name,{id:actual.id},code);
+  if(actual)return focal(String(actual.id),undefined,{id:actual.id},code);
   // Synthetic preview-only labels are never used on actual recordings.
   if(file==="134000"&&!skipSkin&&!actual&&typeof window!=="undefined"&&"__mymomentPreview" in window&&
      isFixtureMatch(items)&&items.every(v=>v.previewSkinNum===6)) {
