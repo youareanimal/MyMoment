@@ -391,7 +391,7 @@ fn first_available<T>(
 // itself is absent. Keep the actual network causes and original typed payload.
 fn metadata_fault(error: anyhow::Error, scope: Reason) -> anyhow::Error {
     let reason = match failure_reason(&error, scope) {
-        cause @ (Reason::Dns | Reason::Timeout | Reason::Network) => cause,
+        cause @ (Reason::Dns | Reason::Timeout | Reason::Network | Reason::Forbidden) => cause,
         _ => scope,
     };
     error.context(Fault(reason))
@@ -501,7 +501,11 @@ impl ArtworkCache {
             let now = Instant::now();
             retry.deferred.retain(|_, (until, _)| *until > now);
             if let Some(&(_, cause)) = retry.deferred.get(key) {
-                let phase = if cause == Reason::NotFound { Phase::Failed } else { Phase::Retry };
+                let phase = if matches!(cause, Reason::NotFound | Reason::Forbidden) {
+                    Phase::Failed
+                } else {
+                    Phase::Retry
+                };
                 report(phase, Some(cause));
                 return None;
             }
@@ -526,6 +530,13 @@ impl ArtworkCache {
             Err(error) if invalid_payload(&error) => (RETRY, failure_reason(&error, Reason::InvalidImage)),
             Err(error) => {
                 let reason = failure_reason(&error, Reason::Unavailable);
+                if reason == Reason::Forbidden {
+                    // 403 used to be handled like a missing public image. Keep
+                    // it scoped to this key even when a later fallback is 404.
+                    provider.retry.lock().ok()?.deferred.insert(key.to_owned(), (Instant::now() + MISSING, reason));
+                    report(Phase::Failed, Some(reason));
+                    return None;
+                }
                 if matches!(reason, Reason::Metadata | Reason::SkinMetadata | Reason::VersionMetadata) {
                     // Missing/malformed metadata for one source must not make
                     // unrelated assets look temporarily unavailable.
@@ -1021,6 +1032,28 @@ mod tests {
         assert_eq!(failure_reason(&error, Reason::Unavailable), Reason::SkinMetadata);
         let error = metadata_fault(anyhow::anyhow!("bad version metadata"), Reason::VersionMetadata);
         assert_eq!(failure_reason(&error, Reason::Unavailable), Reason::VersionMetadata);
+    }
+
+    #[test]
+    fn forbidden_pbe_artwork_with_missing_live_fallback_does_not_back_off_another_key() {
+        let home = tempfile::tempdir().unwrap();
+        let cache = ArtworkCache::new(home.path());
+        let blocked = "lol-centered-skin-134006";
+        let next = "lol-portrait-Leona";
+        let state = std::cell::Cell::new(None);
+        let report = |phase, reason| state.set(Some((phase, reason)));
+        assert!(cache.get_inner(blocked, true, |_| first_available(
+            || {
+                let response = ureq::Response::new(403, "Forbidden", "must not be exposed").unwrap();
+                Err(ureq::Error::Status(403, response).into())
+            },
+            || Ok(None), // Data source returned 404, which fetch_image represents as None.
+        ), &report).is_none());
+        assert_eq!(state.get(), Some((Phase::Failed, Some(Reason::Forbidden))));
+        assert!(cache.get_inner(blocked, true, |_| panic!("403 was not cached per-key"), &report).is_none());
+        assert_eq!(state.get(), Some((Phase::Failed, Some(Reason::Forbidden))));
+        assert_eq!(cache.get_inner(next, true, |_| Ok(Some(JPEG.to_vec())), &report).unwrap(), JPEG);
+        assert_eq!(state.get(), Some((Phase::Ready, None)));
     }
 
     #[test]

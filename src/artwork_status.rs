@@ -57,6 +57,7 @@ pub enum Reason {
     Timeout,
     Network,
     NotFound,
+    Forbidden,
     Upstream,
     Metadata,
     SkinMetadata,
@@ -95,6 +96,7 @@ pub fn typed_network_failure(error: &anyhow::Error) -> Option<Reason> {
         if let Some(request) = source.downcast_ref::<ureq::Error>() {
             return Some(match request {
                 ureq::Error::Status(404 | 410, _) => Reason::NotFound,
+                ureq::Error::Status(403, _) => Reason::Forbidden,
                 ureq::Error::Status(..) => Reason::Upstream,
                 ureq::Error::Transport(..) => Reason::Network,
             });
@@ -119,9 +121,16 @@ pub struct Snapshot {
     revision: u64,
 }
 
+/// Unique logical submission even if two webview image elements use the same
+/// URL. The downloader may combine submissions, but an older waiter cannot
+/// replace the snapshot for a newer attempt.
+pub struct Attempt { request: RequestKey, sequence: u64 }
+
+struct Entry { attempt: u64, snapshot: Snapshot }
+
 #[derive(Default)]
 struct Ledger {
-    entries: HashMap<RequestKey, Snapshot>,
+    entries: HashMap<RequestKey, Entry>,
     insertion_order: VecDeque<RequestKey>,
     revision: u64,
 }
@@ -130,24 +139,38 @@ struct Ledger {
 pub struct StatusLedger(Mutex<Ledger>);
 
 impl StatusLedger {
-    pub fn record(&self, request: &RequestKey, phase: Phase, reason: Option<Reason>) {
-        let Ok(mut state) = self.0.lock() else { return };
-        let previous = state.entries.get(request);
-        if previous.is_some_and(|status| status.phase == phase && status.reason == reason) { return; }
-        if previous.is_none() {
+    pub fn begin(&self, request: RequestKey) -> Option<Attempt> {
+        let mut state = self.0.lock().ok()?;
+        if !state.entries.contains_key(&request) {
             if state.entries.len() >= CAPACITY {
                 if let Some(old) = state.insertion_order.pop_front() { state.entries.remove(&old); }
             }
             state.insertion_order.push_back(request.clone());
         }
         state.revision += 1;
+        let sequence = state.revision;
+        state.entries.insert(request.clone(), Entry { attempt: sequence, snapshot: Snapshot {
+            request: request.clone(), phase: Phase::Queued, reason: None, revision: sequence,
+        }});
+        Some(Attempt { request, sequence })
+    }
+
+    pub fn record(&self, attempt: &Attempt, phase: Phase, reason: Option<Reason>) {
+        let Ok(mut state) = self.0.lock() else { return };
+        let Some(previous) = state.entries.get(&attempt.request) else { return; };
+        if previous.attempt != attempt.sequence || (previous.snapshot.phase == phase && previous.snapshot.reason == reason) { return; }
+        state.revision += 1;
         let revision = state.revision;
-        state.entries.insert(request.clone(), Snapshot { request: request.clone(), phase, reason, revision });
+        if let Some(entry) = state.entries.get_mut(&attempt.request) {
+            entry.snapshot.phase = phase;
+            entry.snapshot.reason = reason;
+            entry.snapshot.revision = revision;
+        }
     }
 
     pub fn snapshots(&self, requests: &[RequestKey]) -> Vec<Snapshot> {
         let Ok(state) = self.0.lock() else { return vec![] };
-        requests.iter().take(MAX_QUERY).filter_map(|request| state.entries.get(request).cloned()).collect()
+        requests.iter().take(MAX_QUERY).filter_map(|request| state.entries.get(request).map(|entry| entry.snapshot.clone())).collect()
     }
 }
 
@@ -160,9 +183,10 @@ mod tests {
         let ledger = StatusLedger::default();
         let request = RequestKey::from_uri("lol-centered-skin-134006", Some("v=3&local=1")).unwrap();
         let remote = RequestKey { local_only: false, ..request.clone() };
-        ledger.record(&request, Phase::Cache, None);
+        let attempt = ledger.begin(request.clone()).unwrap();
+        ledger.record(&attempt, Phase::Cache, None);
         let early = ledger.snapshots(&[request.clone()])[0].revision;
-        ledger.record(&request, Phase::Failed, Some(Reason::OfflineCacheMiss));
+        ledger.record(&attempt, Phase::Failed, Some(Reason::OfflineCacheMiss));
         let existing = ledger.snapshots(&[request.clone(), remote]);
         assert_eq!(existing.len(), 1);
         assert!(existing[0].revision > early);
@@ -180,10 +204,25 @@ mod tests {
         let requests: Vec<_> = (0..=CAPACITY).map(|version| RequestKey {
             key: "lol-portrait-Syndra".into(), version: version as u64, local_only: false,
         }).collect();
-        for request in &requests { ledger.record(request, Phase::Ready, None); }
+        for request in &requests { ledger.begin(request.clone()).unwrap(); }
         assert_eq!(ledger.0.lock().unwrap().entries.len(), CAPACITY);
         assert!(ledger.snapshots(&requests[..1]).is_empty());
         assert_eq!(ledger.snapshots(&requests[1..]).len(), MAX_QUERY);
+    }
+
+    #[test]
+    fn old_attempt_does_not_replace_new_progress_for_identical_uri() {
+        let ledger = StatusLedger::default();
+        let request = RequestKey::from_uri("lol-portrait-Syndra", Some("v=7")).unwrap();
+        let old = ledger.begin(request.clone()).unwrap();
+        let new = ledger.begin(request.clone()).unwrap();
+        ledger.record(&new, Phase::Metadata, None);
+        let before = ledger.snapshots(&[request.clone()])[0].revision;
+        ledger.record(&old, Phase::Failed, Some(Reason::Dns));
+        let latest = &ledger.snapshots(&[request])[0];
+        assert_eq!(latest.phase, Phase::Metadata);
+        assert_eq!(latest.reason, None);
+        assert_eq!(latest.revision, before);
     }
 
     #[test]

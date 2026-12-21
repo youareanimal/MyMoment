@@ -1,6 +1,6 @@
 //! Bounded artwork pipelines. A local disk lookup never queues behind a CDN request.
 use super::{accepted, ArtworkCache};
-use crate::artwork_status::{Phase, Reason, RequestKey, StatusLedger};
+use crate::artwork_status::{Attempt, Phase, Reason, RequestKey, StatusLedger};
 use std::{
     collections::HashMap,
     sync::{
@@ -24,7 +24,7 @@ type Reply = Box<dyn FnOnce(ArtResult) + Send>;
 type Pending = Arc<Mutex<HashMap<String, Flight>>>;
 
 struct Waiter {
-    request: Option<RequestKey>,
+    attempt: Option<Attempt>,
     reply: Reply,
 }
 
@@ -45,7 +45,7 @@ pub struct ArtworkQueue {
 }
 
 fn record(ledger: &StatusLedger, waiter: &Waiter, phase: Phase, reason: Option<Reason>) {
-    if let Some(request) = &waiter.request { ledger.record(request, phase, reason); }
+    if let Some(attempt) = &waiter.attempt { ledger.record(attempt, phase, reason); }
 }
 
 fn finish(ledger: &StatusLedger, waiter: Waiter, result: ArtResult, phase: Phase, reason: Option<Reason>) {
@@ -54,11 +54,14 @@ fn finish(ledger: &StatusLedger, waiter: Waiter, result: ArtResult, phase: Phase
 }
 
 fn reply_all(ledger: &StatusLedger, mut replies: Vec<Waiter>, result: ArtResult, phase: Phase, reason: Option<Reason>) {
+    // Publish terminal snapshots for the entire flight before a response
+    // callback can reenter the webview or block delivering to another waiter.
+    for waiter in &replies { record(ledger, waiter, phase, reason); }
     if let Some(last) = replies.pop() {
         for waiter in replies {
-            finish(ledger, waiter, result.clone(), phase, reason);
+            (waiter.reply)(result.clone());
         }
-        finish(ledger, last, result, phase, reason);
+        (last.reply)(result);
     }
 }
 
@@ -79,8 +82,7 @@ impl ArtworkQueue {
             reply(ArtResult::Missing);
             return;
         }
-        let waiter = Waiter { request, reply: Box::new(reply) };
-        record(&self.status, &waiter, Phase::Queued, None);
+        let waiter = Waiter { attempt: request.and_then(|entry| self.status.begin(entry)), reply: Box::new(reply) };
         let req = Lookup { key: key.to_owned(), online, waiter };
         match self.lookups.try_send(req) {
             Ok(()) => {}
@@ -338,5 +340,57 @@ mod tests {
         assert_eq!(after[0]["phase"], "failed");
         assert_eq!(after[1]["reason"], "dns");
         assert!(starts.try_recv().is_err());
+    }
+
+    #[test]
+    fn delayed_reply_from_old_flight_cannot_replace_new_same_uri_download() {
+        let status = Arc::new(StatusLedger::default());
+        let old_download = Gate::default();
+        let old_callback = Gate::default();
+        let new_download = Gate::default();
+        let (old_gate, new_gate) = (old_download.clone(), new_download.clone());
+        let (download_started, downloads) = mpsc::channel();
+        let counter = AtomicUsize::new(0);
+        let queue = ArtworkQueue::pipeline("attempts", status.clone(),
+            |key| (key == PORTRAIT).then(|| PNG.to_vec()),
+            move |_, report| {
+                let order = counter.fetch_add(1, Ordering::SeqCst);
+                if order == 0 {
+                    report(Phase::Metadata, None);
+                    download_started.send(order).unwrap();
+                    hold(&old_gate);
+                    None
+                } else {
+                    report(Phase::Download, None);
+                    download_started.send(order).unwrap();
+                    hold(&new_gate);
+                    Some(PNG.to_vec())
+                }
+            });
+        let request = RequestKey { key: FIRST.to_owned(), version: 4, local_only: false };
+        let (old_reply_started, old_reply) = mpsc::channel();
+        let held = old_callback.clone();
+        queue.submit_tracked(FIRST, true, Some(request.clone()), move |_| {
+            old_reply_started.send(()).unwrap();
+            hold(&held);
+        });
+        assert_eq!(downloads.recv_timeout(WAIT).unwrap(), 0);
+        let (second_old_done, second_old) = mpsc::channel();
+        queue.submit_tracked(FIRST, true, Some(request.clone()), move |result| second_old_done.send(result).unwrap());
+        // The cache worker must have attached the second old waiter before it
+        // services this independent fast cache hit.
+        assert_eq!(image(submit(&queue, PORTRAIT, false)), PNG);
+        open(&old_download);
+        old_reply.recv_timeout(WAIT).unwrap();
+        let (new_done, new_reply) = mpsc::channel();
+        queue.submit_tracked(FIRST, true, Some(request.clone()), move |result| new_done.send(result).unwrap());
+        assert_eq!(downloads.recv_timeout(WAIT).unwrap(), 1);
+        let before = serde_json::to_value(status.snapshots(&[request.clone()])).unwrap();
+        assert_eq!(before[0]["phase"], "download");
+        open(&old_callback);
+        assert!(matches!(second_old.recv_timeout(WAIT), Ok(ArtResult::Missing)));
+        assert_eq!(serde_json::to_value(status.snapshots(&[request])).unwrap(), before);
+        open(&new_download);
+        assert_eq!(image(new_reply), PNG);
     }
 }
