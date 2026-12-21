@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
 import { createPortal } from "react-dom";
-import { artworkHint, artworkRequest, artworkRequestId, parseArtworkStatus,
+import { artworkHint, artworkPresentation, artworkRequest, artworkRequestId, parseArtworkStatus,
   type ArtworkCandidate, type ArtworkRequest, type ArtworkStatus } from "./artwork-status";
 import "./artwork-status-hint.css";
 
@@ -23,7 +23,7 @@ function readSlot(row: HTMLElement) {
   const rect = slot.getBoundingClientRect();
   const bounds = row.getBoundingClientRect();
   return {
-    slot, avatarOnly,
+    slot, avatarOnly, avatarVisible,
     left: Math.max(bounds.left, rect.left), right: Math.min(bounds.right, rect.right),
     top: Math.max(bounds.top, rect.top), bottom: Math.min(bounds.bottom, rect.bottom),
   };
@@ -72,10 +72,9 @@ export function ArtworkStatusHint({control, id, candidates, active, portrait}: {
   useEffect(() => () => cancelAnimationFrame(pointerFrame.current), []);
 
   const slot = anchor && readSlot(anchor);
-  const chain = slot?.avatarOnly ? (portrait ? [{src: portrait, label: "英雄头像"}] : []) : candidates;
-  const face = slot?.avatarOnly ? slot.slot.querySelector<HTMLElement>(".face") : undefined;
-  const image = slot?.avatarOnly ? face?.querySelector<HTMLImageElement>("img.art") : slot?.slot.querySelector<HTMLImageElement>("img");
-  const currentSrc = slot?.avatarOnly ? portrait : active;
+  const {chain, currentSrc} = artworkPresentation(candidates, active, portrait, !!slot?.avatarVisible, !!slot?.avatarOnly);
+  const face = slot?.avatarVisible ? slot.slot.querySelector<HTMLElement>(".face") : undefined;
+  const image = slot?.avatarVisible ? face?.querySelector<HTMLImageElement>("img.art") : slot?.slot.querySelector<HTMLImageElement>("img");
   const layer = face?.dataset.artworkState === "failed" ? "failed"
     : image?.getAttribute("src") === currentSrc && image?.complete && image.naturalWidth > 0 ? "ready" : "pending";
   const normallyLoaded = layer === "ready" && currentSrc === chain[0]?.src;

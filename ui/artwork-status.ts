@@ -5,6 +5,7 @@ const reasonText = {
   timeout: "连接或下载超时",
   network: "无法连接素材服务器",
   not_found: "素材服务器没有这张图",
+  forbidden: "素材服务器拒绝请求（HTTP 403）",
   upstream: "素材服务器暂时无法提供图片",
   metadata: "未能读取素材资料",
   skin_metadata: "未能读取皮肤或父皮肤资料",
@@ -31,12 +32,20 @@ export function artworkCandidates(game: "lol" | "val", {
     ? [{src, label}] : []);
 }
 
+export function artworkPresentation(candidates: readonly ArtworkCandidate[], active: string | undefined,
+  portrait: string | undefined, avatarVisible: boolean, avatarOnly: boolean) {
+  return {
+    chain: avatarOnly ? (portrait ? [{src: portrait, label: "英雄头像"}] : []) : candidates,
+    currentSrc: avatarVisible ? portrait : active,
+  };
+}
+
 const phaseText = {
   queued: "等待素材下载队列",
   cache: "正在检查本地缓存",
   metadata: "正在读取素材资料",
   download: "正在下载素材",
-  retry: "等待重试",
+  retry: "请求暂缓",
   ready: "正在显示图片",
   failed: "未获得可用图片",
 } satisfies Record<PlaybackPhase, string>;
@@ -75,7 +84,7 @@ export function artworkHint({chain, active, layer, status}: {
   const index = chain.findIndex(entry => entry.src === active);
   const readReason = (src: string) => {
     const native = status(src);
-    if (native?.phase === "retry") return native.reason ? `等待重试（${reasonText[native.reason]}）` : "等待重试";
+    if (native?.phase === "retry") return native.reason ? `请求暂缓（${reasonText[native.reason]}）` : "请求暂缓";
     return native?.reason ? reasonText[native.reason] : native?.phase === "ready" ? "图片未能显示" : "未能加载图片";
   };
   const failed = (index < 0 || layer === "failed" ? chain : chain.slice(0, index))
@@ -87,6 +96,6 @@ export function artworkHint({chain, active, layer, status}: {
   return {
     title: `${index ? `正在改用${target.label} · ` : `${target.label} · `}${native ? phaseText[native.phase] : "等待图片加载"}`,
     details: native?.reason ? [...failed, `${target.label}：${reasonText[native.reason]}`] : failed,
-    pending: native?.phase !== "failed",
+    pending: native?.phase !== "failed" && native?.phase !== "retry",
   };
 }
