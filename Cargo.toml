@@ -20,7 +20,7 @@ path = "src/scan_cli.rs"
 [features]
 default = ["desktop"]
 smoke = ["desktop"]
-desktop = ["dep:tauri", "dep:tauri-build", "dep:rfd", "dep:notify", "dep:trash", "dep:windows", "tauri/custom-protocol"]
+desktop = ["dep:tauri", "dep:tauri-build", "dep:rfd", "dep:notify", "dep:trash", "dep:windows", "dep:webview2-com", "tauri/custom-protocol"]
 
 [build-dependencies]
 tauri-build = { version="2", optional=true }
@@ -50,6 +50,7 @@ windows-sys = {version="0.61",features=["Win32_Storage_FileSystem","Win32_Founda
 ureq = { version = "2.12.1", features = ["json"] }
 
 [target.'cfg(windows)'.dependencies]
+webview2-com = {version="0.39.1",optional=true}
 windows = {version="0.62",optional=true,features=["Win32_Foundation", "Win32_System_Com", "Win32_System_Ole", "Win32_System_Variant", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"]}
 
 [dev-dependencies]
