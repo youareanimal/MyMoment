@@ -57,7 +57,7 @@ jobs:
         shell: pwsh
         run: |
           # Public builds intentionally contain only the software mark and the
-          # two abstract defaults. Every game asset is native/cache backed.
+          # explicit built-in logo/background choices below. Every game asset is native/cache backed.
           $expected = @{
             'brand/mymoment-vault-c-192.png' = '85a51cfd8c9962f65283d56a9c081baaa248312a7ee2c9bd0c0dcbd1b416a152'
             'default-art/lol-default.webp' = 'cc705d30ce234156e3e3995a5ca7d7b06d322741bd88081342db2aac58cf6ce1'
