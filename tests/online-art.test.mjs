@@ -66,9 +66,14 @@ test("embedded window controls keep their required Tauri permissions", () => {
 
   const app = readFileSync(new URL("../ui/main.tsx", import.meta.url), "utf8");
   const rail = readFileSync(new URL("../ui/sidebar-rail.tsx", import.meta.url), "utf8");
+  const style = readFileSync(new URL("../ui/style.css", import.meta.url), "utf8");
   assert.match(app, /<header data-tauri-drag-region="deep">/);
   assert.match(app, /className="windowControls"[^>]+data-tauri-drag-region="false"/);
   assert.match(rail, /data-tauri-drag-region="deep"/);
+  assert.match(style, /\.windowControls \{[\s\S]*display: flex;[\s\S]*gap: 0;/);
+  assert.match(style, /header \{[\s\S]*padding: 0 0 0 32px;/);
+  assert.match(style, /header \.windowControls button \{[\s\S]*width: 46px;[\s\S]*height: 32px;/);
+  assert.doesNotMatch(style, /\.windowControls \{\s*display: contents;/);
 });
 
 test("LoL map badges route through the native cache and VAL keeps online fallbacks", () => {

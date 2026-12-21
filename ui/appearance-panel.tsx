@@ -78,14 +78,14 @@ function readSaved(game: AppearanceGame, editorGame: AppearanceGame): SavedLook 
   return null;
 }
 async function validatePicture(src: string) {
-  if (!isRasterData(src)) throw new Error("仅支持 JPEG、PNG 或 WebP 本地图。");
+  if (!isRasterData(src)) throw new Error("仅支持 JPEG、PNG 或 WebP 本地背景图。");
   const img = new Image();
   img.src = src;
   await img.decode();
   if (img.naturalWidth < 160 || img.naturalHeight < 90 ||
       img.naturalWidth > 8192 || img.naturalHeight > 8192 ||
       img.naturalWidth * img.naturalHeight > 30_000_000)
-    throw new Error("本地图尺寸不合适。");
+    throw new Error("本地背景图尺寸不合适。");
 }
 async function readPicture(file: File) {
   if (file.size > 8 * 1024 * 1024) throw new Error("图片不能超过 8 MB。");
@@ -178,7 +178,7 @@ export function useAppearance(game: AppearanceGame, editorGame: AppearanceGame =
       const next = { profiles, layout, panelBlur };
       replace(next);
       const status = (replacedLegacyWallpaper
-        ? "已读取同目录配置；旧地图预设已换为内置底图。"
+        ? "已读取同目录配置；旧背景图预设已换为内置背景图。"
         : "已读取随程序保存的外观配置。") + (migratedLayout ? migrationNotice() : "") +
         (migratedBottomGlow ? bottomGlowMigrationNote : "");
       if (explicit || migratedLayout || migratedBottomGlow) storeConfig(next, status);
@@ -221,7 +221,7 @@ export function useAppearance(game: AppearanceGame, editorGame: AppearanceGame =
       const next = { profiles, layout, panelBlur };
       replace(next);
       storeConfig(next, (replacedLegacyWallpaper
-        ? "已导入两款游戏的外观；旧官方地图预设不随公开包分发，已改用内置底图。"
+        ? "已导入两款游戏的外观；旧官方背景图预设不随公开包分发，已改用内置背景图。"
         : "已导入并保存两款游戏的外观配置。") + (migratedLayout ? migrationNotice() : "") +
         (migratedBottomGlow ? bottomGlowMigrationNote : ""));
     } catch (e) {
@@ -238,7 +238,7 @@ export function useAppearance(game: AppearanceGame, editorGame: AppearanceGame =
       flush();
     } catch (e) {
       if (seq === operation.current)
-        setMessage(e instanceof Error ? e.message : "未能读取本地图。");
+        setMessage(e instanceof Error ? e.message : "未能读取本地背景图。");
     }
   }
   function reset(target: AppearanceGame) {
@@ -256,7 +256,7 @@ export function useAppearance(game: AppearanceGame, editorGame: AppearanceGame =
     flush();
     const next = { ...model.current, layout: defaultLayout() };
     replace(next);
-    storeConfig(next, "已恢复两款游戏共用的默认排版；配色、底图和遮罩未改动。");
+    storeConfig(next, "已恢复两款游戏共用的默认排版；配色、背景图和遮罩未改动。");
   }
   function exportProfiles() {
     flush();
@@ -356,7 +356,7 @@ export function AppearancePanel({ game, appearance, chooseGame, themeBinding, go
       <h2 id="native-appearance">外观配置</h2>
       <Button onClick={goToLibrary}>查看录像页效果</Button>
     </div>
-    <p>配色、底图、遮罩和英雄海报按游戏保存；地图、文字、面板模糊和条目布局两款共用。修改即时生效，只保存在这台电脑。</p>
+    <p>配色、背景图、遮罩和英雄海报按游戏保存；地图、文字、面板模糊和条目布局两款共用。修改即时生效，只保存在这台电脑。</p>
     <div className="mm-appearance-actions">
       <label className="settingRow mm-item-border-toggle" htmlFor="appearance-theme-follows-game">
         <span>主题跟随游戏<small>开启后，切换录像游戏时自动切换界面主题。</small></span>
@@ -382,28 +382,29 @@ export function AppearancePanel({ game, appearance, chooseGame, themeBinding, go
     </div>
     <div className="mm-appearance-grid">
       <fieldset>
-        <legend>颜色与底图</legend>
+        <legend>颜色与背景图</legend>
         <div className="mm-appearance-colors">
           {colorFields.map(([key, label]) => <label key={key}>
             {label}<input type="color" value={profile[key]}
               onChange={(e) => appearance.tune(game, { [key]: e.currentTarget.value })} />
           </label>)}
         </div>
-        <label htmlFor="appearance-wallpaper">窗口底图</label>
+        <label htmlFor="appearance-wallpaper">窗口背景图</label>
         <select id="appearance-wallpaper" value={profile.paper} onChange={(e) => {
           const paper = e.currentTarget.value;
-          if (paper === "off" || paper === "builtin" || (game === "val" && paper === "val-legacy") || (paper === "personal" && profile.custom))
+          if (paper === "off" || paper === "builtin" || (game === "val" && (paper === "val-legacy" || paper === "val-ribbon")) || (paper === "personal" && profile.custom))
             appearance.tune(game, { paper });
         }}>
-          <option value="builtin">内置底图</option><option value="off">无底图</option>
-          {game === "val" && <option value="val-legacy">原版内置底图</option>}
-          {profile.custom && <option value="personal">本地图</option>}
+          <option value="builtin">内置背景图</option><option value="off">无背景图</option>
+          {game === "val" && <option value="val-ribbon">原默认背景图</option>}
+          {game === "val" && <option value="val-legacy">原版内置背景图</option>}
+          {profile.custom && <option value="personal">本地背景图</option>}
         </select>
-        <Button onClick={() => imageInput.current?.click()}>选择本地图片</Button>
+        <Button onClick={() => imageInput.current?.click()}>选择本地背景图片</Button>
         <input ref={imageInput} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={(e) => {
           const file = fileFrom(e); if (file) void appearance.chooseImage(file, game);
         }} />
-        {slider("brightness", "底图亮度")}
+        {slider("brightness", "背景图亮度")}
       </fieldset>
       <fieldset>
         <legend>区域遮罩与面板模糊</legend>
