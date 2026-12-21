@@ -1,4 +1,6 @@
 //! Cache only predefined public artwork keys, independently of recordings and accounts.
+pub mod queue;
+
 use anyhow::{ensure, Context, Result};
 use flate2::read::DeflateDecoder;
 use serde::Deserialize;
@@ -6,11 +8,12 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeSet, HashMap},
     fs::{self, File, OpenOptions},
+    hash::Hash,
     io::{Read, Write},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
-        LazyLock, Mutex,
+        Arc, LazyLock, Mutex, OnceLock,
     },
     time::{Duration, Instant, SystemTime},
 };
@@ -210,6 +213,10 @@ fn image_file(path: &Path) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
+fn read_cached(folder: &Path, path: &Path) -> Option<Vec<u8>> {
+    crate::safe_directory(folder).then(|| image_file(path)).flatten()
+}
+
 fn trim_cache_with_limit(root: &Path, incoming: u64, destination: &Path, limit: u64) -> Result<()> {
     fs::create_dir_all(root)?;
     let mut entries = Vec::new();
@@ -229,6 +236,7 @@ fn trim_cache_with_limit(root: &Path, incoming: u64, destination: &Path, limit: 
         if total.saturating_add(incoming) <= limit { break; }
         if fs::remove_file(path).is_ok() { total = total.saturating_sub(size); }
     }
+    ensure!(total.saturating_add(incoming) <= limit, "artwork cache budget");
     Ok(())
 }
 
@@ -239,7 +247,6 @@ fn trim_cache(root: &Path, incoming: u64, destination: &Path) -> Result<()> {
 fn write_image(path: &Path, bytes: &[u8], cache_root: &Path) -> Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let folder = path.parent().context("art cache directory")?;
-    trim_cache(cache_root, bytes.len() as u64, path)?;
     let ancestor = folder
         .ancestors()
         .find(|p| p.symlink_metadata().is_ok())
@@ -253,6 +260,7 @@ fn write_image(path: &Path, bytes: &[u8], cache_root: &Path) -> Result<()> {
         crate::safe_directory(folder),
         "art cache is not a regular local directory"
     );
+    trim_cache(cache_root, bytes.len() as u64, path)?;
     let temp = folder.join(format!(
         ".part-{}-{}",
         std::process::id(),
@@ -276,19 +284,101 @@ fn write_image(path: &Path, bytes: &[u8], cache_root: &Path) -> Result<()> {
 }
 
 #[derive(Default)]
-struct Provider {
+struct RetryState {
     cooldown: Option<Instant>,
     missing: HashMap<String, Instant>,
-    lol_version: Option<String>,
-    skin_bases: HashMap<i64, Option<i64>>,
-    skin_paths: HashMap<i64, String>,
+}
+
+#[derive(Default)]
+struct Provider {
+    retry: Mutex<RetryState>,
+    // Serialize trimming and atomic publication per game, not downloads or readers.
+    disk: Mutex<()>,
+}
+
+type MetadataFlight<T> = Arc<OnceLock<std::result::Result<Option<Arc<T>>, String>>>;
+
+struct SharedMetadata<K, T> {
+    entries: Mutex<HashMap<K, MetadataFlight<T>>>,
+}
+
+impl<K, T> Default for SharedMetadata<K, T> {
+    fn default() -> Self {
+        Self { entries: Mutex::new(HashMap::new()) }
+    }
+}
+
+impl<K: Copy + Eq + Hash, T> SharedMetadata<K, T> {
+    fn load(&self, key: K, fetch: impl FnOnce() -> Result<Option<T>>) -> Result<Option<Arc<T>>> {
+        let slot = self.entries.lock().expect("metadata index").entry(key).or_default().clone();
+        // The index lock is gone before doing I/O; only callers for this metadata key wait.
+        let result = slot.get_or_init(|| fetch().map(|entry| entry.map(Arc::new)).map_err(|err| format!("{err:#}")));
+        if !matches!(result, Ok(Some(_))) {
+            let mut entries = self.entries.lock().expect("metadata index");
+            if entries.get(&key).is_some_and(|entry| Arc::ptr_eq(entry, &slot)) {
+                // Never memoize missing metadata or a network failure for the session.
+                entries.remove(&key);
+            }
+        }
+        result.as_ref().map(|value| value.clone()).map_err(|err| anyhow::anyhow!("{err}"))
+    }
+}
+
+#[derive(Default)]
+struct SkinIndex {
+    bases: HashMap<i64, i64>,
+    paths: HashMap<i64, String>,
+}
+
+impl SkinIndex {
+    fn splash(&self, skin: i64) -> Option<&str> {
+        let parent = self.bases.get(&skin)?;
+        self.paths.get(&skin).or_else(|| self.paths.get(parent)).map(String::as_str)
+    }
+}
+
+pub fn is_val_key(key: &str) -> bool {
+    key.starts_with("val-") || key == "game-icon-val"
+}
+
+// Do not mark the key missing when a higher-priority source couldn't be reached.
+fn first_available<T>(
+    first: impl FnOnce() -> Result<Option<T>>,
+    second: impl FnOnce() -> Result<Option<T>>,
+) -> Result<Option<T>> {
+    match first() {
+        Ok(Some(value)) => Ok(Some(value)),
+        primary => match second()? {
+            Some(value) => Ok(Some(value)),
+            None => primary,
+        },
+    }
+}
+
+fn best_effort<T>(value: Result<Option<T>>, uncertain: &mut Option<anyhow::Error>) -> Option<T> {
+    match value {
+        Ok(value) => value,
+        Err(err) => {
+            *uncertain = Some(err);
+            None
+        }
+    }
+}
+
+fn finish_lookup<T>(value: Option<T>, uncertain: Option<anyhow::Error>) -> Result<Option<T>> {
+    match (value, uncertain) {
+        (None, Some(err)) => Err(err),
+        (value, _) => Ok(value),
+    }
 }
 
 pub struct ArtworkCache {
     root: PathBuf,
     client: ureq::Agent,
-    lol: Mutex<Provider>,
-    val: Mutex<Provider>,
+    lol: Provider,
+    val: Provider,
+    versions: SharedMetadata<(), String>,
+    skins: SharedMetadata<i64, SkinIndex>,
 }
 
 impl ArtworkCache {
@@ -302,71 +392,79 @@ impl ArtworkCache {
                 .timeout_read(Duration::from_secs(10))
                 .timeout(Duration::from_secs(16))
                 .build(),
-            lol: Mutex::new(Provider::default()),
-            val: Mutex::new(Provider::default()),
+            lol: Provider::default(),
+            val: Provider::default(),
+            versions: SharedMetadata::default(),
+            skins: SharedMetadata::default(),
         }
     }
 
+    fn cache_path(&self, key: &str) -> (PathBuf, PathBuf) {
+        let folder = self.root.join(if is_val_key(key) { "val" } else { "lol" });
+        // Keep the public key stable, but never reuse the old LoL share banner.
+        let cache_key = if key == "game-icon-lol" { "game-icon-lol-square-v1" } else { key };
+        let file = folder.join(format!("{cache_key}.img"));
+        (folder, file)
+    }
+
+    fn cached(&self, key: &str) -> Option<Vec<u8>> {
+        if !accepted(key) {
+            return None;
+        }
+        let (folder, path) = self.cache_path(key);
+        read_cached(&folder, &path)
+    }
+
     pub fn get(&self, key: &str, online: bool) -> Option<Vec<u8>> {
-        self.get_with(key, online, |key, provider| self.download(key, provider))
+        self.get_with(key, online, |key| self.download(key))
     }
 
     fn get_with(
         &self,
         key: &str,
         online: bool,
-        fetch: impl FnOnce(&str, &mut Provider) -> Result<Option<Vec<u8>>>,
+        fetch: impl FnOnce(&str) -> Result<Option<Vec<u8>>>,
     ) -> Option<Vec<u8>> {
         if !accepted(key) {
             return None;
         }
-        let val = key.starts_with("val-") || key == "game-icon-val";
-        let folder = self.root.join(if val { "val" } else { "lol" });
-        // Keep the public key stable, but never reuse the old LoL share banner.
-        let cache_key = if key == "game-icon-lol" { "game-icon-lol-square-v1" } else { key };
-        let path = folder.join(format!("{cache_key}.img"));
-        let cached = || {
-            crate::safe_directory(&folder)
-                .then(|| image_file(&path))
-                .flatten()
-        };
-        if let Some(bytes) = cached() {
+        let (folder, path) = self.cache_path(key);
+        if let Some(bytes) = read_cached(&folder, &path) {
             return Some(bytes);
         }
         if !online {
             return None;
         }
-        // One request per provider at a time, so duplicate misses collapse to one.
-        let mut provider = if val { &self.val } else { &self.lol }.lock().ok()?;
-        if let Some(bytes) = cached() {
-            return Some(bytes);
-        }
-        let now = Instant::now();
-        if provider.cooldown.is_some_and(|until| now < until)
-            || provider.missing.get(key).is_some_and(|until| now < *until)
+        let provider = if is_val_key(key) { &self.val } else { &self.lol };
         {
-            return None;
+            let mut retry = provider.retry.lock().ok()?;
+            let now = Instant::now();
+            retry.missing.retain(|_, until| *until > now);
+            if retry.cooldown.is_some_and(|until| now < until) || retry.missing.contains_key(key) {
+                return None;
+            }
         }
-        match fetch(key, &mut provider) {
+        // One flight per artwork key is admitted by the queue. No game-wide lock owns I/O.
+        match fetch(key) {
             Ok(Some(bytes)) if bytes.len() <= MAX_IMAGE && image_mime(&bytes).is_some() => {
-                provider.missing.remove(key);
-                let _ = write_image(&path, &bytes, &folder);
+                if let Ok(_write) = provider.disk.lock() {
+                    let _ = write_image(&path, &bytes, &folder);
+                }
+                provider.retry.lock().ok()?.missing.remove(key);
                 Some(bytes)
             }
-            Ok(_) => {
-                provider
-                    .missing
-                    .insert(key.to_owned(), Instant::now() + MISSING);
+            Ok(None) => {
+                provider.retry.lock().ok()?.missing.insert(key.to_owned(), Instant::now() + MISSING);
                 None
             }
-            Err(_) => {
-                provider.cooldown = Some(Instant::now() + RETRY);
+            Err(_) | Ok(Some(_)) => {
+                provider.retry.lock().ok()?.cooldown = Some(Instant::now() + RETRY);
                 None
             }
         }
     }
 
-    fn download(&self, key: &str, provider: &mut Provider) -> Result<Option<Vec<u8>>> {
+    fn download(&self, key: &str) -> Result<Option<Vec<u8>>> {
         if let Some(entry) = VAL.assets.get(key) {
             let (start, packed, _, _, _) = *entry;
             ensure!((1..=MAX_IMAGE).contains(&packed), "catalog compressed size");
@@ -460,50 +558,49 @@ impl ArtworkCache {
             return self.fetch_image(&image);
         }
 
-        // Center IMG is selected from Tencent's authoritative hero JSON. A skin
-        // must resolve its own center image before the base champion image.
+        // Centered artwork uses CommunityDragon's parent skin mapping, including chromas.
         // Exact client badges mirrored by CommunityDragon, never bundled with the app.
         let badge = match key {
             "lol-badge-rift" => Some("classic_sru"),
             "lol-badge-aram" => Some("aram"),
             _ => None,
         };
+        let mut uncertain = None;
         let url = if let Some(mode) = badge {
             format!("https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/content/src/leagueclient/gamemodeassets/{mode}/img/game-select-icon-active.png")
         } else if let Some(code) = key.strip_prefix("lol-centered-") {
-            let (champion, skin_number, parent_path) = if let Some(id) = code.strip_prefix("skin-") {
+            let (champion, champion_id, skin_id) = if let Some(id) = code.strip_prefix("skin-") {
                 let skin_id = id.parse::<i64>().context("invalid centered skin id")?;
                 let champion_id = skin_id / 1000;
                 let champion = CHAMPION_BASES.get(&champion_id)
                     .context("unknown centered skin champion")?;
-                // CommunityDragon marks chromas in the public champion JSON. Resolve
-                // their parent skin before constructing the centered RAW filename.
-                let parent_id = self.skin_base(provider, champion_id, skin_id)?.unwrap_or(skin_id);
-                (champion.as_str(), parent_id - champion_id * 1000, provider.skin_paths.get(&parent_id).and_then(|url| cdragon_raw_path(url)))
+                (champion.as_str(), champion_id, skin_id)
             } else {
-                {
-                    let champion_id = CHAMPION_BASES.iter().find(|(_, name)| name.eq_ignore_ascii_case(code)).map(|(id, _)| *id).context("unknown centered champion")?;
-                    let base_id = champion_id * 1000;
-                    let _ = self.skin_base(provider, champion_id, base_id);
-                    (code, 0, provider.skin_paths.get(&base_id).and_then(|url| cdragon_raw_path(url)))
-                }
+                let champion_id = CHAMPION_BASES.iter().find(|(_, name)| name.eq_ignore_ascii_case(code))
+                    .map(|(id, _)| *id).context("unknown centered champion")?;
+                (code, champion_id, champion_id * 1000)
             };
+            let index = best_effort(self.skin_index(champion_id), &mut uncertain);
+            let parent = index.as_deref().and_then(|entry| entry.bases.get(&skin_id)).copied().unwrap_or(skin_id);
+            let skin_number = parent - champion_id * 1000;
+            let parent_path = index.as_deref().and_then(|entry| entry.splash(parent)).and_then(cdragon_raw_path);
             let folder = if skin_number == 0 { "base".to_owned() } else { format!("skin{skin_number}") };
             let file = format!("{champion}_splash_centered_{skin_number}.jpg");
             let path = parent_path.unwrap_or_else(|| format!("/plugins/rcp-be-lol-game-data/global/default/assets/characters/{champion}/skins/{folder}/images/{file}"));
-            let pbe = format!("{CDRAGON_PBE}{path}");
-            if let Some(bytes) = self.fetch_image(&pbe).unwrap_or(None) {
-                return Ok(Some(bytes));
-            }
-            format!("{CDRAGON}{path}")
+            let image = first_available(
+                || self.fetch_image(&format!("{CDRAGON_PBE}{path}")),
+                || self.fetch_image(&format!("{CDRAGON}{path}")),
+            )?;
+            return finish_lookup(image, uncertain);
         } else if let Some(hero) = key.strip_prefix("lol-splash-") {
             if let Some((champion, _)) = CHAMPION_BASES
                 .iter()
                 .find(|(_, code)| code.eq_ignore_ascii_case(hero))
             {
                 let base = champion * 1000;
-                if let Some(url) = self.skin_splash(provider, base, base)? {
-                    if let Some(bytes) = self.fetch_image(&url)? {
+                let index = best_effort(self.skin_index(base), &mut uncertain);
+                if let Some(url) = index.as_deref().and_then(|entry| entry.splash(base)) {
+                    if let Some(bytes) = self.fetch_image(url)? {
                         return Ok(Some(bytes));
                     }
                 }
@@ -514,19 +611,19 @@ impl ArtworkCache {
             let code = CHAMPION_BASES
                 .get(&champion)
                 .context("unknown LoL skin champion")?;
-            if let Some(url) = self.skin_splash(provider, champion, skin_id)? {
-                if let Some(bytes) = self.fetch_image(&url)? {
+            let index = best_effort(self.skin_index(champion), &mut uncertain);
+            if let Some(url) = index.as_deref().and_then(|entry| entry.splash(skin_id)) {
+                if let Some(bytes) = self.fetch_image(url)? {
                     return Ok(Some(bytes));
                 }
             }
             let number = skin_id - champion * 1000;
-            let direct =
-                format!("{DDRAGON}/cdn/img/champion/splash/{code}_{number}.jpg");
+            let direct = format!("{DDRAGON}/cdn/img/champion/splash/{code}_{number}.jpg");
             if let Some(bytes) = self.fetch_image(&direct)? {
                 return Ok(Some(bytes));
             }
-            let Some(base) = self.skin_base(provider, champion, skin_id)? else {
-                return Ok(None);
+            let Some(base) = index.as_deref().and_then(|entry| entry.bases.get(&skin_id)).copied() else {
+                return finish_lookup(None, uncertain);
             };
             if base == skin_id {
                 return Ok(None);
@@ -537,22 +634,12 @@ impl ArtworkCache {
             }
             format!("{DDRAGON}/cdn/img/champion/splash/{code}_{number}.jpg")
         } else {
-            if provider.lol_version.is_none() {
-                let list = self
-                    .client
-                    .get(&format!("{DDRAGON}/api/versions.json"))
-                    .call()?;
+            let version = self.versions.load((), || {
+                let list = self.client.get(&format!("{DDRAGON}/api/versions.json")).call()?;
                 ensure!(list.status() == 200, "Data Dragon versions response");
-                let versions: Vec<String> =
-                    serde_json::from_slice(&capped(list.into_reader(), 64_000)?)?;
-                provider.lol_version = Some(
-                    versions
-                        .into_iter()
-                        .find(|s| version(s))
-                        .context("invalid Data Dragon version")?,
-                );
-            }
-            let version = provider.lol_version.as_deref().unwrap();
+                let versions: Vec<String> = serde_json::from_slice(&capped(list.into_reader(), 64_000)?)?;
+                versions.into_iter().find(|s| version(s)).map(Some).context("invalid Data Dragon version")
+            })?.context("Data Dragon version missing")?;
             if let Some(hero) = key.strip_prefix("lol-portrait-") {
                 format!("{DDRAGON}/cdn/{version}/img/champion/{hero}.png")
             } else {
@@ -560,100 +647,60 @@ impl ArtworkCache {
                 format!("{DDRAGON}/cdn/{version}/img/map/map{map}.png")
             }
         };
-        self.fetch_image(&url)
+        finish_lookup(self.fetch_image(&url)?, uncertain)
     }
 
-    fn skin_splash(
-        &self,
-        provider: &mut Provider,
-        champion: i64,
-        skin_id: i64,
-    ) -> Result<Option<String>> {
-        if !provider.skin_bases.contains_key(&skin_id) {
-            self.skin_base(provider, champion, skin_id)?;
-        }
-        let Some(base) = provider.skin_bases.get(&skin_id).copied().flatten() else {
-            return Ok(None);
-        };
-        Ok(provider
-            .skin_paths
-            .get(&skin_id)
-            .or_else(|| provider.skin_paths.get(&base))
-            .cloned())
-    }
-
-    fn fetch_image(&self, url: &str) -> Result<Option<Vec<u8>>> {
+    fn public_response(&self, url: &str) -> Result<Option<ureq::Response>> {
         match self.client.get(url).call() {
-            Ok(response) if response.status() == 200 => {
-                Ok(Some(capped(response.into_reader(), MAX_IMAGE)?))
-            }
+            Ok(response) if response.status() == 200 => Ok(Some(response)),
             Err(ureq::Error::Status(403 | 404 | 410, _)) => Ok(None),
             Err(error) => Err(error.into()),
             Ok(_) => anyhow::bail!("unexpected public artwork response"),
         }
     }
 
-    fn skin_base(
-        &self,
-        provider: &mut Provider,
-        champion: i64,
-        skin_id: i64,
-    ) -> Result<Option<i64>> {
-        if let Some(value) = provider.skin_bases.get(&skin_id) {
-            return Ok(*value);
-        }
-        let url = format!(
-            "{CDRAGON}/plugins/rcp-be-lol-game-data/global/default/v1/champions/{champion}.json"
-        );
-        let pbe_url = url.replace(CDRAGON, CDRAGON_PBE);
-        let response = match self.client.get(&url).call() {
-            Ok(response) if response.status() == 200 => response,
-            _ => match self.client.get(&pbe_url).call() {
-                Ok(response) if response.status() == 200 => response,
-                _ => {
-                    provider.skin_bases.insert(skin_id, None);
-                    return Ok(None);
-                }
-            },
-        };
-        let metadata: serde_json::Value =
-            serde_json::from_slice(&capped(response.into_reader(), 1_000_000)?)?;
-        let skins = metadata["skins"].as_array().context("missing LoL skins")?;
-        for skin in skins {
-            let Some(base) = skin["id"].as_i64() else {
-                continue;
+    fn fetch_image(&self, url: &str) -> Result<Option<Vec<u8>>> {
+        self.public_response(url)?
+            .map(|response| capped(response.into_reader(), MAX_IMAGE))
+            .transpose()
+    }
+
+    fn skin_index(&self, champion: i64) -> Result<Option<Arc<SkinIndex>>> {
+        self.skins.load(champion, || {
+            let path = format!("/plugins/rcp-be-lol-game-data/global/default/v1/champions/{champion}.json");
+            let Some(response) = first_available(
+                || self.public_response(&format!("{CDRAGON}{path}")),
+                || self.public_response(&format!("{CDRAGON_PBE}{path}")),
+            )? else {
+                return Ok(None);
             };
-            provider.skin_bases.insert(base, Some(base));
-            let splash = skin["splashPath"]
-                .as_str()
-                .or_else(|| skin["uncenteredSplashPath"].as_str())
-                .or_else(|| skin["loadScreenPath"].as_str())
-                .and_then(|path| path.strip_prefix("/lol-game-data/assets/"))
-                .map(|path| {
-                    format!(
-                        "{CDRAGON}/plugins/rcp-be-lol-game-data/global/default/assets/{}",
-                        path
-                    )
-                });
-            if let Some(url) = splash.clone() {
-                provider.skin_paths.insert(base, url);
-            }
-            if let Some(chromas) = skin["chromas"].as_array() {
-                for chroma in chromas {
-                    if let Some(id) = chroma["id"].as_i64() {
-                        provider.skin_bases.insert(id, Some(base));
-                        if let Some(url) = &splash {
-                            provider.skin_paths.insert(id, url.clone());
+            let metadata: serde_json::Value = serde_json::from_slice(&capped(response.into_reader(), 1_000_000)?)?;
+            let skins = metadata["skins"].as_array().context("missing LoL skins")?;
+            let mut index = SkinIndex::default();
+            for skin in skins {
+                let Some(base) = skin["id"].as_i64() else {
+                    continue;
+                };
+                index.bases.insert(base, base);
+                let splash = skin["splashPath"]
+                    .as_str()
+                    .or_else(|| skin["uncenteredSplashPath"].as_str())
+                    .or_else(|| skin["loadScreenPath"].as_str())
+                    .and_then(|path| path.strip_prefix("/lol-game-data/assets/"))
+                    .map(|path| format!("{CDRAGON}/plugins/rcp-be-lol-game-data/global/default/assets/{path}"));
+                if let Some(url) = splash {
+                    index.paths.insert(base, url);
+                }
+                if let Some(chromas) = skin["chromas"].as_array() {
+                    for chroma in chromas {
+                        if let Some(id) = chroma["id"].as_i64() {
+                            index.bases.insert(id, base);
                         }
                     }
                 }
             }
-        }
-        let resolved = provider.skin_bases.get(&skin_id).copied().flatten();
-        if resolved.is_none() {
-            provider.skin_bases.insert(skin_id, None);
-        }
-        Ok(resolved)
+            Ok(Some(index))
+        })
     }
 }
 
@@ -720,8 +767,8 @@ mod tests {
         fs::create_dir_all(&folder).unwrap();
         let stale = folder.join("game-icon-lol.img");
         fs::write(&stale, JPEG).unwrap();
-        assert!(cache.get_with("game-icon-lol", false, |_, _| unreachable!()).is_none());
-        assert!(cache.get_with("game-icon-lol", true, |_, _| Ok(Some(JPEG.to_vec()))).is_some());
+        assert!(cache.get_with("game-icon-lol", false, |_| unreachable!()).is_none());
+        assert!(cache.get_with("game-icon-lol", true, |_| Ok(Some(JPEG.to_vec()))).is_some());
         assert!(folder.join("game-icon-lol-square-v1.img").exists());
         assert_eq!(fs::read(stale).unwrap(), JPEG);
         assert!(game_icon_page("game-icon-lol").is_none());
@@ -781,18 +828,18 @@ mod tests {
         let cache = ArtworkCache::new(home.path());
         let key = "lol-badge-aram";
         assert!(cache
-            .get_with(key, false, |_, _| panic!("offline invoked network"))
+            .get_with(key, false, |_| panic!("offline invoked network"))
             .is_none());
         assert_eq!(
             cache
-                .get_with(key, true, |_, _| Ok(Some(JPEG.to_vec())))
+                .get_with(key, true, |_| Ok(Some(JPEG.to_vec())))
                 .unwrap(),
             JPEG
         );
         let next_launch = ArtworkCache::new(home.path());
         assert_eq!(
             next_launch
-                .get_with(key, false, |_, _| panic!("cached request used network"))
+                .get_with(key, false, |_| panic!("cached request used network"))
                 .unwrap(),
             JPEG
         );
@@ -800,7 +847,7 @@ mod tests {
         let icon_cache = ArtworkCache::new(icon_home.path());
         assert_eq!(
             icon_cache
-                .get_with("game-icon-val", true, |_, _| Ok(Some(JPEG.to_vec())))
+                .get_with("game-icon-val", true, |_| Ok(Some(JPEG.to_vec())))
                 .unwrap(),
             JPEG
         );
@@ -839,18 +886,71 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let cache = ArtworkCache::new(home.path());
         let key = "lol-portrait-Syndra";
-        assert!(cache.get_with(key, true, |_, _| Ok(None)).is_none());
+        assert!(cache.get_with(key, true, |_| Ok(None)).is_none());
         assert!(cache
-            .get_with(key, true, |_, _| panic!("404 retried immediately"))
+            .get_with(key, true, |_| panic!("404 retried immediately"))
             .is_none());
         assert!(cache
-            .get_with("lol-splash-Syndra", true, |_, _| anyhow::bail!("offline"))
+            .get_with("lol-splash-Syndra", true, |_| anyhow::bail!("offline"))
             .is_none());
         assert!(cache
-            .get_with("lol-portrait-Annie", true, |_, _| panic!(
+            .get_with("lol-portrait-Annie", true, |_| panic!(
                 "provider not in cooldown"
             ))
             .is_none());
+    }
+
+    #[test]
+    fn concurrent_metadata_is_shared_by_key_and_failed_reads_are_retryable() {
+        use std::sync::mpsc;
+
+        let shared = Arc::new(SharedMetadata::<i64, i64>::default());
+        let (started, active) = mpsc::channel();
+        let (release, blocked) = mpsc::channel();
+        let wait = Duration::from_secs(5);
+        let loader = shared.clone();
+        let first = std::thread::spawn(move || {
+            loader.load(238, || {
+                started.send(()).unwrap();
+                blocked.recv_timeout(wait).unwrap();
+                Ok(Some(238031))
+            }).unwrap().unwrap()
+        });
+        active.recv_timeout(wait).unwrap();
+
+        let loader = shared.clone();
+        let same = std::thread::spawn(move || loader.load(238, || panic!("duplicate champion fetch")).unwrap().unwrap());
+        let (other_done, other_result) = mpsc::channel();
+        let loader = shared.clone();
+        let other = std::thread::spawn(move || {
+            other_done.send(loader.load(804, || Ok(Some(804001))).unwrap().unwrap()).unwrap();
+        });
+        assert_eq!(*other_result.recv_timeout(wait).unwrap(), 804001);
+        release.send(()).unwrap();
+        other.join().unwrap();
+        let (left, right) = (first.join().unwrap(), same.join().unwrap());
+        assert!(Arc::ptr_eq(&left, &right));
+
+        assert!(shared.load(60, || anyhow::bail!("temporary DNS failure")).is_err());
+        assert!(shared.load(60, || Ok(None)).unwrap().is_none());
+        assert_eq!(*shared.load(60, || Ok(Some(60034))).unwrap().unwrap(), 60034);
+    }
+
+    #[test]
+    fn prioritized_artwork_fallback_does_not_negative_cache_transport_failure() {
+        assert_eq!(first_available(
+            || Ok(Some(JPEG.to_vec())),
+            || panic!("stable artwork fetched before successful PBE"),
+        ).unwrap().unwrap(), JPEG);
+        assert_eq!(first_available(
+            || Ok(None),
+            || Ok(Some(JPEG.to_vec())),
+        ).unwrap().unwrap(), JPEG);
+        assert!(first_available::<Vec<u8>>(
+            || anyhow::bail!("PBE timeout"),
+            || Ok(None),
+        ).is_err());
+        assert!(first_available::<Vec<u8>>(|| Ok(None), || Ok(None)).unwrap().is_none());
     }
 
     #[test]
