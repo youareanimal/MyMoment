@@ -359,7 +359,17 @@ impl ArtworkCache {
         // still shows newer agents (for example Miks, Waylay, and Veto).
         if let Some(slug) = val_agent_slug(key) {
             let page = format!("https://playvalorant.com/en-us/agents/{slug}/");
-            let response = self.client.get(&page).call()?;
+            let mut response = self.client.get(&page).call()?;
+            if matches!(response.status(), 301 | 302 | 307 | 308) {
+                let location = response
+                    .header("Location")
+                    .context("VALORANT agent page redirect missing location")?;
+                ensure!(
+                    location.starts_with("https://playvalorant.com/"),
+                    "VALORANT agent page redirected off official host"
+                );
+                response = self.client.get(location).call()?;
+            }
             ensure!(response.status() == 200, "VALORANT official agent page");
             let html = String::from_utf8(capped(response.into_reader(), 8_000_000)?)?;
             let image = official_val_agent_image(&html)
