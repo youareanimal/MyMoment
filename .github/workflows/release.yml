@@ -62,6 +62,8 @@ jobs:
             'brand/mymoment-vault-c-192.png' = '85a51cfd8c9962f65283d56a9c081baaa248312a7ee2c9bd0c0dcbd1b416a152'
             'default-art/lol-default.webp' = 'cc705d30ce234156e3e3995a5ca7d7b06d322741bd88081342db2aac58cf6ce1'
             'default-art/val-default.webp' = '87f0586f20fc3b61f0b81365b11c3bba6b53c101ced23aa2d5825db0d0382930'
+            'default-art/val-red-ribbon.png' = '6c111b346e263faad902a0c412b82c618b813283ed5894177b86bf886b2b15b6'
+            'default-art/val-red-streaks.png' = 'b674c0e6da506951a83747f76c4d1279973c9cc6b2b3f0db9c6af71b68a58717'
           }
           $dist = (Resolve-Path -LiteralPath dist).Path
           foreach ($entry in $expected.GetEnumerator()) {
