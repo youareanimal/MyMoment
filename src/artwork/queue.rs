@@ -1,5 +1,6 @@
 //! Bounded artwork pipelines. A local disk lookup never queues behind a CDN request.
 use super::{accepted, ArtworkCache};
+use crate::artwork_status::{Phase, Reason, RequestKey, StatusLedger};
 use std::{
     collections::HashMap,
     sync::{
@@ -20,50 +21,88 @@ pub enum ArtResult {
 }
 
 type Reply = Box<dyn FnOnce(ArtResult) + Send>;
-type Pending = Arc<Mutex<HashMap<String, Vec<Reply>>>>;
+type Pending = Arc<Mutex<HashMap<String, Flight>>>;
+
+struct Waiter {
+    request: Option<RequestKey>,
+    reply: Reply,
+}
+
+struct Flight {
+    progress: (Phase, Option<Reason>),
+    waiters: Vec<Waiter>,
+}
 
 struct Lookup {
     key: String,
     online: bool,
-    reply: Reply,
+    waiter: Waiter,
 }
 
 pub struct ArtworkQueue {
     lookups: SyncSender<Lookup>,
+    status: Arc<StatusLedger>,
 }
 
-fn reply_all(mut replies: Vec<Reply>, result: ArtResult) {
+fn record(ledger: &StatusLedger, waiter: &Waiter, phase: Phase, reason: Option<Reason>) {
+    if let Some(request) = &waiter.request { ledger.record(request, phase, reason); }
+}
+
+fn finish(ledger: &StatusLedger, waiter: Waiter, result: ArtResult, phase: Phase, reason: Option<Reason>) {
+    record(ledger, &waiter, phase, reason);
+    (waiter.reply)(result);
+}
+
+fn reply_all(ledger: &StatusLedger, mut replies: Vec<Waiter>, result: ArtResult, phase: Phase, reason: Option<Reason>) {
     if let Some(last) = replies.pop() {
-        for reply in replies {
-            reply(result.clone());
+        for waiter in replies {
+            finish(ledger, waiter, result.clone(), phase, reason);
         }
-        last(result);
+        finish(ledger, last, result, phase, reason);
     }
 }
 
 impl ArtworkQueue {
-    pub fn new(cache: Arc<ArtworkCache>, name: &str) -> Self {
+    pub fn new(cache: Arc<ArtworkCache>, name: &str, status: Arc<StatusLedger>) -> Self {
         let disk = cache.clone();
-        Self::with_sources(name, move |key| disk.cached(key), move |key| cache.get(key, true))
+        Self::pipeline(name, status, move |key| disk.cached(key), move |key, report| cache.get_reported(key, true, report))
     }
 
+    #[cfg(test)]
     pub fn submit(&self, key: &str, online: bool, reply: impl FnOnce(ArtResult) + Send + 'static) {
+        self.submit_tracked(key, online, None, reply);
+    }
+
+    pub fn submit_tracked(&self, key: &str, online: bool, request: Option<RequestKey>, reply: impl FnOnce(ArtResult) + Send + 'static) {
         // Reject overlong input before allocating a queue entry on the UI thread.
         if key.len() >= 80 {
             reply(ArtResult::Missing);
             return;
         }
-        let req = Lookup { key: key.to_owned(), online, reply: Box::new(reply) };
+        let waiter = Waiter { request, reply: Box::new(reply) };
+        record(&self.status, &waiter, Phase::Queued, None);
+        let req = Lookup { key: key.to_owned(), online, waiter };
         match self.lookups.try_send(req) {
             Ok(()) => {}
-            Err(TrySendError::Full(req) | TrySendError::Disconnected(req)) => (req.reply)(ArtResult::Busy),
+            Err(TrySendError::Full(req) | TrySendError::Disconnected(req)) =>
+                finish(&self.status, req.waiter, ArtResult::Busy, Phase::Failed, Some(Reason::QueueBusy)),
         }
     }
 
+    #[cfg(test)]
     fn with_sources(
         name: &str,
         cached: impl Fn(&str) -> Option<Vec<u8>> + Send + 'static,
         download: impl Fn(&str) -> Option<Vec<u8>> + Send + Sync + 'static,
+    ) -> Self {
+        Self::pipeline(name, Arc::new(StatusLedger::default()), cached, move |key, _| download(key))
+    }
+
+    fn pipeline(
+        name: &str,
+        status: Arc<StatusLedger>,
+        cached: impl Fn(&str) -> Option<Vec<u8>> + Send + 'static,
+        download: impl Fn(&str, &dyn Fn(Phase, Option<Reason>)) -> Option<Vec<u8>> + Send + Sync + 'static,
     ) -> Self {
         let (lookups, local) = mpsc::sync_channel::<Lookup>(CAPACITY);
         let (enqueue, network) = mpsc::sync_channel::<String>(CAPACITY);
@@ -72,59 +111,75 @@ impl ArtworkQueue {
         let pending = Pending::default();
 
         for worker in 0..WORKERS {
-            let (pending, network, download) = (pending.clone(), network.clone(), download.clone());
+            let (pending, network, download, status) = (pending.clone(), network.clone(), download.clone(), status.clone());
             thread::Builder::new()
                 .name(format!("artwork-{name}-{worker}"))
                 .spawn(move || loop {
                     let request = { network.lock().expect("artwork queue").recv() };
                     let Ok(key) = request else { break };
-                    let result = download(&key).map_or(ArtResult::Missing, |bytes| ArtResult::Found(Arc::new(bytes)));
-                    let replies = pending.lock().expect("artwork flights").remove(&key).unwrap_or_default();
-                    reply_all(replies, result);
+                    let result = download(&key, &|phase, reason| {
+                        if let Some(flight) = pending.lock().expect("artwork flights").get_mut(&key) {
+                            flight.progress = (phase, reason);
+                            for waiter in &flight.waiters { record(&status, waiter, phase, reason); }
+                        }
+                    }).map_or(ArtResult::Missing, |bytes| ArtResult::Found(Arc::new(bytes)));
+                    let flight = pending.lock().expect("artwork flights").remove(&key);
+                    if let Some(flight) = flight {
+                        let (phase, reason) = match (&result, flight.progress) {
+                            (ArtResult::Found(_), _) => (Phase::Ready, None),
+                            (_, progress @ (Phase::Failed | Phase::Retry, _)) => progress,
+                            _ => (Phase::Failed, Some(Reason::Unavailable)),
+                        };
+                        reply_all(&status, flight.waiters, result, phase, reason);
+                    }
                 })
                 .expect("start artwork worker");
         }
 
+        let cache_status = status.clone();
         thread::Builder::new()
             .name(format!("artwork-{name}-cache"))
             .spawn(move || {
-                for Lookup { key, online, reply } in local {
+                for Lookup { key, online, waiter } in local {
                     if !accepted(&key) {
-                        reply(ArtResult::Missing);
+                        finish(&cache_status, waiter, ArtResult::Missing, Phase::Failed, Some(Reason::Unavailable));
                         continue;
                     }
+                    record(&cache_status, &waiter, Phase::Cache, None);
                     if let Some(bytes) = cached(&key) {
-                        reply(ArtResult::Found(Arc::new(bytes)));
+                        finish(&cache_status, waiter, ArtResult::Found(Arc::new(bytes)), Phase::Ready, None);
                         continue;
                     }
                     if !online {
-                        reply(ArtResult::Missing);
+                        finish(&cache_status, waiter, ArtResult::Missing, Phase::Failed, Some(Reason::OfflineCacheMiss));
                         continue;
                     }
 
                     // Attach duplicate URI requests before the download queue; waiters
                     // do not consume worker slots. Ignore cache-busting URL query values.
                     let mut flights = pending.lock().expect("artwork flights");
-                    if let Some(waiters) = flights.get_mut(&key) {
-                        if waiters.len() < CAPACITY {
-                            waiters.push(reply);
+                    if let Some(flight) = flights.get_mut(&key) {
+                        if flight.waiters.len() < CAPACITY {
+                            record(&cache_status, &waiter, flight.progress.0, flight.progress.1);
+                            flight.waiters.push(waiter);
                         } else {
                             drop(flights);
-                            reply(ArtResult::Busy);
+                            finish(&cache_status, waiter, ArtResult::Busy, Phase::Failed, Some(Reason::QueueBusy));
                         }
                         continue;
                     }
-                    flights.insert(key.clone(), vec![reply]);
+                    record(&cache_status, &waiter, Phase::Queued, None);
+                    flights.insert(key.clone(), Flight { progress: (Phase::Queued, None), waiters: vec![waiter] });
                     if let Err(TrySendError::Full(key) | TrySendError::Disconnected(key)) = enqueue.try_send(key) {
-                        let waiters = flights.remove(&key).unwrap_or_default();
+                        let waiters = flights.remove(&key).map(|flight| flight.waiters).unwrap_or_default();
                         drop(flights);
-                        reply_all(waiters, ArtResult::Busy);
+                        reply_all(&cache_status, waiters, ArtResult::Busy, Phase::Failed, Some(Reason::QueueBusy));
                     }
                 }
             })
             .expect("start artwork cache worker");
 
-        Self { lookups }
+        Self { lookups, status }
     }
 }
 
@@ -245,5 +300,43 @@ mod tests {
         assert_eq!(begins.recv_timeout(WAIT).unwrap(), "lol-centered-Zed");
         assert!(begins.try_recv().is_err(), "duplicate used an extra download");
         assert_eq!(max.load(Ordering::SeqCst), WORKERS);
+    }
+
+    #[test]
+    fn exact_statuses_follow_shared_flight_without_labeling_cache_only_as_network_failure() {
+        let status = Arc::new(StatusLedger::default());
+        let gate = Gate::default();
+        let block = gate.clone();
+        let (pending, starts) = mpsc::channel();
+        let queue = ArtworkQueue::pipeline("diagnostics", status.clone(), |_| None, move |_, report| {
+            report(Phase::Metadata, None);
+            pending.send(()).unwrap();
+            hold(&block);
+            report(Phase::Download, None);
+            report(Phase::Failed, Some(Reason::Dns));
+            None
+        });
+        let request = |version, local_only| RequestKey { key: FIRST.to_owned(), version, local_only };
+        let (finished, results) = mpsc::channel();
+        for (version, local_only) in [(1, false), (2, false), (2, true)] {
+            let finished = finished.clone();
+            queue.submit_tracked(FIRST, !local_only, Some(request(version, local_only)), move |result| {
+                finished.send((version, local_only, result)).unwrap();
+            });
+        }
+        starts.recv_timeout(WAIT).unwrap();
+        assert!(matches!(results.recv_timeout(WAIT), Ok((2, true, ArtResult::Missing))));
+        let during = serde_json::to_value(status.snapshots(&[request(1, false), request(2, false), request(2, true)])).unwrap();
+        assert_eq!(during[0]["phase"], "metadata");
+        assert_eq!(during[1]["phase"], "metadata");
+        assert_eq!(during[2]["reason"], "offline_cache_miss");
+        open(&gate);
+        for _ in 0..2 {
+            assert!(matches!(results.recv_timeout(WAIT), Ok((_, false, ArtResult::Missing))));
+        }
+        let after = serde_json::to_value(status.snapshots(&[request(1, false), request(2, false)])).unwrap();
+        assert_eq!(after[0]["phase"], "failed");
+        assert_eq!(after[1]["reason"], "dns");
+        assert!(starts.try_recv().is_err());
     }
 }

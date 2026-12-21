@@ -2,7 +2,44 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { artKey, artworkUrl, lolMapId, lolPortraitCode, uniqueArtAliases } from "../ui/online-art.ts";
+import { artworkCandidates, artworkHint, artworkRequest, artworkRequestId, parseArtworkStatus } from "../ui/artwork-status.ts";
 const metadata = (name) => JSON.parse(readFileSync(new URL("../ui/" + name, import.meta.url)));
+
+test("only exact native request identity is used; status messages never echo raw errors", () => {
+  const local = artworkRequest(artworkUrl("lol-centered-skin-134006", 2, true));
+  assert.deepEqual(local, {key: "lol-centered-skin-134006", version: 2, localOnly: true});
+  assert.notEqual(artworkRequestId(local), artworkRequestId({...local, localOnly: false}));
+  assert.notEqual(artworkRequestId(local), artworkRequestId({...local, version: 3}));
+  assert.equal(artworkRequest("https://example.org/art/lol-centered-skin-134006?v=2"), undefined);
+  assert.equal(artworkRequest("http://moment.localhost/art/lol-centered-skin-134006?v=2&unknown=yes"), undefined);
+  assert.equal(parseArtworkStatus({...local, revision: 2, phase: "unknown"}), undefined);
+  const safe = parseArtworkStatus({...local, revision: 6, phase: "failed", reason: "C:/private/10.0.0.1"});
+  assert.equal(safe.reason, undefined);
+  assert.equal(parseArtworkStatus({...local, revision: 8, phase: "failed", reason: "dns"}).reason, "dns");
+});
+
+test("hover labels real progress and keeps successful fallback distinct from total failure", () => {
+  const sources = {skin: "skin", base: "base", portrait: "portrait", full: "full", preview: "preview", alternate: "alternate"};
+  const chain = artworkCandidates("lol", sources);
+  assert.deepEqual(chain.map(entry => entry.src), ["skin", "base", "portrait"]);
+  assert.deepEqual(artworkCandidates("lol", {...sources, skin: undefined}).map(entry => entry.src), ["base", "portrait"]);
+  assert.deepEqual(artworkCandidates("val", sources).map(entry => entry.src), ["full", "preview", "alternate", "portrait"]);
+  assert.deepEqual(artworkCandidates("val", {...sources, full: "portrait"}).map(entry => entry.src), ["portrait", "preview", "alternate"]);
+  const status = src => ({skin: {phase: "failed", reason: "not_found"}, base: {phase: "download"},
+    portrait: {phase: "failed", reason: "offline_cache_miss"}}[src]);
+  assert.equal(artworkHint({chain, active: "skin", layer: "ready", status}), undefined);
+  const fallback = artworkHint({chain, active: "base", layer: "pending", status});
+  assert.equal(fallback.title, "正在改用默认英雄海报 · 正在下载素材");
+  assert.deepEqual(fallback.details, ["皮肤海报：素材服务器没有这张图"]);
+  assert.equal(artworkHint({chain, active: "base", layer: "ready", status}).title, "已改用默认英雄海报");
+  assert.match(artworkHint({chain, layer: "failed", status}).details.at(-1), /当前设置不联网/);
+  for (const [phase, text] of [["queued", "等待素材下载队列"], ["cache", "正在检查本地缓存"],
+    ["metadata", "正在读取素材资料"], ["retry", "等待重试"]]) {
+    const title = artworkHint({chain, active: "skin", layer: "pending", status: () => ({phase})}).title;
+    assert.ok(title.includes(text));
+    assert.doesNotMatch(title, /%/);
+  }
+});
 
 test("numeric, localized, and canonical LoL champion names map to a single approved CDN asset", () => {
   const index = metadata("lol-art.json");
