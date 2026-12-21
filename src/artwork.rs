@@ -461,7 +461,7 @@ impl ArtworkCache {
         let url = if let Some(mode) = badge {
             format!("https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/content/src/leagueclient/gamemodeassets/{mode}/img/game-select-icon-active.png")
         } else if let Some(code) = key.strip_prefix("lol-centered-") {
-            let (champion, skin_number) = if let Some(id) = code.strip_prefix("skin-") {
+            let (champion, skin_number, parent_path) = if let Some(id) = code.strip_prefix("skin-") {
                 let skin_id = id.parse::<i64>().context("invalid centered skin id")?;
                 let champion_id = skin_id / 1000;
                 let champion = CHAMPION_BASES.get(&champion_id)
@@ -469,13 +469,13 @@ impl ArtworkCache {
                 // CommunityDragon marks chromas in the public champion JSON. Resolve
                 // their parent skin before constructing the centered RAW filename.
                 let parent_id = self.skin_base(provider, champion_id, skin_id)?.unwrap_or(skin_id);
-                (champion.as_str(), parent_id - champion_id * 1000)
+                (champion.as_str(), parent_id - champion_id * 1000, provider.skin_paths.get(&parent_id).and_then(|url| cdragon_raw_path(url)))
             } else {
-                (code, 0)
+                (code, 0, None)
             };
             let folder = if skin_number == 0 { "base".to_owned() } else { format!("skin{skin_number}") };
             let file = format!("{champion}_splash_centered_{skin_number}.jpg");
-            let path = provider.skin_paths.get(&parent_id).and_then(|url| cdragon_raw_path(url)).unwrap_or_else(|| format!("/plugins/rcp-be-lol-game-data/global/default/assets/characters/{champion}/skins/{folder}/images/{file}"));
+            let path = parent_path.unwrap_or_else(|| format!("/plugins/rcp-be-lol-game-data/global/default/assets/characters/{champion}/skins/{folder}/images/{file}"));
             let pbe = format!("{CDRAGON_PBE}{path}");
             if let Some(bytes) = self.fetch_image(&pbe).unwrap_or(None) {
                 return Ok(Some(bytes));
