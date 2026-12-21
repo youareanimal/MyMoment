@@ -471,7 +471,12 @@ impl ArtworkCache {
                 let parent_id = self.skin_base(provider, champion_id, skin_id)?.unwrap_or(skin_id);
                 (champion.as_str(), parent_id - champion_id * 1000, provider.skin_paths.get(&parent_id).and_then(|url| cdragon_raw_path(url)))
             } else {
-                (code, 0, None)
+                {
+                    let champion_id = CHAMPION_BASES.iter().find(|(_, name)| name.eq_ignore_ascii_case(code)).map(|(id, _)| *id).context("unknown centered champion")?;
+                    let base_id = champion_id * 1000;
+                    let _ = self.skin_base(provider, champion_id, base_id);
+                    (code, 0, provider.skin_paths.get(&base_id).and_then(|url| cdragon_raw_path(url)))
+                }
             };
             let folder = if skin_number == 0 { "base".to_owned() } else { format!("skin{skin_number}") };
             let file = format!("{champion}_splash_centered_{skin_number}.jpg");
