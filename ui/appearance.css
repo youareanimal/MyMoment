@@ -57,15 +57,34 @@
 }
 html.mm-has-wallpaper .shell > .workspace { background: transparent; }
 html.mm-has-wallpaper .shell > aside {
-  background: rgb(var(--mm-base-rgb, 7 19 29) / var(--mm-side, .81));
+  background: rgb(var(--mm-mask-rgb,var(--mm-base-rgb,7 19 29)) / var(--mm-mask-opacity,0));
 }
 html.mm-has-wallpaper .shell > .workspace > header {
-  background: rgb(var(--mm-base-rgb, 7 19 29) / var(--mm-top, .84));
+  background: rgb(var(--mm-mask-rgb,var(--mm-base-rgb,7 19 29)) / var(--mm-mask-opacity,0));
 }
 html.mm-has-wallpaper .shell > .workspace > .stage {
-  background: rgb(var(--mm-base-rgb, 7 19 29) / var(--mm-space, .64));
+  background: rgb(var(--mm-mask-rgb,var(--mm-base-rgb,7 19 29)) / var(--mm-mask-opacity,0));
 }
 html.mm-has-wallpaper .shell .stage > :is(main, .inspector) { background: transparent; }
+
+/* A disabled wallpaper keeps the original background paints below the mask.
+   Leave all declarations unchanged when the mask is fully transparent. */
+html:not(.mm-has-wallpaper)[data-mm-mask-visible] {
+  --mm-tint-rgb: rgb(var(--mm-mask-rgb,var(--mm-base-rgb,7 19 29)) / var(--mm-mask-opacity,0));
+  --mm-tint-layer: linear-gradient(var(--mm-tint-rgb),var(--mm-tint-rgb));
+}
+html:not(.mm-has-wallpaper)[data-mm-mask-visible] .shell > aside {background:var(--mm-tint-layer),var(--base);}
+html:not(.mm-has-wallpaper)[data-mm-mask-visible] .shell > .workspace > header {
+  background:var(--mm-tint-layer),linear-gradient(112deg,var(--base),var(--bg));
+}
+html:not(.mm-has-wallpaper)[data-mm-mask-visible] .shell .stage > main {
+  background:var(--mm-tint-layer),linear-gradient(146deg,var(--base),var(--bg) 60%);
+}
+html:not(.mm-has-wallpaper)[data-mm-mask-opaque] .shell > aside,
+html:not(.mm-has-wallpaper)[data-mm-mask-opaque] .shell > .workspace > header,
+html:not(.mm-has-wallpaper)[data-mm-mask-opaque] .shell .stage > main {
+  background:rgb(var(--mm-mask-rgb,var(--mm-base-rgb,7 19 29)));
+}
 
 .shell .brand, .shell .nav, .shell :is(.pageTitle h1, .inspector > .titleLine h2) { color: var(--ink); }
 .shell .brand svg { filter: none; }
@@ -320,3 +339,7 @@ html[data-appearance-typography="official"] .shell :is(.brand, h1, h2, h3, h4, .
 .shell > aside button.nav > span { line-height:1.2; translate:0 .04em; }
 .shell > aside button.nav > small { flex:none; line-height:1.2; translate:0 .04em; }
 
+
+.mm-mask-color-row {display:flex;align-items:center;gap:8px;margin:2px 0 9px;font-size:12px;}
+.mm-mask-color-row > input {width:28px;height:24px;padding:0;}
+.mm-mask-color-row > button {min-height:25px;padding:2px 7px;}

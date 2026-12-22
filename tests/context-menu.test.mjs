@@ -53,7 +53,7 @@ test("sidebar preference is opt-out and affects only the scoped library navigati
   const rail=await readFile(new URL("../ui/sidebar-rail.tsx",import.meta.url),"utf8");
   const main=await readFile(new URL("../ui/main.tsx",import.meta.url),"utf8");
   assert.match(rail,/localStorage.getItem\(navLogoKey\) !== "0"/);
-  assert.match(css,/\[data-sidebar-nav-logo="hidden"\] \.navScroll button.nav > svg\s*\{ display:none/);
+  assert.match(css,/\[data-sidebar-nav-logo="hidden"\]\[data-sidebar-collapsed="false"\] \.navScroll button.nav > svg\s*\{ display:none/);
   assert.doesNotMatch(css,/data-sidebar-nav-logo[^{}]+(?:asideFoot|gameTabs|brandVault)/);
   assert.match(main,/p !== "settings" \? "sidebar-navigation"/);
 });

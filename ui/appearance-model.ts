@@ -1,3 +1,4 @@
+import { isMaskColor, parseMaskColors } from "./mask-color.ts";
 import { parseFontSettings, type FontSettings } from "./typography-model.ts";
 
 export type AppearanceGame = "lol" | "val";
@@ -70,13 +71,17 @@ export type AppearanceLayout = Record<keyof typeof layoutRanges, number> & {
 } & Partial<Record<GameTabBottomGlowKey, number>>;
 export type AppearanceProfile = Record<NumberKey, number> & {
   accent: string;
+  accentSource: "wallpaper" | "manual";
+  textAccent?: string;
   base: string;
   ink: string;
   paper: Wallpaper;
   custom: string;
+  maskColor?: string;
 };
 export type AppearancePair = Record<AppearanceGame, AppearanceProfile>;
 export type AppearanceConfig = { profiles: AppearancePair; layout: AppearanceLayout; panelBlur: number };
+export const defaultTextAccent = {lol:"#d2ae72",val:"#ffffff"} as const;
 const palettes = {
   lol: { accent: "#d2ae72", base: "#07131d", ink: "#f3e7d0" },
   val: { accent: "#f04d61", base: "#0e151a", ink: "#f0edef" },
@@ -156,6 +161,7 @@ export function migrateLiveBottomGlow(config: AppearanceConfig, preferred: Appea
 export function defaultAppearance(game: AppearanceGame): AppearanceProfile {
   return {
     ...palettes[game],
+    accentSource:"wallpaper",
     paper: "builtin",
     panelOpacity: 100,
     sidebarScrim: 81,
@@ -199,6 +205,17 @@ function normalize(game: AppearanceGame, obj: Record<string, unknown>): Appearan
   }
   for (const key of Object.keys(appearanceRanges) as NumberKey[])
     out[key] = bounded(obj[key], appearanceRanges[key], out[key]);
+  // Continue honoring colors explicitly different from the old factory hue.
+  // Older settings did not distinguish untouched defaults from selecting the
+  // same exact value; the old factory color uses the new automatic default.
+  out.accentSource = obj.accentSource === "manual" || (obj.accentSource !== "wallpaper" && out.accent !== palettes[game].accent)
+    ? "manual" : "wallpaper";
+  // Legacy region opacities remain importable for older clients; the
+  // unified mask deliberately uses the previous menu value (default 0).
+  if (isMaskColor(obj.textAccent)) out.textAccent = obj.textAccent.toLowerCase();
+  const legacyColor = parseMaskColors(obj.maskColors)?.menuScrim;
+  if (isMaskColor(obj.maskColor)) out.maskColor = obj.maskColor.toLowerCase();
+  else if (legacyColor) out.maskColor = legacyColor;
   if (obj.custom && !isRasterData(obj.custom))
     throw new Error("配置包含不支持的本地背景图。");
   if (isRasterData(obj.custom)) out.custom = obj.custom;

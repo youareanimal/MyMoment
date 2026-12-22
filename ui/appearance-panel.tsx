@@ -1,3 +1,4 @@
+import { autoMaskColor, contextMaskInk, dominantWallpaperColor, visibleWallpaperTone, wallpaperAccent } from "./mask-color";
 import {PosterSettings} from "./poster-desktop";
 import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -7,7 +8,7 @@ import { TypographySettings } from "./typography-settings";
 import { applyTypography } from "./typography-styles";
 import {
   appearanceKey, legacyAppearanceKey, appearanceRanges, layoutRanges, panelBlurRange, defaultAppearance,
-  defaultConfig, defaultLayout, defaultMatchSpotlight, defaultMatchSpotlightOpacity, games, isRasterData,
+  defaultConfig, defaultLayout, defaultMatchSpotlight, defaultTextAccent, defaultMatchSpotlightOpacity, games, isRasterData,
   maxAppearanceBytes, matchSpotlightRange, matchSpotlightOpacityRange, parseAppearance,
   defaultGameTabSpotlight, defaultGameTabSpotlightOpacity, gameTabSpotlightRange, gameTabSpotlightOpacityRange,
   gameTabBottomGlow, gameTabBottomGlowKeys, gameTabBottomGlowRange, migrateLiveBottomGlow,
@@ -17,18 +18,19 @@ import {
 } from "./appearance-model";
 
 const cssKeys = [
-  "--mm-accent", "--mm-accent-rgb", "--mm-bg", "--mm-base-rgb", "--mm-text",
-  "--mm-side", "--mm-top", "--mm-space", "--mm-menu-scrim", "--mm-photo-light",
+  "--mm-accent", "--mm-accent-rgb", "--mm-bg", "--mm-base-rgb", "--mm-text", "--mm-text-accent", "--mm-tab-label-ink",
+  "--mm-mask-opacity", "--mm-photo-light",
   "--mm-font", "--mm-spacing", "--mm-panel-frost", "--mm-match-spotlight-width", "--mm-match-spotlight-alpha",
   "--mm-lol-tab-rgb", "--mm-val-tab-rgb", "--mm-game-tab-glow-width", "--mm-game-tab-glow-alpha",
   "--mm-tab-bottom-width", "--mm-tab-bottom-height", "--mm-tab-bottom-alpha",
   "--mm-tab-press-width-multiplier", "--mm-tab-press-opacity-multiplier",
+  "--mm-mask-rgb", "--mm-context-ink", "--mm-context-hover-ink", "--mm-context-heading-ink",
 ] as const;
 const labels = { lol: "英雄联盟", val: "无畏契约" };
 function rgb(hex: string) {
   return [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16)).join(" ");
 }
-function applyLook(game: AppearanceGame, profiles: AppearanceConfig["profiles"], layout: AppearanceLayout, panelBlur: number) {
+function applyLook(game: AppearanceGame, profiles: AppearanceConfig["profiles"], layout: AppearanceLayout, panelBlur: number, themes: Record<AppearanceGame,string>, wallpaperTone: string | undefined) {
   const h = document.documentElement;
   const c = profiles[game];
   const matchSpotlight = layout.matchSpotlight ?? defaultMatchSpotlight;
@@ -37,15 +39,23 @@ function applyLook(game: AppearanceGame, profiles: AppearanceConfig["profiles"],
   const tabOpacity = layout.gameTabSpotlightOpacity ?? defaultGameTabSpotlightOpacity;
   const { gameTabBottomGlowWidth: width, gameTabBottomGlowHeight: height, gameTabBottomGlowOpacity: alpha } = gameTabBottomGlow(layout);
   const pressBoosts = gameTabPressBoosts(layout);
+  const automatic = autoMaskColor(wallpaperTone,c.base,c.ink);
+  const mask = c.maskColor ?? automatic;
+  const backdrop = visibleWallpaperTone(wallpaperTone,c.base,c.brightness);
+  const textAccent = c.textAccent ?? defaultTextAccent[game];
   const vars = [
-    c.accent, rgb(c.accent), c.base, rgb(c.base), c.ink,
-    String(c.sidebarScrim / 100), String(c.headerScrim / 100), String(c.workspaceScrim / 100), String(c.menuScrim / 100),
+    themes[game], rgb(themes[game]), c.base, rgb(c.base), c.ink, textAccent, textAccent,
+    String(c.menuScrim / 100),
     String(c.brightness / 100), String(layout.font / 100), String(layout.spacing / 100),
     panelBlur ? "blur(" + panelBlur + "px)" : "none", matchSpotlight + "%", String(matchSpotlightOpacity / 100),
-    rgb(profiles.lol.accent), rgb(profiles.val.accent), tabRange + "%", String(tabRange ? tabOpacity / 100 : 0),
+    rgb(themes.lol), rgb(themes.val), tabRange + "%", String(tabRange ? tabOpacity / 100 : 0),
     width + "%", height + "%", String(width && height ? alpha / 100 : 0),
     String(1 + pressBoosts.gameTabPressRangeBoost / 100),
     String(1 + pressBoosts.gameTabPressOpacityBoost / 100),
+    rgb(mask),
+    contextMaskInk(mask,c.menuScrim,backdrop,c.ink),
+    contextMaskInk(mask,c.menuScrim,backdrop,c.ink,true),
+    contextMaskInk(mask,c.menuScrim,backdrop,textAccent),
   ];
   h.dataset.appearanceGame = game;
   h.dataset.appearanceTypography = layout.typography;
@@ -53,6 +63,8 @@ function applyLook(game: AppearanceGame, profiles: AppearanceConfig["profiles"],
   h.dataset.appearanceItemBorders = layout.itemBorders ? "on" : "off";
   h.dataset.appearanceMatchSpotlight = matchSpotlight > 0 && matchSpotlightOpacity > 0 ? "on" : "off";
   h.classList.toggle("mm-has-wallpaper", c.paper !== "off");
+  h.toggleAttribute("data-mm-mask-visible",c.menuScrim>0);
+  h.toggleAttribute("data-mm-mask-opaque",c.menuScrim===100);
   cssKeys.forEach((key, i) => h.style.setProperty(key, vars[i]));
   applyTypography(h, layout, layout.fontSettings);
 }
@@ -116,6 +128,30 @@ async function readPicture(file: File) {
     }
   } finally { bitmap.close(); }
   throw new Error("压缩后的图片仍过大，请换一张。");
+}
+
+function useWallpaperTone(source: string, base: string) {
+  const [sample,setSample]=useState<{source:string;base:string;tone?:string;accent?:string}>();
+  useEffect(()=>{
+    if(!source)return;
+    const picture=new Image();
+    let canceled=false;
+    picture.onload=()=>{
+      if(canceled)return;
+      try{
+        const canvas=document.createElement("canvas");
+        canvas.width=48;canvas.height=27;
+        const ctx=canvas.getContext("2d",{willReadFrequently:true});
+        if(!ctx)return;
+        ctx.drawImage(picture,0,0,canvas.width,canvas.height);
+        const pixels=ctx.getImageData(0,0,canvas.width,canvas.height).data;
+        setSample({source,base,tone:dominantWallpaperColor(pixels),accent:wallpaperAccent(pixels,base)});
+      }catch{/* No usable pixels: the normal game palette supplies the color. */}
+    };
+    picture.src=source;
+    return()=>{canceled=true;picture.onload=null;};
+  },[source,base]);
+  return sample?.source===source&&sample.base===base?sample:undefined;
 }
 
 export function useAppearance(game: AppearanceGame, editorGame: AppearanceGame = game) {
@@ -202,14 +238,21 @@ export function useAppearance(game: AppearanceGame, editorGame: AppearanceGame =
 
   const { layout, profiles } = config;
   const profile = profiles[editorGame];
+  const lolSample=useWallpaperTone(wallpaperSource("lol",profiles.lol),profiles.lol.base);
+  const valSample=useWallpaperTone(wallpaperSource("val",profiles.val),profiles.val.base);
+  const sample={lol:lolSample,val:valSample};
+  const resolvedAccent=(g:AppearanceGame)=>profiles[g].accentSource==="manual"?profiles[g].accent:
+    sample[g]?.accent ?? defaultAppearance(g).accent;
+  const themes={lol:resolvedAccent("lol"),val:resolvedAccent("val")};
+  const autoEditorMask=autoMaskColor(sample[editorGame]?.tone,profile.base,profile.ink);
   const liveGlow = migrateLiveBottomGlow(config, editorGame);
   useLayoutEffect(() => {
     if (liveGlow.migrated) {
       replace(liveGlow.config);
       storeConfig(liveGlow.config, bottomGlowMigrationNote);
     }
-    applyLook(game, liveGlow.config.profiles, liveGlow.config.layout, config.panelBlur);
-  }, [game, profiles, layout, config.panelBlur, editorGame]);
+    applyLook(game, liveGlow.config.profiles, liveGlow.config.layout, config.panelBlur, themes, sample[game]?.tone);
+  }, [game, profiles, layout, config.panelBlur, editorGame, lolSample, valSample]);
   async function importFile(file: File) {
     const seq = ++operation.current;
     try {
@@ -270,7 +313,7 @@ export function useAppearance(game: AppearanceGame, editorGame: AppearanceGame =
     setTimeout(() => URL.revokeObjectURL(url), 1500);
   }
   return {
-    profile, layout: liveGlow.config.layout, panelBlur: config.panelBlur, image: wallpaperSource(game, profiles[game]), message, tune, tuneLayout, tunePanelBlur, openPortable,
+    profile, autoEditorMask, editorThemeAccent: themes[editorGame], layout: liveGlow.config.layout, panelBlur: config.panelBlur, image: wallpaperSource(game, profiles[game]), message, tune, tuneLayout, tunePanelBlur, openPortable,
     importFile, chooseImage, reset, resetLayout, exportProfiles,
   };
 }
@@ -299,10 +342,7 @@ function AppearanceSlider({ id, name, range, value, clear, unit = "%", zeroLabel
     </div>
   </div>;
 }
-const regionSliders = [
-  ["sidebarScrim", "左侧栏遮罩"], ["headerScrim", "顶部栏遮罩"], ["workspaceScrim", "工作区遮罩"], ["menuScrim","菜单遮罩"],
-] as const;
-const colorFields = [["accent", "强调色"], ["ink", "主文字"]] as const;
+const colorFields = [["ink", "主文字"]] as const;
 const bottomGlowLabels = {
   gameTabBottomGlowOpacity: "底部高光不透明度",
   gameTabBottomGlowWidth: "底部高光宽度",
@@ -389,6 +429,23 @@ export function AppearancePanel({ game, appearance, chooseGame, themeBinding, go
               onChange={(e) => appearance.tune(game, { [key]: e.currentTarget.value })} />
           </label>)}
         </div>
+        <div className="mm-mask-color-row">
+          <label htmlFor="appearance-theme-accent">主题色</label>
+          <input type="color" id="appearance-theme-accent" value={appearance.editorThemeAccent}
+            onChange={e=>appearance.tune(game,{accent:e.currentTarget.value,accentSource:"manual"})}/>
+          <Button type="button" aria-pressed={profile.accentSource==="wallpaper"}
+            onClick={()=>appearance.tune(game,{accentSource:"wallpaper"})}>跟随背景图</Button>
+          <Button type="button" aria-pressed={profile.accentSource==="manual"}
+            onClick={()=>appearance.tune(game,{accentSource:"manual"})}>自选</Button>
+        </div>
+        <div className="mm-mask-color-row">
+          <label htmlFor="appearance-text-accent">文字强调色</label>
+          <input type="color" id="appearance-text-accent" value={profile.textAccent ?? defaultTextAccent[game]}
+            onChange={e=>appearance.tune(game,{textAccent:e.currentTarget.value})}/>
+          <Button type="button" aria-label="文字强调色恢复默认" aria-pressed={!profile.textAccent}
+            onClick={()=>appearance.tune(game,{textAccent:undefined})}>恢复默认</Button>
+        </div>
+        <small>主题色默认从背景图取色。文字强调色独立，恢复默认时英雄联盟为金色，无畏契约为白色。</small>
         <label htmlFor="appearance-wallpaper">窗口背景图</label>
         <select id="appearance-wallpaper" value={profile.paper} onChange={(e) => {
           const paper = e.currentTarget.value;
@@ -407,11 +464,18 @@ export function AppearancePanel({ game, appearance, chooseGame, themeBinding, go
         {slider("brightness", "背景图亮度")}
       </fieldset>
       <fieldset>
-        <legend>区域遮罩与面板模糊</legend>
-        {regionSliders.map(([key, name]) => slider(key, name, true))}
+        <legend>游戏遮罩与面板模糊</legend>
+        {slider("menuScrim","遮罩不透明度",true)}
+        <div className="mm-mask-color-row">
+          <label htmlFor="mask-color">遮罩颜色</label>
+          <input type="color" id="mask-color" value={profile.maskColor ?? appearance.autoEditorMask}
+            onChange={event=>appearance.tune(game,{maskColor:event.currentTarget.value})}/>
+          <Button type="button" aria-pressed={!profile.maskColor}
+            onClick={()=>appearance.tune(game,{maskColor:undefined})}>自动取色</Button>
+        </div>
         <AppearanceSlider id="appearance-panelBlur" name="面板背景模糊" clear unit="px"
           range={panelBlurRange} value={appearance.panelBlur} onChange={appearance.tunePanelBlur} />
-        <small>面板不再叠底色。模糊两款共用，0px 时直接透出清晰背景。文字、图片和录像不受影响。</small>
+        <small>每款游戏各自保存。侧栏、顶部、工作区和菜单共用此遮罩；旧配置以原菜单遮罩为准。自动从背景图取色，无背景时用主题底色。面板模糊仍为两款共用。</small>
       </fieldset>
       <TypographySettings layout={layout} change={fontSettings => appearance.tuneLayout({ fontSettings })} />
       <fieldset>
