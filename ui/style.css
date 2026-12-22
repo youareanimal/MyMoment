@@ -1906,3 +1906,12 @@ main {
   content-visibility: auto;
   contain-intrinsic-size: 0 180px;
 }
+
+.updateTransfer { display: grid; gap: .45rem; margin-block: .7rem; font-variant-numeric: tabular-nums; }
+.updateTransfer progress { width: 100%; max-width: 32rem; height: .45rem; accent-color: var(--accent, #72b9ab); }
+.manualUpdate { margin-top: .8rem; }
+.manualUpdate input { width: 100%; font: inherit; }
+.updatePanel .settingRow small { display:block; color:var(--sub); margin-top:.2rem; }
+.updateTransfer progress { -webkit-appearance: none; appearance:none; border:0; }
+.updateTransfer progress::-webkit-progress-bar { background:rgb(135 150 166 / .22); }
+.updateTransfer progress::-webkit-progress-value { background:var(--accent,#deb463); }

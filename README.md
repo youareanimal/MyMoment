@@ -57,7 +57,7 @@ MyMoment 是一个 **Windows x64 国服录像库**。它只读取英雄联盟和
 
 1. 打开[最新正式版](https://github.com/youareanimal/MyMoment/releases/latest)，下载 `MyMoment-*-win64-portable.zip`。要试用预览版，请到[全部版本](https://github.com/youareanimal/MyMoment/releases)选择标有 **Pre-release** 的版本。不要下载自动生成的 Source code 压缩包。
 2. 解压整个 ZIP，再运行其中的 `MyMoment.exe`；无需安装。Release 同时提供 `.sha256` 校验文件。
-3. 升级时先退出旧版，再解压新版运行。录像和位于 `%LOCALAPPDATA%\MyMoment` 的本地索引不会被便携包覆盖。现有「在线升级」只检查非预览版，预览版请手动下载。
+3. 升级时先退出旧版，再解压新版运行。录像和位于 `%LOCALAPPDATA%\MyMoment` 的本地索引不会被便携包覆盖。从没有独立更新器的旧版（包括 v0.2.9.28）首次升级时，请手动解压包含 MyMoment.exe、moment-scan.exe、updater.exe 的完整便携包。之后可在「设置中心 → 更新与关于」检查更新，选中版本后下载并重启。
 
 `main` 的发布由 GitHub Actions 构建，标签格式为 `v<版本>.<run_number>`。
 
@@ -161,7 +161,8 @@ cargo build --locked --release --no-default-features --bin moment-scan
 - 不修改官方配置，不安装驱动，不打开游戏进程，不提供局域网服务。程序只操作自身数据和用户明确选择的视频文件。导出与归档仅创建副本，拒绝覆盖已存在的目标。回收站操作限定单个已登记文件，要求界面和系统再次确认，部分受保护目录只允许隐藏索引。
 - 配置功能按每个版本和字段单独评估。必须先证明独立录制用户配置归属、字段含义与可写性，再验证退出时备份、读取生效和还原。当前两个适配器均不暴露写入操作。
 - 设置中心仅在打开时按需读取 iCreate 的专用录制日志与 ACLOS 的 highlight 日志，主库已确认的最近账号可用于读取相应 iCreate 日志。仅在内存中提取录制字段。日志记录时间可能落后于当前设置。
-- Windows 正式版与预览版的下载和手动升级请参阅 [下载与升级](#download)。
+- Windows x64 便携版在「设置中心 → 更新与关于」检查 [本仓库的 GitHub Releases](https://github.com/youareanimal/MyMoment/releases)，默认只检查正式版；勾选「包括预览版」才比较两种版本。自动检查不会下载或重启。首次升级到提供 `updater.exe` 的版本时，请手动下载并解压完整便携包。
+- 只有通过 GitHub 发布接口提供的 SHA-256 校验的便携包才能安装。独立的 `updater.exe` 在主程序退出后只替换三个程序文件，不覆盖录像、索引、外观配置或缓存。若新版本无法启动，会尝试恢复并重启旧版。若遇到断电等中断，便携目录内的 `.mymoment-rollback-*/previous` 保留旧程序备份。
 
 [![][back-to-top]](#readme-top)
 
