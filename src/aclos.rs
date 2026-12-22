@@ -148,7 +148,7 @@ fn source_token(meta: &std::fs::Metadata, snapshot: bool) -> String {
     let version = if snapshot { "name2:" } else { "scores1:" };
     format!("{version}{}:{}", meta.len(), stamp(meta))
 }
-fn update(db: &mut Connection, path: &Path, account: &str, snap: bool) -> Result<()> {
+fn update(db: &mut Connection, path: &Path, account: &str, snap: bool) -> Result<bool> {
     let meta = path.metadata()?;
     let mark = stamp(&meta);
     let token = source_token(&meta, snap);
@@ -161,7 +161,7 @@ fn update(db: &mut Connection, path: &Path, account: &str, snap: bool) -> Result
         )
         .optional()?;
     if prev.as_deref() == Some(&token) {
-        return Ok(());
+        return Ok(false);
     }
     let data = decode(path, account)?;
     let prefix = if snap {
@@ -281,7 +281,7 @@ fn update(db: &mut Connection, path: &Path, account: &str, snap: bool) -> Result
         params![source, token, rows.len()],
     )?;
     tx.commit()?;
-    Ok(())
+    Ok(true)
 }
 pub fn refresh(
     db: &mut Connection,
@@ -296,7 +296,11 @@ pub fn refresh(
             if account.is_empty() || !account.bytes().all(|b| b.is_ascii_digit()) || !regular(&p) {
                 continue;
             }
-            if update(db, &p, account, name != account).is_err() {
+            rep.val_index.checked+=1;
+            match update(db, &p, account, name != account) {
+              Ok(true)=>rep.val_index.updated+=1,
+              Ok(false)=>rep.val_index.unchanged+=1,
+              Err(_)=>{ rep.val_index.rejected+=1; rep.val_index.note("索引读取、格式或写入检查未通过");
                 rep.warnings.push(format!(
                     "无畏契约账号 …{} 的{}格式异常或正在写入，已保留原索引",
                     &account[account.len().saturating_sub(4)..],
@@ -306,9 +310,11 @@ pub fn refresh(
                         "录像库"
                     }
                 ));
+              }
             }
         }
     } else {
+        rep.val_index.unavailable=true;rep.val_index.note("索引目录不可读取");
         rep.warnings
             .push("未发现 ACLOS 录像库，保留本地索引并扫描视频文件".into())
     }

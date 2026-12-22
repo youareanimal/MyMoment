@@ -1,8 +1,9 @@
 //! Cache only predefined public artwork keys, independently of recordings and accounts.
 pub mod queue;
+mod tencent;
 mod val_portrait_png;
 
-use crate::artwork_status::{failure_reason, Fault, Phase, Reason};
+use crate::artwork_status::{failure_reason, Details, Fault, Phase, Reason, Reporter, Source};
 use anyhow::{ensure, Context, Result};
 use flate2::read::DeflateDecoder;
 use serde::Deserialize;
@@ -22,6 +23,8 @@ use std::{
 };
 
 const MAX_IMAGE: usize = 12_000_000;
+const IMAGE_TIMEOUT: Duration = Duration::from_secs(180);
+const IMAGE_IDLE_TIMEOUT: Duration = Duration::from_secs(25);
 /// Total artwork cache budget per game directory. Oldest cached images are evicted first.
 const MAX_CACHE_BYTES: u64 = 512 * 1024 * 1024;
 const DDRAGON: &str = "https://ddragon.leagueoflegends.com";
@@ -193,19 +196,41 @@ impl ValMapImage {
 
 const LOL_GAME_ICON: &str = "https://cmsassets.rgpub.io/sanity/images/dsfx7636/content_organization_live/fe7ae6c859e8c5a66324d6eea597f23bdc1f354a-104x104.png?accountingTag=LoL";
 
-fn game_icon_page(key: &str) -> Option<&'static str> {
+const VAL_GAME_ICON: &str = "https://cmsassets.rgpub.io/sanity/images/dsfx7636/news/cbf4460132cdfeb2a97fad5f9dd25ba0bc058f76-128x128.png?accountingTag=VAL";
+
+fn game_icon(key: &str) -> Option<(&'static str, u32)> {
     match key {
-        "game-icon-val" => Some("https://playvalorant.com/en-us/"),
+        "game-icon-lol" => Some((LOL_GAME_ICON, 104)),
+        "game-icon-val" => Some((VAL_GAME_ICON, 128)),
         _ => None,
     }
 }
 
+fn valid_game_icon(bytes: &[u8], size: u32) -> bool {
+    image_mime(bytes) == Some("image/png")
+        && bytes.get(16..20) == Some(size.to_be_bytes().as_slice())
+        && bytes.get(20..24) == Some(size.to_be_bytes().as_slice())
+}
+
+fn artwork_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format().ok()?.into_dimensions().ok()
+}
+
 // The new provider only sees exact portrait paths checked in with the application.
 fn val_community_agent(key: &str) -> Option<(&'static str, &'static str)> {
-    let uuid = key.strip_prefix("val-splash-")?;
+    val_community_identity(key.strip_prefix("val-splash-")?)
+}
+
+fn val_community_identity(uuid: &str) -> Option<(&'static str, &'static str)> {
     VAL_COMMUNITY.portraits.iter().find_map(|(slug, (id, file))| {
         (uuid == id).then_some((slug.as_str(), file.as_str()))
     })
+}
+
+fn tencent_val_avatar(key: &str) -> Option<String> {
+    let (slug, _) = val_community_identity(key.strip_prefix("val-portrait-")?)?;
+    tencent::val_avatar(slug)
 }
 
 fn val_community_url(key: &str) -> Option<String> {
@@ -223,16 +248,16 @@ fn val_community_url(key: &str) -> Option<String> {
     Some(format!("{VAL_CDRAGON_HOST}/{patch}/{VAL_CDRAGON_PORTRAITS}/{filename}"))
 }
 
-fn prefer_val_community_portrait(
+fn prefer_val_community_portrait<T: AsRef<[u8]>>(
     key: &str,
-    get_png: impl FnOnce(&str) -> Result<Option<Vec<u8>>>,
-    fallback: impl FnOnce() -> Result<Option<Vec<u8>>>,
-) -> Result<Option<Vec<u8>>> {
+    get_png: impl FnOnce(&str) -> Result<Option<T>>,
+    fallback: impl FnOnce() -> Result<Option<T>>,
+) -> Result<Option<T>> {
     let Some(url) = val_community_url(key) else { return fallback() };
     first_available(
         || {
             let Some(bytes) = get_png(&url)? else { return Ok(None) };
-            ensure!(val_portrait_png::valid(&bytes), InvalidPayload("invalid CommunityDragon VAL portrait PNG"));
+            ensure!(val_portrait_png::valid(bytes.as_ref()), InvalidPayload("invalid CommunityDragon VAL portrait PNG"));
             Ok(Some(bytes))
         },
         || match fallback() {
@@ -242,6 +267,14 @@ fn prefer_val_community_portrait(
             outcome => outcome,
         },
     )
+}
+
+pub fn is_accepted(key: &str) -> bool {
+    if let Some(code) = key.strip_prefix("lol-centered-") {
+        return centered_skin_id(key).is_some()
+            || CHAMPION_BASES.values().any(|name| name.eq_ignore_ascii_case(code));
+    }
+    accepted(key)
 }
 
 fn accepted(key: &str) -> bool {
@@ -264,8 +297,8 @@ fn accepted(key: &str) -> bool {
             || val_agent_slug(key).is_some()
             || val_map_slug(key).is_some()
             || val_map_image(key).is_some()
-            || key == "game-icon-lol"
-            || game_icon_page(key).is_some()
+            || game_icon(key).is_some()
+            || tencent_val_avatar(key).is_some()
             || skin_id(key).is_some())
 }
 
@@ -434,7 +467,6 @@ fn write_image(path: &Path, bytes: &[u8], cache_root: &Path) -> Result<()> {
 
 #[derive(Default)]
 struct RetryState {
-    cooldown: Option<(Instant, Reason)>,
     deferred: HashMap<String, (Instant, Reason)>,
 }
 
@@ -519,11 +551,11 @@ fn first_available<T>(
     }
 }
 
-fn with_val_map_source(
+fn with_val_map_source<T>(
     key: &str,
-    community: impl FnOnce(&ValMapImage) -> Result<Option<Vec<u8>>>,
-    previous: impl FnOnce(&str) -> Result<Option<Vec<u8>>>,
-) -> Result<Option<Vec<u8>>> {
+    community: impl FnOnce(&ValMapImage) -> Result<Option<T>>,
+    previous: impl FnOnce(&str) -> Result<Option<T>>,
+) -> Result<Option<T>> {
     let Some(image) = val_map_image(key) else { return previous(key) };
     first_available(
         || community(image),
@@ -584,10 +616,12 @@ fn finish_lookup<T>(value: Option<T>, uncertain: Option<anyhow::Error>) -> Resul
 pub struct ArtworkCache {
     root: PathBuf,
     client: ureq::Agent,
+    images: ureq::Agent,
     lol: Provider,
     val: Provider,
     versions: SharedMetadata<(), String>,
     skins: SharedMetadata<i64, SkinIndex>,
+    tencent_skins: SharedMetadata<i64, tencent::SkinIndex>,
 }
 
 impl ArtworkCache {
@@ -597,26 +631,37 @@ impl ArtworkCache {
             client: ureq::AgentBuilder::new()
                 .redirects(0)
                 .try_proxy_from_env(true)
-                .timeout_connect(Duration::from_secs(5))
-                .timeout_read(Duration::from_secs(10))
-                .timeout(Duration::from_secs(16))
+                .timeout_connect(Duration::from_secs(12))
+                .timeout_read(Duration::from_secs(25))
+                .timeout(Duration::from_secs(45))
                 .build(),
+            images: ureq::AgentBuilder::new().redirects(0).try_proxy_from_env(true)
+                .timeout_connect(Duration::from_secs(8)).timeout_read(IMAGE_IDLE_TIMEOUT)
+                .timeout_write(IMAGE_IDLE_TIMEOUT).max_idle_connections(0).build(),
             lol: Provider::default(),
             val: Provider::default(),
             versions: SharedMetadata::default(),
             skins: SharedMetadata::default(),
+            tencent_skins: SharedMetadata::default(),
         }
     }
 
     fn cache_path(&self, key: &str) -> (PathBuf, PathBuf) {
         let folder = self.root.join(if is_val_key(key) { "val" } else { "lol" });
         // Keep the public key stable, but never reuse the old LoL share banner.
-        let cache_key = if key == "game-icon-lol" { "game-icon-lol-square-v1" } else { key };
+        let cache_key = match key {
+            "game-icon-lol" => "game-icon-lol-square-v1",
+            "game-icon-val" => "game-icon-val-square-v1",
+            _ => key,
+        };
         let file = folder.join(format!("{cache_key}.img"));
         (folder, file)
     }
 
     fn cached_artwork(&self, key: &str, folder: &Path, path: &Path) -> Option<Vec<u8>> {
+        if let Some((_, size)) = game_icon(key) {
+            return read_cached(folder, path).filter(|bytes| valid_game_icon(bytes, size));
+        }
         read_cached(folder, path).or_else(|| {
             // If a newer agent previously used the website fallback for its
             // poster, keep that cached image available without changing the
@@ -638,11 +683,11 @@ impl ArtworkCache {
     }
 
     pub fn get(&self, key: &str, online: bool) -> Option<Vec<u8>> {
-        self.get_reported(key, online, &|_, _| {})
+        self.get_reported(key, online, false, &|_, _, _| {})
     }
 
-    fn get_reported(&self, key: &str, online: bool, report: &dyn Fn(Phase, Option<Reason>)) -> Option<Vec<u8>> {
-        self.get_inner(key, online, |key| self.download_with_val_maps(key, report), report)
+    fn get_reported(&self, key: &str, online: bool, force: bool, report: &Reporter<'_>) -> Option<Vec<u8>> {
+        self.get_checked_inner(key, online, force, |key| self.download_with_val_maps(key, report), report)
     }
 
     #[cfg(test)]
@@ -652,32 +697,46 @@ impl ArtworkCache {
         online: bool,
         fetch: impl FnOnce(&str) -> Result<Option<Vec<u8>>>,
     ) -> Option<Vec<u8>> {
-        self.get_inner(key, online, fetch, &|_, _| {})
+        self.get_inner(key, online, false, fetch, &|_, _, _| {})
     }
 
+    #[cfg(test)]
     fn get_inner(
         &self,
         key: &str,
         online: bool,
+        force: bool,
         fetch: impl FnOnce(&str) -> Result<Option<Vec<u8>>>,
-        report: &dyn Fn(Phase, Option<Reason>),
+        report: &Reporter<'_>,
+    ) -> Option<Vec<u8>> {
+        self.get_checked_inner(key, online, force, |key| fetch(key)?.map(DecodedImage::new).transpose(), report)
+    }
+
+    fn get_checked_inner(
+        &self,
+        key: &str,
+        online: bool,
+        force: bool,
+        fetch: impl FnOnce(&str) -> Result<Option<DecodedImage>>,
+        report: &Reporter<'_>,
     ) -> Option<Vec<u8>> {
         if !accepted(key) {
-            report(Phase::Failed, Some(Reason::Unavailable));
+            report(Phase::Failed, Some(Reason::Unavailable), Details::default());
             return None;
         }
         let (folder, path) = self.cache_path(key);
-        if let Some(bytes) = self.cached_artwork(key, &folder, &path) {
-            report(Phase::Ready, None);
-            return Some(bytes);
+        if !force || !online {
+            if let Some(bytes) = self.cached_artwork(key, &folder, &path) {
+                report(Phase::Ready, None, Details::source(Source::LocalCache));
+                return Some(bytes);
+            }
         }
         if !online {
-            report(Phase::Failed, Some(Reason::OfflineCacheMiss));
+            report(Phase::Failed, Some(Reason::OfflineCacheMiss), Details::default());
             return None;
         }
         let provider = if is_val_key(key) { &self.val } else { &self.lol };
-        let has_val_map_source = val_map_image(key).is_some();
-        {
+        if !force {
             let mut retry = provider.retry.lock().ok()?;
             let now = Instant::now();
             retry.deferred.retain(|_, (until, _)| *until > now);
@@ -687,86 +746,73 @@ impl ArtworkCache {
                 } else {
                     Phase::Retry
                 };
-                report(phase, Some(cause));
-                return None;
-            }
-            // A Riot outage should not block the independent map mirror.
-            if let Some((_, cause)) = retry.cooldown.filter(|(until, _)| !has_val_map_source && now < *until) {
-                report(Phase::Retry, Some(cause));
+                report(phase, Some(cause), Details::default());
                 return None;
             }
         }
         // One flight per artwork key is admitted by the queue. No game-wide lock owns I/O.
         let (delay, reason) = match fetch(key) {
-            Ok(Some(bytes)) if bytes.len() <= MAX_IMAGE && image_mime(&bytes).is_some() => {
+            Ok(Some(image)) => {
+                let bytes = image.into_bytes();
                 if let Ok(_write) = provider.disk.lock() {
                     let _ = write_image(&path, &bytes, &folder);
                 }
                 provider.retry.lock().ok()?.deferred.remove(key);
-                report(Phase::Ready, None);
+                report(Phase::Ready, None, Details::default());
                 return Some(bytes);
             }
             Ok(None) => (MISSING, Reason::NotFound),
-            // A bad response body is not evidence that the game CDN is offline.
-            Ok(Some(_)) => (RETRY, Reason::InvalidImage),
-            Err(error) if invalid_payload(&error) => (RETRY, failure_reason(&error, Reason::InvalidImage)),
-            Err(error) if val_community_agent(key).is_some() => {
-                // The two-source portrait route carries its actual failure,
-                // without throttling unrelated VAL keys or the Riot-only route.
-                let reason = failure_reason(&error, Reason::Unavailable);
-                (if reason == Reason::Forbidden { MISSING } else { RETRY }, reason)
-            }
             Err(error) => {
-                let reason = failure_reason(&error, Reason::Unavailable);
-                if reason == Reason::Forbidden {
-                    // 403 used to be handled like a missing public image. Keep
-                    // it scoped to this key even when a later fallback is 404.
-                    provider.retry.lock().ok()?.deferred.insert(key.to_owned(), (Instant::now() + MISSING, reason));
-                    report(Phase::Failed, Some(reason));
-                    return None;
-                }
-                if has_val_map_source
-                    || matches!(reason, Reason::Metadata | Reason::SkinMetadata | Reason::VersionMetadata)
-                {
-                    // A map-specific endpoint or malformed metadata must not
-                    // make unrelated assets look temporarily unavailable.
-                    provider.retry.lock().ok()?.deferred.insert(key.to_owned(), (Instant::now() + RETRY, reason));
-                    report(Phase::Failed, Some(reason));
-                    return None;
-                }
-                provider.retry.lock().ok()?.cooldown = Some((Instant::now() + RETRY, reason));
-                report(Phase::Failed, Some(reason));
-                return None;
+                let reason = failure_reason(&error, if invalid_payload(&error) { Reason::InvalidImage } else { Reason::Unavailable });
+                (if matches!(reason, Reason::Forbidden | Reason::NotFound) { MISSING } else { RETRY }, reason)
             }
         };
         provider.retry.lock().ok()?.deferred.insert(key.to_owned(), (Instant::now() + delay, reason));
-        report(Phase::Failed, Some(reason));
+        report(Phase::Failed, Some(reason), Details::default());
         None
     }
 
-    fn download(&self, key: &str, report: &dyn Fn(Phase, Option<Reason>)) -> Result<Option<Vec<u8>>> {
-        prefer_val_community_portrait(
-            key,
-            |url| {
-                report(Phase::Download, None);
-                // Keep an optional extra provider from holding the existing
-                // Riot fallback up when CommunityDragon is unavailable.
-                match self.client.get(url).timeout(Duration::from_secs(5)).call() {
-                    Ok(response) if response.status() == 200 => capped(response.into_reader(), MAX_IMAGE).map(Some),
-                    Err(ureq::Error::Status(404 | 410, _)) => Ok(None),
-                    Err(error) => Err(error.into()),
-                    Ok(_) => Err(InvalidPayload("unexpected CommunityDragon VAL portrait response").into()),
-                }
-            },
-            || self.download_existing(key, report),
-        )
+    fn download(&self, key: &str, report: &Reporter<'_>) -> Result<Option<DecodedImage>> {
+        if let Some(hero) = key.strip_prefix("lol-portrait-") {
+            return first_available(|| self.download_tencent_avatar_lol(hero, report),
+                || self.download_existing(key, report));
+        }
+        if let Some(url) = tencent_val_avatar(key) {
+            return first_available(|| self.fetch_tencent_avatar(&url, report),
+                || if VAL.assets.contains_key(key) { self.download_existing(key, report) } else { Ok(None) });
+        }
+        let previous = || prefer_val_community_portrait(key, |url| self.fetch_image_checked(url, report, |_, bytes| {
+            ensure!(val_portrait_png::valid(bytes), InvalidPayload("invalid CommunityDragon VAL portrait PNG"));
+            Ok(())
+        }), || self.download_existing(key, report));
+        let Some(url) = val_community_agent(key).and_then(|(slug, _)| tencent::val_poster(slug)) else {
+            return previous();
+        };
+        first_available(|| self.fetch_image_reported(&url, report), previous)
     }
 
-    fn download_existing(&self, key: &str, report: &dyn Fn(Phase, Option<Reason>)) -> Result<Option<Vec<u8>>> {
-        let fetch_image = |url: &str| {
-            report(Phase::Download, None);
-            self.fetch_image(url)
+    fn fetch_tencent_avatar(&self, url: &str, report: &Reporter<'_>) -> Result<Option<DecodedImage>> {
+        self.fetch_image_checked(url, report, |_, bytes| {
+            ensure!(artwork_dimensions(bytes).is_some_and(|(w,h)| w == h && (16..=2048).contains(&w)),
+                InvalidPayload("invalid Tencent square avatar"));
+            Ok(())
+        })
+    }
+
+    fn download_tencent_avatar_lol(&self, hero: &str, report: &Reporter<'_>) -> Result<Option<DecodedImage>> {
+        let Some(champion) = CHAMPION_BASES.iter().find(|(_, name)| name.eq_ignore_ascii_case(hero)).map(|(&id, _)| id) else {
+            return Ok(None);
         };
+        let index = self.tencent_skin_index(champion, report)?;
+        let Some(url) = index.avatar() else {
+            report(Phase::Metadata, Some(Reason::SkinMetadata), Details::source(Source::Tencent));
+            return Err(Fault(Reason::SkinMetadata).into());
+        };
+        self.fetch_tencent_avatar(url, report)
+    }
+
+    fn download_existing(&self, key: &str, report: &Reporter<'_>) -> Result<Option<DecodedImage>> {
+        let fetch_image = |url: &str| self.fetch_image_reported(url, report);
         if let Some(entry) = VAL.assets.get(key) {
             let (start, packed, _, _, _) = *entry;
             ensure!((1..=MAX_IMAGE).contains(&packed), "catalog compressed size");
@@ -774,60 +820,37 @@ impl ArtworkCache {
                 .checked_add(packed as u64 - 1)
                 .context("invalid catalog offset")?;
             ensure!(end < VAL.size, "catalog range outside file");
-            report(Phase::Download, None);
-            let part = self
-                .client
-                .get(VAL_CATALOG)
-                .set("Range", &format!("bytes={start}-{end}"))
-                .set("Accept-Encoding", "identity")
-                .call()?;
-            let expected = format!("bytes {start}-{end}/{}", VAL.size);
-            ensure!(
-                part.status() == 206
-                    && part.header("Content-Range") == Some(expected.as_str())
-                    && part
-                        .header("Content-Encoding")
-                        .is_none_or(|v| v.eq_ignore_ascii_case("identity")),
-                InvalidPayload("Riot CDN did not return the exact catalog slice")
-            );
-            let data = capped(part.into_reader(), packed)?;
-            return Ok(Some(decode_entry(entry, &data)
-                .context(InvalidPayload("invalid Riot catalog artwork"))?));
+            let source = Source::Riot;
+            report(Phase::Download, None, Details::source(source));
+            let result = (|| {
+                let part = self.images.get(VAL_CATALOG)
+                    .set("Range", &format!("bytes={start}-{end}"))
+                    .set("Accept-Encoding", "identity").call()?;
+                let expected = format!("bytes {start}-{end}/{}", VAL.size);
+                ensure!(part.status() == 206 && part.header("Content-Range") == Some(expected.as_str())
+                    && part.header("Content-Encoding").is_none_or(|v| v.eq_ignore_ascii_case("identity")),
+                    InvalidPayload("Riot CDN did not return the exact catalog slice"));
+                let data = read_image_response(part, packed, source, report)?;
+                let bytes = decode_entry(entry, &data).context(InvalidPayload("invalid Riot catalog artwork"))?;
+                Ok(Some(DecodedImage::new(bytes)?))
+            })();
+            report_source_result(&result, source, report);
+            return result;
         }
 
         // The public catalog is updated manually and can lag new agents. Use
         // the official agent page as a bounded fallback so a clean release
         // still shows newer agents (for example Miks, Waylay, and Veto).
-        if key == "game-icon-lol" {
-            return fetch_image(LOL_GAME_ICON);
-        }
-        if let Some(page) = game_icon_page(key) {
-            report(Phase::Metadata, None);
-            let mut response = self.client.get(page).call()?;
-            if matches!(response.status(), 301 | 302 | 307 | 308) {
-                let location = response
-                    .header("Location")
-                    .context("official game page redirect missing location")?;
-                let official_host = if page.contains("leagueoflegends.com") {
-                    "https://www.leagueoflegends.com/"
-                } else {
-                    "https://playvalorant.com/"
-                };
-                ensure!(
-                    location.starts_with(official_host),
-                    "official game page redirected off host"
-                );
-                response = self.client.get(location).call()?;
-            }
-            ensure!(response.status() == 200, "official game page");
-            let html = String::from_utf8(capped(response.into_reader(), 8_000_000)?)?;
-            let image = official_val_page_image(&html).ok_or(Fault(Reason::Metadata))?;
-            return fetch_image(&image);
+        if let Some((url, size)) = game_icon(key) {
+            return self.fetch_image_checked(url, report, |_, bytes| {
+                ensure!(valid_game_icon(bytes, size), InvalidPayload("invalid Riot game icon PNG"));
+                Ok(())
+            });
         }
         if let Some(slug) =
             val_agent_slug(key).or_else(|| val_community_agent(key).map(|(slug, _)| slug))
         {
-            report(Phase::Metadata, None);
+            report(Phase::Metadata, None, Details::source(Source::Riot));
             let page = format!("https://playvalorant.com/en-us/agents/{slug}/");
             let mut response = self.client.get(&page).call()?;
             if matches!(response.status(), 301 | 302 | 307 | 308) {
@@ -846,7 +869,7 @@ impl ArtworkCache {
             return fetch_image(&image);
         }
         if let Some(slug) = val_map_slug(key) {
-            report(Phase::Metadata, None);
+            report(Phase::Metadata, None, Details::source(Source::Riot));
             let page = format!("https://playvalorant.com/en-us/maps/{slug}/");
             let mut response = self.client.get(&page).call()?;
             if matches!(response.status(), 301 | 302 | 307 | 308) {
@@ -875,38 +898,15 @@ impl ArtworkCache {
         let mut uncertain = None;
         let url = if let Some(mode) = badge {
             format!("https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/content/src/leagueclient/gamemodeassets/{mode}/img/game-select-icon-active.png")
-        } else if let Some(code) = key.strip_prefix("lol-centered-") {
-            let (champion, champion_id, skin_id) = if let Some(id) = code.strip_prefix("skin-") {
-                let skin_id = id.parse::<i64>().context("invalid centered skin id")?;
-                let champion_id = skin_id / 1000;
-                let champion = CHAMPION_BASES.get(&champion_id)
-                    .context("unknown centered skin champion")?;
-                (champion.as_str(), champion_id, skin_id)
-            } else {
-                let champion_id = CHAMPION_BASES.iter().find(|(_, name)| name.eq_ignore_ascii_case(code))
-                    .map(|(id, _)| *id).context("unknown centered champion")?;
-                (code, champion_id, champion_id * 1000)
-            };
-            report(Phase::Metadata, None);
-            let index = best_effort(self.skin_index(champion_id), &mut uncertain);
-            let parent = index.as_deref().and_then(|entry| entry.bases.get(&skin_id)).copied().unwrap_or(skin_id);
-            let skin_number = parent - champion_id * 1000;
-            let parent_path = index.as_deref().and_then(|entry| entry.splash(parent)).and_then(cdragon_raw_path);
-            let folder = if skin_number == 0 { "base".to_owned() } else { format!("skin{skin_number}") };
-            let file = format!("{champion}_splash_centered_{skin_number}.jpg");
-            let path = parent_path.unwrap_or_else(|| format!("/plugins/rcp-be-lol-game-data/global/default/assets/characters/{champion}/skins/{folder}/images/{file}"));
-            let image = first_available(
-                || fetch_image(&format!("{CDRAGON_PBE}{path}")),
-                || fetch_image(&format!("{CDRAGON}{path}")),
-            )?;
-            return finish_lookup(image, uncertain);
+        } else if key.starts_with("lol-centered-") {
+            return self.download_centered_lol(key, report);
         } else if let Some(hero) = key.strip_prefix("lol-splash-") {
             if let Some((champion, _)) = CHAMPION_BASES
                 .iter()
                 .find(|(_, code)| code.eq_ignore_ascii_case(hero))
             {
                 let base = champion * 1000;
-                report(Phase::Metadata, None);
+                report(Phase::Metadata, None, Details::default());
                 let index = best_effort(self.skin_index(base), &mut uncertain);
                 if let Some(url) = index.as_deref().and_then(|entry| entry.splash(base)) {
                     if let Some(bytes) = continue_after_forbidden(fetch_image(url), &mut uncertain)? {
@@ -920,7 +920,7 @@ impl ArtworkCache {
             let code = CHAMPION_BASES
                 .get(&champion)
                 .context("unknown LoL skin champion")?;
-            report(Phase::Metadata, None);
+            report(Phase::Metadata, None, Details::default());
             let index = best_effort(self.skin_index(champion), &mut uncertain);
             if let Some(url) = index.as_deref().and_then(|entry| entry.splash(skin_id)) {
                 if let Some(bytes) = continue_after_forbidden(fetch_image(url), &mut uncertain)? {
@@ -944,7 +944,7 @@ impl ArtworkCache {
             }
             format!("{DDRAGON}/cdn/img/champion/splash/{code}_{number}.jpg")
         } else {
-            report(Phase::Metadata, None);
+            report(Phase::Metadata, None, Details::source(Source::DataDragon));
             let version = self.versions.load((), || {
                 let list = self.client.get(&format!("{DDRAGON}/api/versions.json")).call()?;
                 ensure!(list.status() == 200, "Data Dragon versions response");
@@ -961,24 +961,26 @@ impl ArtworkCache {
         finish_lookup(fetch_image(&url)?, uncertain)
     }
 
-    fn download_with_val_maps(&self, key: &str, report: &dyn Fn(Phase, Option<Reason>)) -> Result<Option<Vec<u8>>> {
-        with_val_map_source(
+    fn download_with_val_maps(&self, key: &str, report: &Reporter<'_>) -> Result<Option<DecodedImage>> {
+        let previous = || with_val_map_source(
             key,
             |image| {
-                report(Phase::Download, None);
                 let url = image.url().context(InvalidPayload("invalid VALORANT map asset path"))?;
-                let Some(response) = self.public_response(&url)? else { return Ok(None) };
-                ensure!(
-                    response.header("Content-Type").and_then(|v| v.split(';').next())
+                self.fetch_image_checked(&url, report, |content_type, bytes| {
+                    ensure!(content_type.and_then(|v| v.split(';').next())
                         .is_some_and(|v| v.trim().eq_ignore_ascii_case("image/png")),
-                    InvalidPayload("wrong VALORANT map image content type")
-                );
-                let bytes = capped(response.into_reader(), MAX_IMAGE)?;
-                ensure!(image.valid_png(&bytes), InvalidPayload("invalid VALORANT map PNG"));
-                Ok(Some(bytes))
+                        InvalidPayload("wrong VALORANT map image content type"));
+                    ensure!(image.valid_png(bytes), InvalidPayload("invalid VALORANT map PNG"));
+                    Ok(())
+                })
             },
             |key| self.download(key, report),
-        )
+        );
+        let Some(url) = VAL_MAP_ART.maps.get(key)
+            .and_then(|map| tencent::val_map(&map.asset, map.legacy_key.as_deref())) else {
+            return previous();
+        };
+        first_available(|| self.fetch_image_reported(&url, report), previous)
     }
 
     fn public_response(&self, url: &str) -> Result<Option<ureq::Response>> {
@@ -990,10 +992,102 @@ impl ArtworkCache {
         }
     }
 
-    fn fetch_image(&self, url: &str) -> Result<Option<Vec<u8>>> {
-        self.public_response(url)?
-            .map(|response| capped(response.into_reader(), MAX_IMAGE))
-            .transpose()
+    fn fetch_image_reported(&self, url: &str, report: &Reporter<'_>) -> Result<Option<DecodedImage>> {
+        self.fetch_image_checked(url, report, |_, _| Ok(()))
+    }
+
+    fn fetch_image_checked(&self, url: &str, report: &Reporter<'_>,
+        validate: impl FnOnce(Option<&str>, &[u8]) -> Result<()>,
+    ) -> Result<Option<DecodedImage>> {
+        let source = artwork_source(url);
+        report(Phase::Download, None, Details::source(source));
+        let result = (|| {
+            let response = match self.images.get(url).set("Accept-Encoding", "identity").call() {
+                Ok(response) if response.status() == 200 => response,
+                Err(ureq::Error::Status(404 | 410, _)) => return Ok(None),
+                Err(error) => return Err(error.into()),
+                Ok(_) => return Err(Fault(Reason::Upstream).into()),
+            };
+            let content_type = response.header("Content-Type").map(str::to_owned);
+            let bytes = read_image_response(response, MAX_IMAGE, source, report)?;
+            validate(content_type.as_deref(), &bytes)?;
+            Ok(Some(DecodedImage::new(bytes)?))
+        })();
+        report_source_result(&result, source, report);
+        result
+    }
+
+    fn tencent_skin_index(&self, champion: i64, report: &Reporter<'_>)
+        -> Result<Arc<tencent::SkinIndex>> {
+        let details = Details::source(Source::Tencent);
+        report(Phase::Metadata, None, details);
+        let result = self.tencent_skins.load(champion, || {
+            let response = self.public_response(&tencent::metadata_url(champion))?
+                .ok_or(Fault(Reason::SkinMetadata))?;
+            Ok(Some(tencent::SkinIndex::parse(&capped(response.into_reader(), 1_000_000)?, champion)?))
+        }).map_err(|error| metadata_fault(error, Reason::SkinMetadata))
+            .and_then(|index| index.ok_or_else(|| Fault(Reason::SkinMetadata).into()));
+        if let Err(error) = &result {
+            report(Phase::Metadata, Some(failure_reason(error, Reason::SkinMetadata)), details);
+        }
+        result
+    }
+
+    fn download_centered_lol(&self, key: &str, report: &Reporter<'_>) -> Result<Option<DecodedImage>> {
+        let (champion_id, requested) = if let Some(id) = centered_skin_id(key) {
+            (id / 1000, Some(id))
+        } else {
+            let code = key.strip_prefix("lol-centered-").context("invalid centered artwork key")?;
+            let id = CHAMPION_BASES.iter().find(|(_, name)| name.eq_ignore_ascii_case(code))
+                .map(|(&id, _)| id).context("unknown centered champion")?;
+            (id, None)
+        };
+        let champion = CHAMPION_BASES.get(&champion_id).context("unknown centered champion")?.to_ascii_lowercase();
+        let mut uncertain = None;
+        let tencent = best_effort(self.tencent_skin_index(champion_id, report).map(Some), &mut uncertain);
+        let target = tencent.as_deref().and_then(|index| index.target(requested));
+        if let Some((_, Some(url))) = target {
+            let image = self.fetch_image_checked(url, report, |_, bytes| {
+                ensure!(artwork_dimensions(bytes).is_some_and(|(w,h)| w > h),
+                    InvalidPayload("invalid Tencent centered splash"));
+                Ok(())
+            });
+            if let Some(image) = best_effort(image, &mut uncertain) { return Ok(Some(image)); }
+        } else if tencent.is_some() {
+            report(Phase::Metadata, Some(Reason::SkinMetadata), Details::source(Source::Tencent));
+        }
+        let details = Details::source(Source::CommunityDragon);
+        report(Phase::Metadata, None, details);
+        let community = self.skin_index(champion_id);
+        if let Err(error) = &community {
+            report(Phase::Metadata, Some(failure_reason(error, Reason::SkinMetadata)), details);
+        }
+        let index = best_effort(community, &mut uncertain);
+        let parent = target.map(|(id, _)| id)
+            .or_else(|| requested.and_then(|id| index.as_deref()?.bases.get(&id).copied()))
+            .or_else(|| requested.is_none().then_some(champion_id * 1000));
+        let Some(parent) = parent.filter(|id| id / 1000 == champion_id) else {
+            report(Phase::Metadata, Some(Reason::SkinMetadata), details);
+            return finish_lookup(None, uncertain.or_else(|| Some(Fault(Reason::SkinMetadata).into())));
+        };
+        let number = parent - champion_id * 1000;
+        let folder = if number == 0 { "base".to_owned() } else { format!("skin{number}") };
+        let directory = format!("/plugins/rcp-be-lol-game-data/global/default/assets/characters/{champion}/skins/{folder}/images/");
+        let stem = format!("{champion}_splash_centered_{number}");
+        let indexed_path = index.as_deref().and_then(|index| index.paths.get(&parent))
+            .and_then(|url| cdragon_raw_path(url)).filter(|path| {
+                path.strip_prefix(&directory).and_then(|filename| filename.strip_prefix(&stem)).is_some_and(|tail| {
+                    tail.starts_with('.') && tail.ends_with(".jpg") &&
+                        tail.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_'))
+                })
+            });
+        let path = indexed_path.unwrap_or_else(|| format!("{directory}{stem}.jpg"));
+        let image = first_available(
+            || self.fetch_image_reported(&format!("{CDRAGON_PBE}{path}"), report),
+            || self.fetch_image_reported(&format!("{CDRAGON}{path}"), report),
+        );
+        let result = best_effort(image, &mut uncertain);
+        finish_lookup(result, uncertain)
     }
 
     fn skin_index(&self, champion: i64) -> Result<Option<Arc<SkinIndex>>> {
@@ -1035,6 +1129,90 @@ impl ArtworkCache {
     }
 }
 
+mod decoded_image {
+    use super::*;
+    use image::{ImageFormat, ImageReader, Limits};
+
+    pub(super) struct DecodedImage(Vec<u8>);
+    impl DecodedImage {
+        pub(super) fn new(bytes: Vec<u8>) -> Result<Self> {
+            ensure!(bytes.len() <= MAX_IMAGE, Fault(Reason::TooLarge));
+            let format = match image_mime(&bytes) {
+                Some("image/jpeg") => ImageFormat::Jpeg,
+                Some("image/png") => ImageFormat::Png,
+                Some("image/webp") => ImageFormat::WebP,
+                _ => return Err(InvalidPayload("unsupported artwork format").into()),
+            };
+            let reader = || ImageReader::with_format(std::io::Cursor::new(&bytes), format);
+            let (width, height) = reader().into_dimensions().context(InvalidPayload("invalid image dimensions"))?;
+            ensure!((1..=8192).contains(&width) && (1..=8192).contains(&height)
+                && u64::from(width) * u64::from(height) <= 16_777_216, Fault(Reason::TooLarge));
+            let mut reader = reader();
+            let mut limits = Limits::default();
+            limits.max_image_width = Some(8192);
+            limits.max_image_height = Some(8192);
+            limits.max_alloc = Some(128 * 1024 * 1024);
+            reader.limits(limits);
+            reader.decode().context(InvalidPayload("image decoding failed"))?;
+            Ok(Self(bytes))
+        }
+        pub(super) fn into_bytes(self) -> Vec<u8> { self.0 }
+    }
+    impl AsRef<[u8]> for DecodedImage { fn as_ref(&self) -> &[u8] { &self.0 } }
+}
+use decoded_image::DecodedImage;
+
+fn artwork_source(url: &str) -> Source {
+    let host = url.strip_prefix("https://").and_then(|rest| rest.split('/').next()).unwrap_or_default();
+    match host {
+        "game.gtimg.cn" | "game.gtimg.com" | "val.qq.com" | "api.val.qq.com" => Source::Tencent,
+        "raw.communitydragon.org" | "cdn.communitydragon.org" | "explore.communitydragon.org" => Source::CommunityDragon,
+        "ddragon.leagueoflegends.com" => Source::DataDragon,
+        _ => Source::Riot,
+    }
+}
+
+fn report_source_result<T>(result: &Result<Option<T>>, source: Source, report: &Reporter<'_>) {
+    let reason = match result {
+        Ok(Some(_)) => return,
+        Ok(None) => Reason::NotFound,
+        Err(error) => failure_reason(error, if invalid_payload(error) { Reason::InvalidImage } else { Reason::Unavailable }),
+    };
+    report(Phase::Download, Some(reason), Details::source(source));
+}
+
+fn read_image_response(response: ureq::Response, limit: usize, source: Source, report: &Reporter<'_>) -> Result<Vec<u8>> {
+    let total = (response.header("Transfer-Encoding").is_none()
+        && response.header("Content-Encoding").is_none_or(|v| v.eq_ignore_ascii_case("identity")))
+        .then(|| response.header("Content-Length").and_then(|v| v.parse::<u64>().ok())).flatten();
+    let mut input = response.into_reader();
+    ensure!(total.is_none_or(|bytes| bytes <= limit as u64), Fault(Reason::TooLarge));
+    let mut bytes = Vec::with_capacity(total.unwrap_or(0) as usize);
+    let mut buf = [0; 32 * 1024];
+    let started = Instant::now();
+    let mut last = started;
+    let progress = |received| report(Phase::Download, None, Details {
+        source: Some(source), downloaded_bytes: Some(received), total_bytes: total, ..Details::default()
+    });
+    progress(0);
+    loop {
+        let found = input.read(&mut buf)?;
+        ensure!(started.elapsed() < IMAGE_TIMEOUT, Fault(Reason::Timeout));
+        if found == 0 { break; }
+        ensure!(bytes.len() + found <= limit, Fault(Reason::TooLarge));
+        bytes.extend_from_slice(&buf[..found]);
+        if last.elapsed() >= Duration::from_millis(100) {
+            progress(bytes.len() as u64);
+            last = Instant::now();
+        }
+    }
+    if total.is_some_and(|size| size != bytes.len() as u64) {
+        return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
+    }
+    progress(bytes.len() as u64);
+    Ok(bytes)
+}
+
 fn version(value: &str) -> bool {
     value.len() <= 18
         && value.split('.').count() == 3
@@ -1069,7 +1247,7 @@ fn decode_entry(entry: &(u64, usize, usize, u16, String), data: &[u8]) -> Result
 mod tests {
     use super::*;
 
-    const JPEG: &[u8] = b"\xff\xd8\xffdummy\xff\xd9";
+    const JPEG: &[u8] = include_bytes!("artwork/fixtures/test-2px.jpeg.fixture");
     const JETT: &str = "val-portrait-ADD6443A-41BD-E414-F6AD-E58D267F4E95";
 
     const ABYSS: &str = "val-map-224B0A95-48B9-F703-1BD8-67ACA101A61F";
@@ -1127,7 +1305,7 @@ mod tests {
         for key in [JETT, "game-icon-val", "lol-map-11", "val-map-page-future"] {
             with_val_map_source(key, |_| panic!("changed a non-map source"), |original| {
                 assert_eq!(original, key);
-                Ok(None)
+                Ok(None::<Vec<u8>>)
             }).unwrap();
         }
     }
@@ -1155,12 +1333,12 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let cache = ArtworkCache::new(home.path());
         let state = std::cell::Cell::new(None);
-        let report = |phase, reason| state.set(Some((phase, reason)));
-        assert!(cache.get_inner(ABYSS, true, |key| {
+        let report = |phase, reason, _| state.set(Some((phase, reason)));
+        assert!(cache.get_inner(ABYSS, true, false, |key| {
             with_val_map_source(key, |_| Err(Fault(Reason::Timeout).into()), |_| Err(Fault(Reason::NotFound).into()))
         }, &report).is_none());
         assert_eq!(state.get(), Some((Phase::Failed, Some(Reason::Timeout))));
-        assert!(cache.get_inner(ABYSS, true, |_| panic!("retried same map immediately"), &report).is_none());
+        assert!(cache.get_inner(ABYSS, true, false, |_| panic!("retried same map immediately"), &report).is_none());
         assert_eq!(state.get(), Some((Phase::Retry, Some(Reason::Timeout))));
         for other in [SUMMIT, JETT] {
             assert_eq!(cache.get_with(other, true, |_| Ok(Some(JPEG.to_vec()))).as_deref(), Some(JPEG));
@@ -1169,7 +1347,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let cache = ArtworkCache::new(home.path());
         assert!(cache.get_with(JETT, true, |_| Err(Fault(Reason::Network).into())).is_none());
-        assert!(cache.get_with("game-icon-val", true, |_| panic!("old Riot cooldown not retained")).is_none());
+        assert_eq!(cache.get_with("game-icon-val", true, |_| Ok(Some(JPEG.to_vec()))).as_deref(), Some(JPEG));
         assert_eq!(cache.get_with(SUMMIT, true, |_| Ok(Some(JPEG.to_vec()))).as_deref(), Some(JPEG));
     }
 
@@ -1192,6 +1370,30 @@ mod tests {
     }
 
     #[test]
+    fn riot_icons_use_scoped_correctly_sized_cache_only() {
+        for (key, size) in [("game-icon-lol", 104), ("game-icon-val", 128)] {
+            assert_eq!(game_icon(key).map(|(url, size)| (artwork_source(url), size)), Some((Source::Riot, size)));
+            let temp = tempfile::tempdir().unwrap();
+            let cache = ArtworkCache::new(temp.path());
+            let (folder, path) = cache.cache_path(key);
+            fs::create_dir_all(&folder).unwrap();
+            let stale = folder.join(format!("{key}.img"));
+            fs::write(&stale, JPEG).unwrap();
+            assert!(cache.cached(key).is_none());
+            fs::write(&path, JPEG).unwrap();
+            assert!(cache.cached(key).is_none());
+            let mut png = std::io::Cursor::new(Vec::new());
+            image::DynamicImage::new_rgba8(size, size).write_to(&mut png, image::ImageFormat::Png).unwrap();
+            let png = png.into_inner();
+            assert!(valid_game_icon(&png, size));
+            assert!(!valid_game_icon(&png, size + 1));
+            fs::write(&path, &png).unwrap();
+            assert_eq!(cache.cached(key).as_deref(), Some(png.as_slice()));
+            assert_eq!(fs::read(&stale).unwrap(), JPEG);
+        }
+    }
+
+    #[test]
     fn lol_game_icon_does_not_reuse_old_share_banner() {
         let home = tempfile::tempdir().unwrap();
         let cache = ArtworkCache::new(home.path());
@@ -1203,7 +1405,7 @@ mod tests {
         assert!(cache.get_with("game-icon-lol", true, |_| Ok(Some(JPEG.to_vec()))).is_some());
         assert!(folder.join("game-icon-lol-square-v1.img").exists());
         assert_eq!(fs::read(stale).unwrap(), JPEG);
-        assert!(game_icon_page("game-icon-lol").is_none());
+        assert_eq!(game_icon("game-icon-lol"), Some((LOL_GAME_ICON, 104)));
     }
 
     const JETT_SPLASH: &str = "val-splash-ADD6443A-41BD-E414-F6AD-E58D267F4E95";
@@ -1280,9 +1482,9 @@ mod tests {
         let truncated = rgba_png_fixture()[..26].to_vec();
         assert_eq!(image_mime(&truncated), Some("image/png"));
         let state = std::cell::Cell::new(None);
-        let report = |phase, reason| state.set(Some((phase, reason)));
+        let report = |phase, reason, _| state.set(Some((phase, reason)));
         assert!(
-            cache.get_inner(HUSH_SPLASH, true, |key| {
+            cache.get_inner(HUSH_SPLASH, true, false, |key| {
                 prefer_val_community_portrait(key, |_| Ok(Some(truncated.clone())), || Ok(None))
             }, &report).is_none()
         );
@@ -1301,13 +1503,13 @@ mod tests {
             let home = tempfile::tempdir().unwrap();
             let cache = ArtworkCache::new(home.path());
             let state = std::cell::Cell::new(None);
-            let report = |phase, reason| state.set(Some((phase, reason)));
-            assert!(cache.get_inner(HUSH_SPLASH, true, |key| {
+            let report = |phase, reason, _| state.set(Some((phase, reason)));
+            assert!(cache.get_inner(HUSH_SPLASH, true, false, |key| {
                 prefer_val_community_portrait(key, |_| Err(Fault(primary).into()),
                     || Err(Fault(Reason::NotFound).into()))
             }, &report).is_none());
             assert_eq!(state.get(), Some((Phase::Failed, Some(primary))));
-            assert!(cache.get_inner(HUSH_SPLASH, true, |_| panic!("retried failed portrait immediately"),
+            assert!(cache.get_inner(HUSH_SPLASH, true, false, |_| panic!("retried failed portrait immediately"),
                 &report).is_none());
             assert_eq!(state.get(), Some((Phase::Retry, Some(primary))));
             assert!(!cache.cache_path(HUSH_SPLASH).1.exists());
@@ -1322,8 +1524,8 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let cache = ArtworkCache::new(home.path());
         let state = std::cell::Cell::new(None);
-        let report = |phase, reason| state.set(Some((phase, reason)));
-        assert!(cache.get_inner(HUSH_SPLASH, true, |key|
+        let report = |phase, reason, _| state.set(Some((phase, reason)));
+        assert!(cache.get_inner(HUSH_SPLASH, true, false, |key|
             prefer_val_community_portrait(key, |_| Ok(None), || Err(Fault(Reason::NotFound).into())),
             &report).is_none());
         assert_eq!(state.get(), Some((Phase::Failed, Some(Reason::NotFound))));
@@ -1421,11 +1623,11 @@ mod tests {
         );
         assert!(icon_home
             .path()
-            .join("artwork-cache/val/game-icon-val.img")
+            .join("artwork-cache/val/game-icon-val-square-v1.img")
             .exists());
         assert!(!icon_home
             .path()
-            .join("artwork-cache/lol/game-icon-val.img")
+            .join("artwork-cache/lol/game-icon-val-square-v1.img")
             .exists());
     }
 
@@ -1450,6 +1652,67 @@ mod tests {
     }
 
     #[test]
+    fn streamed_byte_totals_and_socket_stalls_are_real() {
+        for (body, expected, stall) in [
+            ("Content-Length: 3\r\n\r\nabc", Some(3), false),
+            ("Connection: close\r\n\r\nabc", None, false),
+            ("Content-Length: 5\r\n\r\nabc", Some(5), true),
+        ] {
+            let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let addr = listener.local_addr().unwrap();
+            let (stop, wait) = std::sync::mpsc::channel();
+            let server = std::thread::spawn(move || {
+                let (mut peer, _) = listener.accept().unwrap();
+                peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+                let mut reader = std::io::BufReader::new(&mut peer);
+                loop {
+                    let mut line = String::new();
+                    assert_ne!(std::io::BufRead::read_line(&mut reader, &mut line).unwrap(), 0);
+                    if line == "\r\n" { break; }
+                }
+                write!(peer, "HTTP/1.1 200 OK\r\n{body}").unwrap();
+                if stall { wait.recv_timeout(Duration::from_secs(3)).unwrap(); }
+            });
+            let agent = ureq::AgentBuilder::new().try_proxy_from_env(false)
+                .timeout_read(Duration::from_millis(200)).max_idle_connections(0).build();
+            let response = agent.get(&format!("http://{addr}/test")).call().unwrap();
+            let progress = std::cell::RefCell::new(Vec::new());
+            let result = read_image_response(response, MAX_IMAGE, Source::Tencent, &|_, _, details| {
+                progress.borrow_mut().push(details);
+            });
+            if stall {
+                stop.send(()).unwrap();
+                assert_eq!(failure_reason(&result.unwrap_err(), Reason::Unavailable), Reason::Timeout);
+            } else {
+                assert_eq!(result.unwrap(), b"abc");
+                assert_eq!(progress.borrow().last().unwrap().downloaded_bytes, Some(3));
+            }
+            assert_eq!(progress.borrow().first().unwrap().total_bytes, expected);
+            server.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn invalid_image_cannot_replace_existing_file_and_same_key_can_fall_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = ArtworkCache::new(dir.path());
+        let key = "lol-centered-Yone";
+        let bad = b"\xff\xd8\xff42\xff\xd9";
+        let preferred = std::env::var_os("MOMENT_TEST_ART_SAMPLE")
+            .map(|path| std::fs::read(path).unwrap()).unwrap_or_else(|| JPEG.to_vec());
+        let report = |_, _, _| {};
+        assert!(cache.get_inner(key, true, false, |_| Ok(Some(bad.to_vec())), &report).is_none());
+        assert!(!cache.cache_path(key).1.exists());
+        assert_eq!(cache.get_checked_inner(key, true, true, |_| first_available(
+            || DecodedImage::new(bad.to_vec()).map(Some),
+            || DecodedImage::new(preferred.clone()).map(Some),
+        ), &report), Some(preferred.clone()));
+        assert!(cache.get_inner(key, true, true, |_| Ok(Some(bad.to_vec())), &report).is_none());
+        drop(cache);
+        assert_eq!(ArtworkCache::new(dir.path()).get(key, false), Some(preferred));
+    }
+
+    #[test]
     fn misses_are_deduplicated_and_network_errors_back_off() {
         let home = tempfile::tempdir().unwrap();
         let cache = ArtworkCache::new(home.path());
@@ -1461,11 +1724,7 @@ mod tests {
         assert!(cache
             .get_with("lol-splash-Syndra", true, |_| anyhow::bail!("offline"))
             .is_none());
-        assert!(cache
-            .get_with("lol-portrait-Annie", true, |_| panic!(
-                "provider not in cooldown"
-            ))
-            .is_none());
+        assert_eq!(cache.get_with("lol-portrait-Annie", true, |_| Ok(Some(JPEG.to_vec()))).as_deref(), Some(JPEG));
     }
 
     #[test]
@@ -1475,8 +1734,8 @@ mod tests {
             let cache = ArtworkCache::new(home.path());
             let bad_key = "lol-portrait-Syndra";
             let state = std::cell::Cell::new(None);
-            let report = |phase, reason| state.set(Some((phase, reason)));
-            assert!(cache.get_inner(bad_key, true, |_| {
+            let report = |phase, reason, _| state.set(Some((phase, reason)));
+            assert!(cache.get_inner(bad_key, true, false, |_| {
                 if capped_body {
                     capped(&b"too large"[..], 2).map(Some)
                 } else {
@@ -1484,7 +1743,7 @@ mod tests {
                 }
             }, &report).is_none());
             assert_eq!(state.get(), Some((Phase::Failed, Some(Reason::InvalidImage))));
-            assert!(cache.get_inner(bad_key, true, |_| panic!("bad image was retried immediately"), &report).is_none());
+            assert!(cache.get_inner(bad_key, true, false, |_| panic!("bad image was retried immediately"), &report).is_none());
             assert_eq!(state.get(), Some((Phase::Retry, Some(Reason::InvalidImage))));
             assert_eq!(cache.get_with("lol-portrait-Leona", true, |_| Ok(Some(JPEG.to_vec()))).unwrap(), JPEG);
         }
@@ -1508,8 +1767,8 @@ mod tests {
         let blocked = "lol-centered-skin-134006";
         let next = "lol-portrait-Leona";
         let state = std::cell::Cell::new(None);
-        let report = |phase, reason| state.set(Some((phase, reason)));
-        assert!(cache.get_inner(blocked, true, |_| first_available(
+        let report = |phase, reason, _| state.set(Some((phase, reason)));
+        assert!(cache.get_inner(blocked, true, false, |_| first_available(
             || {
                 let response = ureq::Response::new(403, "Forbidden", "must not be exposed").unwrap();
                 Err(ureq::Error::Status(403, response).into())
@@ -1517,9 +1776,9 @@ mod tests {
             || Ok(None), // Data source returned 404, which fetch_image represents as None.
         ), &report).is_none());
         assert_eq!(state.get(), Some((Phase::Failed, Some(Reason::Forbidden))));
-        assert!(cache.get_inner(blocked, true, |_| panic!("403 was not cached per-key"), &report).is_none());
+        assert!(cache.get_inner(blocked, true, false, |_| panic!("403 was not cached per-key"), &report).is_none());
         assert_eq!(state.get(), Some((Phase::Failed, Some(Reason::Forbidden))));
-        assert_eq!(cache.get_inner(next, true, |_| Ok(Some(JPEG.to_vec())), &report).unwrap(), JPEG);
+        assert_eq!(cache.get_inner(next, true, false, |_| Ok(Some(JPEG.to_vec())), &report).unwrap(), JPEG);
         assert_eq!(state.get(), Some((Phase::Ready, None)));
     }
 
@@ -1605,29 +1864,40 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "makes requests to two official Riot CDNs"]
+    #[ignore = "requires live Tencent metadata and CDN"]
     fn live_sources_and_offline_restart() {
-        let home = tempfile::tempdir().unwrap();
-        let cache = ArtworkCache::new(home.path());
-        for (key, mime) in [
-            ("lol-portrait-Syndra", "image/png"),
-            ("lol-splash-Syndra", "image/jpeg"),
-            (JETT, "image/png"),
-            ("val-map-7EAECC1B-4337-BBF6-6AB9-04B8F06B3319", "image/png"),
+        let mut checks = Vec::new();
+        for (key, size) in [
+            ("lol-centered-skin-777044", None),
+            ("lol-portrait-Yone", Some((60,60))),
+            (JETT, Some((100,100))),
+            (ABYSS, Some((1568,882))),
         ] {
-            assert_eq!(
-                cache.get(key, true).as_deref().and_then(image_mime),
-                Some(mime),
-                "{key}"
-            );
-            assert_eq!(
-                ArtworkCache::new(home.path())
-                    .get(key, false)
-                    .as_deref()
-                    .and_then(image_mime),
-                Some(mime),
-                "{key} after restart"
-            );
+            checks.push(std::thread::spawn(move || -> Result<()> {
+                let home = tempfile::tempdir()?;
+                let cache = ArtworkCache::new(home.path());
+                let log = std::cell::RefCell::new(Vec::new());
+                let report = |phase, reason, details: Details| {
+                    if details.downloaded_bytes.is_none() { log.borrow_mut().push((phase, reason, details.source)); }
+                };
+                let live = cache.get_reported(key, true, false, &report);
+                let log = log.into_inner();
+                eprintln!("{key}: {log:?}");
+                let live = live.with_context(|| format!("{key} unavailable; {log:?}"))?;
+                let source = log.iter().rev().find_map(|&(p, _, s)| (p == Phase::Download).then_some(s).flatten());
+                ensure!(source == Some(Source::Tencent), "{key}: wrong successful source: {source:?}");
+                if let Some(size) = size {
+                    ensure!(artwork_dimensions(&live) == Some(size), "{key}: incorrect dimensions");
+                } else {
+                    ensure!(image_mime(&live) == Some("image/jpeg")
+                        && artwork_dimensions(&live).is_some_and(|(w,h)| w > h), "{key}: not centered JPEG");
+                }
+                let old = ArtworkCache::new(home.path()).get(key, false).context("offline restart missed own cache")?;
+                ensure!(Sha256::digest(live) == Sha256::digest(old), "{key}: offline differs");
+                Ok(())
+            }));
         }
+        let failures: Vec<_> = checks.into_iter().filter_map(|job| job.join().unwrap().err()).collect();
+        assert!(failures.is_empty(), "{failures:#?}");
     }
 }

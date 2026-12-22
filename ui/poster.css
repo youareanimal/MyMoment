@@ -330,12 +330,12 @@ html[data-poster-profile-scope][data-poster-hide-art-games~="val"] .shell .accou
 html:not([data-poster-profile-scope])[data-poster-hidden~="poster"] .shell .stripe .matchHeroBackdrop .matchHeroArt,
 html[data-poster-profile-scope][data-poster-hide-art-games~="lol"] .shell .accountMatch[data-game="lol"] .stripe .matchHeroBackdrop .matchHeroArt,
 html[data-poster-profile-scope][data-poster-hide-art-games~="val"] .shell .accountMatch[data-game="val"] .stripe .matchHeroBackdrop .matchHeroArt {background:none;}
-html:not([data-poster-profile-scope])[data-poster-hidden~="poster"] .shell .stripe .matchHeroArt>img,
-html:not([data-poster-profile-scope])[data-poster-hidden~="poster"] .shell .stripe .matchHeroAvatar,
-html[data-poster-profile-scope][data-poster-hide-art-games~="lol"] .shell .accountMatch[data-game="lol"] .stripe .matchHeroArt>img,
-html[data-poster-profile-scope][data-poster-hide-art-games~="val"] .shell .accountMatch[data-game="val"] .stripe .matchHeroArt>img,
-html[data-poster-profile-scope][data-poster-hide-art-games~="lol"] .shell .accountMatch[data-game="lol"] .stripe .matchHeroAvatar,
-html[data-poster-profile-scope][data-poster-hide-art-games~="val"] .shell .accountMatch[data-game="val"] .stripe .matchHeroAvatar {visibility:hidden!important;}
+html:not([data-poster-profile-scope])[data-poster-hidden~="poster"] .shell .stripe .matchHeroBackdrop .matchHeroArt,
+html[data-poster-profile-scope][data-poster-hide-art-games~="lol"] .shell .accountMatch[data-game="lol"] .stripe .matchHeroBackdrop .matchHeroArt,
+html[data-poster-profile-scope][data-poster-hide-art-games~="val"] .shell .accountMatch[data-game="val"] .stripe .matchHeroBackdrop .matchHeroArt {display:none;}
+html:not([data-poster-profile-scope])[data-poster-hidden~="poster"] .shell .stripe .matchHeroBackdrop .matchHeroAvatar,
+html[data-poster-profile-scope][data-poster-hide-art-games~="lol"] .shell .accountMatch[data-game="lol"] .stripe .matchHeroBackdrop .matchHeroAvatar,
+html[data-poster-profile-scope][data-poster-hide-art-games~="val"] .shell .accountMatch[data-game="val"] .stripe .matchHeroBackdrop .matchHeroAvatar {display:grid;}
 html[data-poster-hidden~="mapArt"] .shell .stripe .mapStripe {background:none;}
 html[data-poster-hidden~="mapArt"] .shell .stripe .matchStripeMapArt,
 html[data-poster-hidden~="mapArt"] .shell .stripe .mapStripe::after {visibility:hidden;}

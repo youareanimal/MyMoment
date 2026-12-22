@@ -85,6 +85,17 @@ function save(game:Game,p:ArtworkLayout){
 function draft(game:Game,p:ArtworkLayout){
  apply(updatePosterProfile(readPosterProfiles(),game,p));
 }
+export function bannerVisibility(game:Game){
+ const flags=posterFor(readPosterProfiles(),game).visibility;
+ return {map:flags?.mapArt!==false,name:flags?.map!==false,poster:flags?.poster!==false};
+}
+export function setBannerVisibility(game:Game, value:Partial<ReturnType<typeof bannerVisibility>>){
+ const p=posterFor(readPosterProfiles(),game),visibility={...p.visibility};
+ if(value.map!==undefined)visibility.mapArt=value.map;
+ if(value.name!==undefined)visibility.map=value.name;
+ if(value.poster!==undefined)visibility.poster=value.poster;
+ return save(game,{...p,visibility});
+}
 export function usePosterLayout(){
  useLayoutEffect(()=>{
   const refresh=()=>apply(readPosterProfiles());

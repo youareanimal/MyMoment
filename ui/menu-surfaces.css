@@ -1,0 +1,7 @@
+.mmContextMenu,.mmArtPanel,.artworkInspectionPanel,.artworkStatusHint,.artworkStatusPopover,.mmSyncPanel,.shell .toast{
+  border:0;border-radius:0;background:rgb(var(--mm-base-rgb, 20 25 31) / var(--mm-menu-scrim,0));
+  -webkit-backdrop-filter:var(--mm-panel-frost,blur(12px));backdrop-filter:var(--mm-panel-frost,blur(12px));
+  box-shadow:0 5px 22px rgb(0 0 0 /.20);color:var(--ink,#eef3fa);text-shadow:0 1px 3px #0008;
+}
+.mmContextMenu{min-width:min(176px,calc(100vw - 16px));padding:6px;}
+.mmContextMenu .mmMenuHeading{padding-block:3px 8px;}

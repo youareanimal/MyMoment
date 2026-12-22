@@ -1,3 +1,4 @@
+import { ArtworkInspection, useArtReload } from "./artwork-inspection";
 import * as Dialog from "@radix-ui/react-dialog";
 import { markNames } from "./model";
 import { artworkFailed, hasLocalArtwork, localOnlyArtwork, matchArtwork, useArtworkEpoch } from "./game-art";
@@ -137,19 +138,22 @@ export function Art({ src, onError, onLoad, pending }: {
     />
   ) : null;
 }
-export function Face({ game, src, fallback }: { game: Game; src?: string; fallback?: string }) {
+export function Face({ game, src, fallback, inspect, banner, alternate }: { game: Game; src?: string; fallback?: string; inspect?: boolean; banner?: boolean; alternate?: {source:string;fallback?:string;loader:ReturnType<typeof useArtReload>} }) {
+  const loader=useArtReload();
   const [broken, setBroken] = useState<ReadonlySet<string>>();
   const [loaded, setLoaded] = useState<string>();
-  const active = src && !broken?.has(src) ? src
-    : fallback && !broken?.has(fallback) ? fallback : undefined;
+  const refreshed=src&&loader.result?.input===src?loader.result.url:undefined;
+  const active = refreshed ?? (src && !broken?.has(src) ? src
+    : fallback && !broken?.has(fallback) ? fallback : undefined);
   return (
-    <span className="face" aria-hidden="true"
+    <span className="face" aria-hidden={!inspect||undefined}
       data-artwork-state={active ? (active === loaded ? "ready" : "pending") : src ? "failed" : undefined}>
       {(!active || active !== loaded) && <Glyph game={game} />}
       {active && (
         <Art src={active} pending={loaded !== active} onLoad={() => setLoaded(active)}
           onError={() => setBroken(old => new Set([...(old ?? []), active]))} />
       )}
+      {inspect&&src&&<ArtworkInspection label="英雄头像" source={src} shown={active} loader={loader} selector="img.art" banner={banner} alternate={alternate}/>}
     </span>
   );
 }
