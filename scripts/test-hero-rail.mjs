@@ -42,7 +42,8 @@ try {
     assert.ok(ready,'synthetic library did not open');await send('Page.removeScriptToEvaluateOnNewDocument',{identifier});
     for(const width of [1530,1040,1530]){
       await viewport(width);await delay(140);
-      const {samples,maxDrift}=await evaluate(`(${survey})()`);assert.ok(samples>=5,game+' did not cross enough populated banners');
+      const {samples,maxDrift,worst}=await evaluate(`(${survey})()`);assert.ok(samples>=5,game+' did not cross enough populated banners');
+      if(maxDrift>=1)console.error('Worst jump:',JSON.stringify(worst));
       assert.ok(maxDrift<1, game+' '+width+'px viewport: first-paint text moved '+maxDrift+'px');
       console.log(game,width+'px',samples+' recorded jumps, max drift '+maxDrift.toFixed(2)+'px');
     }
@@ -53,13 +54,25 @@ try {
 }
 async function survey(){
   const main=document.querySelector('.stage > main'),r=main.getBoundingClientRect(),tick=()=>new Promise(requestAnimationFrame);
-  let maxDrift=0,samples=0;
+  let maxDrift=0,samples=0,worst;
+  function capture(hit){
+    const hero=hit.querySelector('.heroInfo'),d=getComputedStyle(hero);
+    const box=el=>{const b=el.getBoundingClientRect();return [b.left,b.top,b.width,b.height].map(x=>+x.toFixed(2));};
+    return {id:hit.dataset.contextId,row:box(hit),hero:box(hero),view:[innerWidth,innerHeight],scroll:main.scrollTop,main:box(main),
+      painted:hero.checkVisibility({contentVisibilityAuto:true}),auto:d.getPropertyValue('--mmp-row-auto-placement'),
+      local:hero.hasAttribute('data-poster-copy-moved'),shift:d.translate,cssX:hero.style.getPropertyValue('--mmp-copy-x'),
+      seed:d.getPropertyValue('--mmp-hero-first-x'),backdrop:box(hit.querySelector('.matchHeroBackdrop'))};
+  }
   for(const y of [0,2800,6900,450,4400,1300,6300,2250,7600]){
     await tick();main.scrollTop=y;
     const hit=[.4,.52,.65].map(f=>document.elementFromPoint(r.left+r.width*.45,r.top+r.height*f)?.closest('.accountMatch')?.querySelector('.stripe')).find(Boolean);
     if(!hit)continue;const vals=()=>Array.from(hit.querySelectorAll('.heroInfo > strong,.heroInfo > span'),e=>e.getBoundingClientRect().left);
     const first=vals();if(first.length!==2)continue;
-    for(let frame=0;frame<4;frame++){await tick();const c=vals();for(let i=0;i<2;i++)maxDrift=Math.max(maxDrift,Math.abs(c[i]-first[i]));}
+    const start=capture(hit);
+    for(let frame=0;frame<4;frame++){
+      await tick();const c=vals(),delta=Math.max(...c.map((x,i)=>Math.abs(x-first[i])));
+      if(delta>maxDrift){maxDrift=delta;worst={frame,y,first,current:c,start,end:capture(hit)};}
+    }
     samples++;
-  }return {samples,maxDrift};
+  }return {samples,maxDrift,worst};
 }
