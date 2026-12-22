@@ -57,19 +57,19 @@ html[data-motion-comparison] .mm-top-game-spotlight-crop { display: none; }
 .shell .gameTabs > button[data-game-tab] > .mm-top-game-label {
   transition: color 190ms ease-out, text-shadow 190ms ease-out;
 }
-.shell .gameTabs > button[data-game-tab] > :is(img, .glyph) {
+.shell .gameTabs > button[data-game-tab] > :is(img, .glyph, .mmGameIconSlot) {
   transition: filter 240ms ease-out;
 }
 @media (forced-colors: none) {
   .shell .gameTabs > button[data-game-tab][aria-pressed="true"] > .mm-top-game-label {
     text-shadow: 0 0 8px rgb(var(--mm-control-spotlight-rgb) / .64);
   }
-  .shell .gameTabs > button[data-game-tab][aria-pressed="true"] > :is(img, .glyph) {
+  .shell .gameTabs > button[data-game-tab][aria-pressed="true"] > :is(img, .glyph, .mmGameIconSlot) {
     filter: drop-shadow(0 0 4px rgb(var(--mm-control-spotlight-rgb) / .77));
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .shell .gameTabs > button[data-game-tab] > :is(.mm-top-game-label, img, .glyph) { transition: none !important; }
+  .shell .gameTabs > button[data-game-tab] > :is(.mm-top-game-label, img, .glyph, .mmGameIconSlot) { transition: none !important; }
 }
 /* Keep label feedback independent of the pointer light and logo. */
 @media (forced-colors: none) {
@@ -79,7 +79,7 @@ html[data-motion-comparison] .mm-top-game-spotlight-crop { display: none; }
     transition-duration: 85ms;
     transition-timing-function: cubic-bezier(.17,.72,.28,1);
   }
-  .shell .gameTabs > button[data-game-tab]:active:not([data-tab-press-circle]) > :is(img, .glyph) {
+  .shell .gameTabs > button[data-game-tab]:active:not([data-tab-press-circle]) > :is(img, .glyph, .mmGameIconSlot) {
     filter: drop-shadow(0 0 6px rgb(var(--mm-control-spotlight-rgb) / .96)) brightness(1.15);
     transition-duration: 0ms;
   }

@@ -157,7 +157,17 @@ pub fn refresh(
             if !account_name(&name) || !regular(&p) {
                 continue;
             }
-            match index_account(db, &p, &name) {
+            rep.lol_index.checked+=1;
+            let outcome=index_account(db,&p,&name);
+            match &outcome {
+                Ok(import::Outcome::Unchanged)=>rep.lol_index.unchanged+=1,
+                Ok(import::Outcome::Complete)=>rep.lol_index.updated+=1,
+                Ok(import::Outcome::Partial{..} | import::Outcome::KnownPartial(_))=>{
+                    rep.lol_index.partial+=1;rep.lol_index.note("部分条目未通过校验，已保留旧记录");
+                }
+                Err(stage)=>{rep.lol_index.rejected+=1;rep.lol_index.note(stage.label());}
+            }
+            match outcome {
                 Ok(import::Outcome::Unchanged | import::Outcome::Complete) => {}
                 Ok(import::Outcome::Partial {
                     matches, skipped_matches, skipped_video_lists, skipped_videos, conflicts,
@@ -173,7 +183,7 @@ pub fn refresh(
                 )),
             }
         }
-    }
+    } else {rep.lol_index.unavailable=true;rep.lol_index.note("未找到索引目录");}
     let mut q = db.prepare("SELECT DISTINCT root FROM official WHERE account LIKE 'lol:%'")?;
     for row in q.query_map([], |r| r.get::<_, String>(0))? {
         let p = PathBuf::from(row?);

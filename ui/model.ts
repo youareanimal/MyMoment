@@ -85,6 +85,7 @@ export type Library = {
   }[];
 };
 export type Report = {
+  lol_index?:import("./sync-status-model").IndexCounts; val_index?:import("./sync-status-model").IndexCounts;
   total: number;
   linked: number;
   reused: number;

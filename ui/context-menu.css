@@ -20,7 +20,7 @@
   user-select: none;
 }
 
-.mmContextMenu button:is([role="menuitem"],[role="menuitemcheckbox"]) {
+.mmContextMenu button:is([role="menuitem"],[role="menuitemcheckbox"],[role="menuitemradio"]) {
   box-sizing: border-box;
   display: block;
   width: 100%;
@@ -36,7 +36,7 @@
   overflow-wrap: anywhere;
 }
 
-.mmContextMenu button:is([role="menuitem"],[role="menuitemcheckbox"]):is(:hover, :focus-visible) {
+.mmContextMenu button:is([role="menuitem"],[role="menuitemcheckbox"],[role="menuitemradio"]):is(:hover, :focus-visible) {
   color: var(--soft, #f3d59e);
   background: color-mix(in srgb, var(--accent, #d2ae72) 12%, transparent);
   outline: 1px solid var(--focus, #d2ae72);
@@ -49,3 +49,8 @@
   font-size: 11px;
   color: var(--sub, #ddd4c7);
 }
+
+.mmContextMenu button:is([role="menuitem"],[role="menuitemcheckbox"],[role="menuitemradio"]){display:grid;grid-template-columns:15px 1fr 14px;align-items:center;gap:8px;}
+.mmContextMenu .mmBranchArrow {grid-column:3;justify-self:end;pointer-events:none;}
+.mmMenuHeading{padding:5px 10px;color:var(--accent);font-size:11px;font-weight:600;letter-spacing:.04em}
+.mmMenuHeading::before{content:"";display:inline-block;width:12px;height:1px;background:currentColor;margin-right:6px;vertical-align:middle;}

@@ -37,3 +37,25 @@ export function menuFocusIndex(key: string, current: number, count: number) {
   if (key === "ArrowUp") return current < 1 ? count - 1 : current - 1;
   return undefined;
 }
+
+export function childMenuPosition(owner: Box, menuWidth: number, menuHeight:number, bounds:Box) {
+  const gap=8, overlap=3;
+  const rightSpace=bounds.right-gap-owner.right, leftSpace=owner.left-bounds.left-gap;
+  const side=rightSpace>=menuWidth-overlap || rightSpace>=leftSpace ? "right" : "left";
+  const x=side==="right"?owner.right-overlap:owner.left-menuWidth+overlap;
+  const clamp=(v:number,lo:number,hi:number)=>Math.max(lo,Math.min(v,hi));
+  return {side, left:clamp(x,bounds.left+gap,bounds.right-gap-menuWidth),
+    top:clamp(owner.top-4,bounds.top+gap,bounds.bottom-gap-menuHeight)} as const;
+}
+type XY={x:number;y:number};
+/** True when movement is proceeding through the triangle from the open row to the child panel edge. */
+export function aimsAtSubmenu(origin:XY|undefined, now:XY, child:Box, side:"left"|"right") {
+  if(!origin)return false;
+  const edge=side==="right"?child.left:child.right;
+  const dx=edge-origin.x, traveled=now.x-origin.x;
+  if(Math.abs(dx)<1 || Math.abs(traveled)<1 || dx*traveled<=0)return false;
+  const t=traveled/dx;
+  if(t<0 || t>1.12)return false;
+  const low=origin.y+(child.top-12-origin.y)*t, high=origin.y+(child.bottom+12-origin.y)*t;
+  return now.y>=low-5 && now.y<=high+5;
+}

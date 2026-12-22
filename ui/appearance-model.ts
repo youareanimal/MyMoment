@@ -42,6 +42,7 @@ export const appearanceRanges = {
   sidebarScrim: [0, 100],
   headerScrim: [0, 100],
   workspaceScrim: [0, 100],
+  menuScrim: [0, 100],
   brightness: [45, 125],
 } as const;
 export const layoutRanges = {
@@ -160,6 +161,7 @@ export function defaultAppearance(game: AppearanceGame): AppearanceProfile {
     sidebarScrim: 81,
     headerScrim: 84,
     workspaceScrim: 64,
+    menuScrim: 0,
     brightness: 94,
     custom: "",
   };

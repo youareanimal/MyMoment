@@ -51,7 +51,7 @@ jobs:
       - name: Select release channel and test frontend
         id: channel
         run: |
-          node --experimental-strip-types --test tests/appearance.test.mjs tests/online-art.test.mjs tests/context-menu.test.mjs tests/player-window-size.test.mjs tests/release-channel.test.mjs tests/portable-update.test.mjs
+          node --experimental-strip-types --test tests/appearance.test.mjs tests/online-art.test.mjs tests/context-menu.test.mjs tests/sync-status.test.mjs tests/player-window-size.test.mjs tests/release-channel.test.mjs tests/portable-update.test.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/release-channel.mjs
 
