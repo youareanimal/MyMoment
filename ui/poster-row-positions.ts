@@ -69,8 +69,10 @@ export function mountTextPositions(root:HTMLElement){
       // skipped by content-visibility:auto, even on its first visible frame.
       // Invalidate its cached geometry only on a resize, never on scroll.
       root.dataset.mmRefreshRails="";
+      dropSeed(); // never expose the previous width's account offset during the responsive flush
       for(const el of offsets.keys())if(el.dataset.posterCopy==="hero")clear(el);
       void root.offsetWidth;
+      flush(); // publish the newly computed rail while even skipped headers have current geometry
       cancelAnimationFrame(releaseFrame);
       releaseFrame=requestAnimationFrame(()=>{
         releaseFrame=0;delete root.dataset.mmRefreshRails;
@@ -175,10 +177,12 @@ export function mountTextPositions(root:HTMLElement){
       // Publish a first-paint rail to all siblings (including banners
       // not yet visited by this observer). Pick one measured wide row of
       // each account, not one measurement per offscreen recording or scroll event.
-      if(!auto&&nameOf(el)==="hero"){
+      if(nameOf(el)==="hero"){
         const group=el.closest<HTMLElement>(".accountSection");
         if(group&&!plans.has(group))plans.set(group,{
-          x:firstPaintHeroX(anchor,right,p.x,heroRail?measure:undefined,
+          // Explicitly publish zero on compact rows. Leaving a prior wide seed
+          // on the account can leak stale translate into a first painted Edge frame.
+          x:auto?"0px":firstPaintHeroX(anchor,right,p.x,heroRail?measure:undefined,
             p.x>0&&Number.isFinite(resultInk())?resultInk()-box.left:undefined),
           y:placementOffset(now.top-box.top-base.y,now.height,4,box.height-4,p.y),
         });

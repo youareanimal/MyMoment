@@ -87,10 +87,17 @@ async function survey(){
     if(!paintable())throw Error('banner did not become renderable after scrolling to '+y);
     const first=vals();if(first.length!==2)continue;
     const start=capture(hit);
+    function expectCompactRail(snapshot){
+      if(snapshot.auto.trim()!=="1")return;
+      const x=snapshot.shift==="none"?0:parseFloat(snapshot.shift);
+      if(!(Math.abs(x)<1))throw Error('Compact row inherited a wide translation: '+JSON.stringify(snapshot));
+    }
+    expectCompactRail(start);
     for(let frame=0;frame<4;frame++){
       await tick();if(!paintable())throw Error('sampled banner stopped rendering: '+y);
       const c=vals(),delta=Math.max(...c.map((x,i)=>Math.abs(x-first[i])));
-      if(delta>maxDrift){maxDrift=delta;worst={frame,y,first,current:c,start,end:capture(hit)};}
+      const end=capture(hit);expectCompactRail(end);
+      if(delta>maxDrift){maxDrift=delta;worst={frame,y,first,current:c,start,end};}
     }
     samples++;
   }return {samples,maxDrift,worst};
