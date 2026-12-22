@@ -373,7 +373,7 @@ test("direct text drag takes the same bounded positions as keyboard sliders",()=
 });
 
 
-test("large recording groups use off-screen content skipping",()=>{
+test("large clip grids skip off-screen work without skipping responsive match banners",()=>{
  const css=readFileSync(new URL("../ui/style.css",import.meta.url),"utf8");
  assert.match(css, /\.accountMatch\\s*\\{[\\s\\S]*content-visibility:\\s*auto/);
  assert.match(css, /contain-intrinsic-size:\\s*0\\s+180px/);
