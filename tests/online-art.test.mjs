@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { artKey, artworkUrl, lolMapId, lolPortraitCode, uniqueArtAliases } from "../ui/online-art.ts";
+import { valModeIcon, isValModeIconKey } from "../ui/val-mode-icon.ts";
 import { verifiedValMapKey } from "../ui/val-map-art.ts";
 import { artworkCandidates, artworkHint, artworkPresentation, artworkRequest, artworkRequestId, parseArtworkStatus, transferDetails } from "../ui/artwork-status.ts";
 const metadata = (name) => JSON.parse(readFileSync(new URL("../ui/" + name, import.meta.url)));
@@ -263,4 +264,35 @@ test("a decoded-but-not-presented transfer does not replace the provenance of th
   const status=parseArtworkStatus({...request,phase:"ready",revision:1,source:"community_dragon"});
   assert.equal(transferDetails(status,true).lines[0],"已使用：Community Dragon");
   assert.equal(transferDetails(status,false).lines[0],"本次尝试来源：Community Dragon");
+});
+
+
+test("VAL uses exact mode identities (including raw archival strings); map/agent names never select a badge", () => {
+  const index = metadata("valorant-mode-icons.json");
+  const seen = new Set();
+  for (const [id, {label, aliases, path, size}] of Object.entries(index)) {
+    const key = `val-mode-${id}`;
+    assert.match(path, /^(?:shared\/icons\/modes|textures\/icons\/gamemodes)\/[a-z0-9_]+\.png$/);
+    assert.ok([128, 256, 512].includes(size));
+    for (const alias of [id, label, ...aliases]) {
+      const normalized = alias.normalize("NFKC").trim().toLowerCase();
+      assert.ok(!seen.has(normalized), `ambiguous mode ${alias}`); seen.add(normalized);
+      assert.deepEqual(valModeIcon(` ${alias.toUpperCase()} `), { key, label });
+    }
+    assert.equal(artworkUrl(key, 4, true), `http://moment.localhost/art/${key}?v=4&local=1`);
+  }
+  assert.equal(valModeIcon("竞技模式").label, "竞技模式");
+  assert.equal(valModeIcon("unrated").label, "普通模式");
+  assert.equal(valModeIcon("494b69f1-4e3a-1b03-c2cd-a4875d6e9cb6").label, "普通模式");
+  for (const mode of ["standard", "标准", "96bd3920-4f36-d026-2b28-c683eb0bcac5"]) {
+    assert.equal(valModeIcon(mode).label, "标准"); // ruleset does not identify a queue
+  }
+  assert.equal(valModeIcon("abilitydraftarena").label, "异变轮战");
+  assert.equal(valModeIcon("shootingrange").label, "靶场");
+  for (const raw of [undefined, "", "RangeV2", "AbilityDraft", "AbilityDraftAgent", "射击训练未确认", "val-mode-unrated", "../competitive", "toString"]) {
+    assert.equal(valModeIcon(raw), undefined);
+  }
+  for (const key of ["val-mode-unknown", "val-mode-../foo", "val-mode-__proto__"]) {
+    assert.equal(isValModeIconKey(key), false); assert.equal(artworkUrl(key, 0, false), undefined);
+  }
 });

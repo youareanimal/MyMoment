@@ -63,3 +63,15 @@
      columns instead of squeezing the icon, score or mode into the hero. */
   .shell .accountMatch[data-inline-map] .stripe .mapStripe {width:28px;}
 }
+
+/* Share the LoL rail's responsive extent; preserve the transparent texture and
+   reserve both text lines even when VAL artwork is missing or offline. */
+.shell .stripe [data-val-mode-badge] > img { object-fit: contain; }
+.shell .stripe [data-val-mode-badge] > img[hidden] { visibility: hidden; }
+/* The two games have separately named row containers. Keep the middle-width
+   badge and gap in sync too; the shared phone-size rule still wins on phones. */
+@media (min-width: 636px) {
+  @container val-match-row (width < 1050px) {
+    .shell .accountMatch[data-game="val"] .stripe .matchResultWithMap { --badge-cap: 38px; --badge-gap: 9px; }
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "competitive": {"label": "竞技模式", "path": "shared/icons/modes/ui_icon_modes_competitive.png", "size": 128, "aliases": ["竞技", "排位模式", "排位赛", "ranked", "d2faff85-4964-f52e-b6b5-73a5d66ccad6"]},
+  "unrated": {"label": "普通模式", "path": "shared/icons/modes/ui_icon_modes_competitive.png", "size": 128, "aliases": ["普通", "494b69f1-4e3a-1b03-c2cd-a4875d6e9cb6"]},
+  "abilitydraftarena": {"label": "异变轮战", "path": "textures/icons/gamemodes/tx_ui_icon_gamemode_abilitydraft.png", "size": 256, "aliases": ["异变轮战模式", "5d267b43-4c13-c1d7-8462-a29aa7a6bb32", "106cc7b7-444a-14e5-4ac6-5eadb9864b67"]},
+  "shootingrange": {"label": "靶场", "path": "shared/icons/modes/ui_icon_modes_bot.png", "size": 512, "aliases": ["the range", "靶场模式", "e2dc3878-4fe5-d132-28f8-3d8c259efcc6"]},
+  "deathmatch": {"label": "乱斗模式", "path": "shared/icons/modes/tx_ffamodeicon.png", "size": 128, "aliases": ["个人乱斗", "死斗模式", "ffa", "f3126c5e-4a6c-1f02-b216-cb9bf58df856", "a8790ec5-4237-f2f0-e93b-08a8e89865b2"]},
+  "hurm": {"label": "团队乱斗", "path": "shared/icons/modes/tx_ui_icon_modes_hurm.png", "size": 256, "aliases": ["团队乱斗模式", "团队死斗", "team deathmatch", "tdm", "1400f385-4905-96ff-8e1e-f8a4acb8c64d", "e086db66-47fd-e791-ca81-06a645ac7661"]},
+  "swiftplay": {"label": "极速模式", "path": "shared/icons/modes/tx_ui_icon_modes_swiftplay.png", "size": 256, "aliases": ["极速", "2d257217-464c-7c4b-efc6-51a55365d44a", "5d0f264b-4ebe-cc63-c147-809e1374484b"]},
+  "spikerush": {"label": "爆能快攻", "path": "shared/icons/modes/ui_icon_modes_spikerush.png", "size": 128, "aliases": ["爆能快攻模式", "spike rush", "quickbomb", "3938d5da-43bf-1e8c-f09f-858caf145975", "e921d1e6-416b-c31f-1291-74930c330b7b"]},
+  "premier": {"label": "超级赛", "path": "textures/icons/gamemodes/tx_ui_icon_gamemode_premier.png", "size": 128, "aliases": ["16e37ed6-4654-830e-a5bb-3ead9b517122"]},
+  "custom": {"label": "自定义游戏", "path": "textures/icons/gamemodes/tx_ui_icon_customgame.png", "size": 128, "aliases": ["自定义", "custom game", "63d60a3e-4838-695d-9077-e9af5ed523ca"]},
+  "skirmish2v2": {"label": "斗牛：经典 2v2", "path": "textures/icons/gamemodes/tx_ui_icon_gamemode_skirmish.png", "size": 256, "aliases": ["8ec78517-4837-2987-63cf-aba1a18bb7dd"]},
+  "standard": {"label": "标准", "path": "shared/icons/modes/ui_icon_modes_competitive.png", "size": 128, "aliases": ["标准模式", "bomb", "96bd3920-4f36-d026-2b28-c683eb0bcac5"]}
+}

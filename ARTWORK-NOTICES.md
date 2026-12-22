@@ -18,3 +18,10 @@
 - 无畏契约：[Riot 公共素材目录](https://developer.riotgames.com/docs/valorant#public-content-catalog)。目前使用官方文档所链接的 08.09 目录，按图下载对应的 ZIP 字节区段，不下载整包；只索引该版本提供的图片。`scripts/index-valorant-art.py` 用来在发布前更新索引。
 
 发出的请求不含游戏账号、录像信息或本地文件路径。下载成功的图片仅缓存在本机。没有资源、网络失败或者启用了仅本地模式且没有缓存时，保持占位显示。缓存和用户提供的素材不会进入公开发行包。
+
+
+### 无畏契约对局模式徽标
+
+胜负和模式两行文字共同左侧的徽标是游戏纹理，不是地图徽标、特工图或段位图。公开便携包只带模式标识和路径，不包含徽标图片。国服官网[资料库](https://val.qq.com/game-data.html)目前公开索引主要是英雄、武器和地图；未核实到这些模式徽标的腾讯直链，因此采用 CommunityDragon 的[模式纹理](https://explore.communitydragon.org/val/latest/shootergame/content/ui/shared/icons/modes/)和[扩展模式纹理](https://explore.communitydragon.org/val/latest/shootergame/content/ui/textures/icons/gamemodes/)，沿用 VAL 本地缓存和仅缓存选项。
+
+模式/队列名称和图标用中文[游戏模式表](https://valorant-api.com/v1/gamemodes?language=zh-CN)及[队列表](https://valorant-api.com/v1/gamemodes/queues?language=zh-CN)交叉核对。这些是第三方整理的客户端资源，并非腾讯官方 CDN。普通队列与标准爆破规则可以共用同一张纹理，但只有命中普通队列身份才显示“普通模式”，单凭标准规则不会推断队列；靶场条目的 displayIcon 与 `ui_icon_modes_bot.png` 的轮廓一致。没有匹配项时只显示原模式名，未从地图名或特工占位名推测模式。

@@ -86,6 +86,7 @@ import {
   Player,
 } from "./components";
 import { artworkFailed, localOnlyArtwork, matchArtwork, matchBannerArtwork, setLocalOnlyArtwork, useArtworkEpoch } from "./game-art";
+import { valModeIcon } from "./val-mode-icon";
 import { ArtworkInspection, useArtReload } from "./artwork-inspection";
 import { artworkCandidates } from "./artwork-status";
 import { RecordingSettings } from "./recording-settings";
@@ -429,7 +430,10 @@ function MatchSection({
   } as CSSProperties : undefined;
   const { mapUnknown, aramIconOnly, inlineMapBadge, inlineMapLabel, mapLabel } =
     matchMapView(game, details?.map, details?.mode, !!identity);
-  const inlineMapBadgeSrc = artworkUrl(inlineMapBadge, artworkEpoch, localOnlyArtwork());
+  // VAL uses the same reserved badge rail as LoL, not the mode text or landscape slot.
+  const modeIcon = game === "val" ? valModeIcon(details?.mode) : undefined;
+  const resultBadgeSrc = artworkUrl(inlineMapBadge ?? modeIcon?.key, artworkEpoch, localOnlyArtwork());
+  const modeLabel = modeIcon?.label ?? details?.mode;
   const championTitle = game === "lol" ? nationalChampionTitle(details?.hero ?? details?.heroLabel, details?.heroEn) : undefined;
   const heading = championTitle || details?.heroLabel || details?.hero || (identity ? (game === "lol" ? "已关联 · 缺少英雄资料" : "已关联对局") : "未关联对局");
   const headingHint =
@@ -437,7 +441,7 @@ function MatchSection({
       ? "对局 #" + identity.id.toUpperCase()
       : heading;
   const mapSrc=mapLoader.result && mapLoader.result.input===backdrop?mapLoader.result.url:backdrop;
-  const badgeSrc=badgeLoader.result && badgeLoader.result.input===inlineMapBadgeSrc?badgeLoader.result.url:inlineMapBadgeSrc;
+  const badgeSrc=badgeLoader.result && badgeLoader.result.input===resultBadgeSrc?badgeLoader.result.url:resultBadgeSrc;
 
   const outcome =
     details?.won === undefined ? "胜负未确认" : details.won ? "胜利" : "失败";
@@ -458,9 +462,7 @@ function MatchSection({
         </small>
       )}
     </strong>
-    <span title={details?.mode}>
-      {details?.mode || (identity ? "模式未记录" : "")}
-    </span>
+    <span title={modeLabel}>{modeLabel || (identity ? "模式未记录" : "")}</span>
   </>);
   return (
     <section
@@ -542,11 +544,13 @@ function MatchSection({
           </div>
           <div className="resultText" data-poster-copy="result">
             <div className="matchResultWithMap">
-              {inlineMapBadgeSrc ? (
-                <div className="mmMapBadgeSlot">
-                  <img className="matchResultMapBadge" src={badgeSrc}
-                    alt={inlineMapLabel} title={inlineMapLabel} width={28} height={28} loading="lazy" />
-                  <ArtworkInspection label="地图徽标" source={inlineMapBadgeSrc} shown={badgeSrc} loader={badgeLoader} banner />
+              {resultBadgeSrc ? (
+                <div className="mmMapBadgeSlot" data-val-mode-badge={modeIcon ? "" : undefined}>
+                  <img key={badgeSrc} className="matchResultMapBadge" src={badgeSrc}
+                    alt={modeIcon ? "" : inlineMapLabel} title={modeIcon ? undefined : inlineMapLabel}
+                    width={28} height={28} loading="lazy"
+                    onError={modeIcon ? e => { e.currentTarget.hidden = true; } : undefined} />
+                  <ArtworkInspection label={modeIcon ? "模式图标" : "地图徽标"} source={resultBadgeSrc} shown={badgeSrc} loader={badgeLoader} banner />
                 </div>
               ) : (
                 <i className="matchResultMapSpacer" aria-hidden="true" />
