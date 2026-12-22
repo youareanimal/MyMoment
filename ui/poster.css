@@ -476,24 +476,63 @@ html[data-poster-shared-text-rails] .shell .stage > main:has(.accountMatch) {
     text-align: start;
   }
 }
-/* The default wide rail used to move left by a whole poster until the observer
-   first visited each row. A newly revealed row must paint in its saved rail;
-   measured rows retain the existing exact collision and drag corrections. */
-/* Edge may retain one wide @container rule for a previously skipped row.
-   The layout already publishes its live auto-placement flag on the text itself;
-   gate the actual translate with that same value on every row, in either mode. */
-.accountSection[data-hero-rail-ready] .stripe .statline > .heroInfo:not([data-poster-copy-moved]) {
-  translate:calc((1 - var(--mmp-row-auto-placement,0)) * var(--mmp-hero-first-x,0px)) var(--mmp-hero-first-y,0px);
-  transition-property:none;
+/* The same CSS equation positions a hero before and after a scroll. cqw is
+   the actual banner width; % in translate is the actual label width/height.
+   Keep the fixed grid parameters in one place for layout and collision. */
+.shell .stripe {
+  --mm-rail-pad:clamp(8px,.85vw,12px); --mm-map-share:.27; --mm-hero-share:.3748571429;
+  --mm-arrow-end:6px; --mm-hero-em:calc(17px * var(--mm-font,1));
 }
-.shell .stripe .statline > .heroInfo[data-poster-copy-moved] {
-  translate:calc((1 - var(--mmp-row-auto-placement,0)) * var(--mmp-copy-x,0px)) var(--mmp-copy-y,0px);
+.shell .compactMatch > .stripe { --mm-arrow-end:41px; }
+@media (width <= 1390px) { .shell .stripe { --mm-map-share:.24; } }
+@media (width <= 1170px) {
+  .shell .stripe { --mm-hero-share:.3608053691; }
+  .shell .compactMatch > .stripe { --mm-arrow-end:34px; }
 }
+@media (width <= 1120px) { .shell .stripe { --mm-hero-em:calc(14px * var(--mm-font,1)); } }
 @container (width >= 1050px) {
-  .accountSection[data-hero-rail-ready] .stripe .statline > .heroInfo:not([data-poster-copy-moved]) {
+  .shell .stripe .mapStripe { width:calc(var(--mm-map-share) * 100cqw); }
+  .shell .stripe .statline {
+    padding-inline:var(--mm-rail-pad) 0; column-gap:2%;
+    grid-template-columns:minmax(0,calc(100% * var(--mm-hero-share))) repeat(2,minmax(0,1fr));
+  }
+  html[data-mm-hero-position] .shell .stripe .statline > .heroInfo {
     justify-self:start; width:max-content; max-width:100%;
   }
 }
+html[data-mm-hero-position] .shell .stripe .statline > .heroInfo {
+  --frame:var(--mmp-frame-w,240px);
+  --anchor:calc(var(--frame) + var(--mm-rail-pad));
+  --measure:100%;
+  --grid-inner:calc(100cqw * (1 - var(--mm-map-share)) - var(--frame) - var(--mm-rail-pad));
+  --first:calc(var(--mm-hero-share) * var(--grid-inner));
+  --gap:calc(.02 * var(--grid-inner));
+  --second:calc((var(--grid-inner) - var(--first) - 2 * var(--gap)) / 2);
+  --badge-start:calc(var(--frame) + var(--mm-rail-pad) + var(--first) + var(--gap) + max(0px,(var(--second) - 162px) / 2));
+  --protected:calc(var(--badge-start) + 52px);
+  --lo:calc(6px - var(--anchor));
+  --right:calc(100cqw - var(--mm-arrow-end) - var(--anchor));
+  --high:max(var(--lo),calc(var(--right) - var(--measure)));
+  --zero:clamp(var(--lo),0px,var(--high));
+  --candidate:calc(var(--zero) + var(--mm-hpos) * (var(--high) - var(--zero)) + var(--mm-hneg) * (var(--zero) - var(--lo)));
+  --fit:min(var(--candidate),max(var(--lo),calc(var(--right) - 100%)));
+  --limit:max(0px,calc(var(--protected) - var(--anchor) - 8px - 100%));
+  translate:calc((1 - var(--mmp-row-auto-placement,0)) * min(var(--fit),var(--limit))) calc(var(--mm-hvert) * max(0px,(var(--mm-match-banner-height,102px) - 100%) / 2 - 4px));
+  transition-property:none;
+}
+html[data-mm-hero-shared] .shell .stripe .statline > .heroInfo {
+  --anchor:var(--mm-rail-pad);
+  --measure:calc(4 * (var(--mm-hero-em) + .2px) + 9px);
+}
+/* An occupied badge slot protects the badge, not only the following text. */
+html[data-mm-hero-position] .shell .stripe:has(.mmMapBadgeSlot) .statline > .heroInfo { --protected:var(--badge-start); }
+html[data-mm-hero-free] .shell .stripe .statline > .heroInfo { --limit:100cqw; }
+html[data-mm-hero-position] .shell .stripe .statline > .heroInfo[data-mm-read-origin] { translate:none; }
+/* These were previously implied by the observer's moved-node marker. Keep
+   moved text above art, and its expand button above the moved text. */
+html[data-mm-hero-position] .shell .stripe .statline { z-index:3; }
+html[data-mm-hero-position] .shell .stripe .matchExpand { z-index:5; }
+html[data-mm-hero-position] .shell .stripe .heroInfo > :is(strong,span) { text-shadow:0 1px 6px rgb(0 0 0 / .78); }
 /* Text-only map captions keep the same centered Y=0 baseline in both games. */
 
 

@@ -56,9 +56,7 @@ try {
       console.log(game,'profile',shared,x,samples+' recorded jumps, max drift '+maxDrift.toFixed(2)+'px');
     }
     const computed=await evaluate(`(${verifyContainment})()`);
-    assert.equal(computed.references,computed.accounts,'one live geometry reference per account');
-    assert.equal(computed.refStyle,'visible','reference must not be a skipped header');
-    assert.equal(computed.skipped,computed.groups-computed.references,'all other match headers must still skip offscreen layout');
+    assert.equal(computed.skipped,computed.groups,'all groups must still skip offscreen layout');
     assert.equal(computed.clips,'auto',game+' expanded clip grids must keep offscreen skipping');
   }
 }finally{
@@ -69,12 +67,20 @@ async function survey(){
   const main=document.querySelector('.stage > main'),r=main.getBoundingClientRect(),tick=()=>new Promise(requestAnimationFrame);
   let maxDrift=0,samples=0,worst;
   function capture(hit){
-    const hero=hit.querySelector('.heroInfo'),d=getComputedStyle(hero);
+    const hero=hit.querySelector('.heroInfo'),d=getComputedStyle(hero),grid=hero.parentElement;
+    const gridX=grid.getBoundingClientRect().left+parseFloat(getComputedStyle(grid).paddingLeft);
+    const shared=document.documentElement.hasAttribute('data-mm-hero-shared');
+    const thumb=hit.querySelector('.matchExpand svg')?.getBoundingClientRect();
+    const title=getComputedStyle(hero.querySelector('strong')),w=hit.getBoundingClientRect();
+    const natural=gridX-(shared?parseFloat(d.getPropertyValue('--mmp-frame-w')):0);
+    const measure=4*(parseFloat(title.fontSize)+parseFloat(title.letterSpacing))+parseFloat(d.paddingRight)+parseFloat(d.borderRightWidth);
+    const hpos=parseFloat(d.getPropertyValue('--mm-hpos'));
+    const defaultGoal=shared&&hpos===.28?natural+.28*((thumb?.left??w.right+1)-7-natural-measure):null;
     const box=el=>{const b=el.getBoundingClientRect();return [b.left,b.top,b.width,b.height].map(x=>+x.toFixed(2));};
     return {id:hit.dataset.contextId,row:box(hit),hero:box(hero),view:[innerWidth,innerHeight],scroll:main.scrollTop,main:box(main),
       painted:hero.checkVisibility({contentVisibilityAuto:true}),auto:d.getPropertyValue('--mmp-row-auto-placement'),
       local:hero.hasAttribute('data-poster-copy-moved'),shift:d.translate,cssX:hero.style.getPropertyValue('--mmp-copy-x'),
-      seed:d.getPropertyValue('--mmp-hero-first-x'),backdrop:box(hit.querySelector('.matchHeroBackdrop'))};
+      gridX,defaultGoal,backdrop:box(hit.querySelector('.matchHeroBackdrop'))};
   }
   for(const y of [0,2800,6900,450,4400,1300,6300,2250,7600]){
     await tick();main.scrollTop=y;
@@ -90,9 +96,13 @@ async function survey(){
     const first=vals();if(first.length!==2)continue;
     const start=capture(hit);
     function expectCompactRail(snapshot){
-      if(snapshot.auto.trim()!=="1")return;
-      const x=snapshot.shift==="none"?0:parseFloat(snapshot.shift);
-      if(!(Math.abs(x)<1))throw Error('Compact row inherited a wide translation: '+JSON.stringify(snapshot));
+      // Test the painted coordinate. Computed translate may legitimately serialize
+      // as calc(0 * min(...)) rather than "0px"; it is not the displayed X.
+      if(snapshot.auto.trim()==="1"){
+        if(!(Math.abs(snapshot.hero[0]-snapshot.gridX)<1))throw Error('Compact hero escaped its grid column: '+JSON.stringify(snapshot));
+      }else if(snapshot.defaultGoal!==null&&!(Math.abs(snapshot.hero[0]-snapshot.defaultGoal)<1)){
+        throw Error('Default wide hero does not occupy its saved 28% rail: '+JSON.stringify(snapshot));
+      }
     }
     expectCompactRail(start);
     for(let frame=0;frame<4;frame++){
@@ -106,12 +116,12 @@ async function survey(){
 }
 
 async function verifyContainment(){
-  const groups=[...document.querySelectorAll('.accountMatch')],refs=groups.filter(r=>r.hasAttribute('data-mm-rail-reference'));
-  const row=refs[0],area=row.querySelector('.matchClipRegion'),toggle=row.querySelector('.matchExpand');
+  const groups=[...document.querySelectorAll('.accountMatch')];
+  const row=groups[0],area=row.querySelector('.matchClipRegion'),toggle=row.querySelector('.matchExpand');
   const closed=area.hidden;
   if(closed)toggle.click();
   for(let i=0;i<90&&(area.hidden||area.hasAttribute('data-moving'));i++)await new Promise(requestAnimationFrame);
   if(area.hidden||area.hasAttribute('data-moving'))throw Error('clip region failed to open for geometry check');
-  const styles={groups:groups.length,references:refs.length,accounts:document.querySelectorAll('.accountSection').length,refStyle:getComputedStyle(row).contentVisibility,skipped:groups.filter(r=>getComputedStyle(r).contentVisibility==='auto').length,clips:getComputedStyle(area).contentVisibility};
+  const styles={groups:groups.length,skipped:groups.filter(r=>getComputedStyle(r).contentVisibility==='auto').length,clips:getComputedStyle(area).contentVisibility};
   if(closed)toggle.click();return styles;
 }
