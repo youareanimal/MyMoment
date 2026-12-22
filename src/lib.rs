@@ -1,5 +1,10 @@
 //! Only this application's SQLite index is writable by the scanner.
 mod aclos;
+mod val_evidence;
+mod val_history;
+mod val_log_history;
+mod val_job_logs;
+mod val_labels;
 pub mod artwork;
 pub mod artwork_status;
 mod discover;
@@ -391,39 +396,10 @@ fn scan_core(db:&mut Connection, env:&Environment, phase: impl Fn(u8), log_roots
     // 这些标签由当次对局数据推导，先清掉旧值，让走快速路径的录像也能被
     // 重新判断；media::probe 产生的真实读取错误不在此列，保持原样。
     tx.execute(
-        "UPDATE videos SET issue='' WHERE issue IN ('靶场','自定义游戏','无法识别名字','对局信息不完整')",
+        "UPDATE videos SET issue='' WHERE issue IN ('靶场','自定义游戏','无法识别名字','对局信息不完整','对局资料冲突')",
         [],
     )?;
-    // 靶场、自定义游戏、无法识别的占位英雄名，以及缺少地图和模式的对局，
-    // 都归入「异常文件」而不是从列表隐藏。
-    tx.execute(
-        "UPDATE videos SET issue='靶场' WHERE issue='' AND EXISTS (
-            SELECT 1 FROM official o JOIN matches m ON m.account=o.account AND m.mid=o.mid
-            WHERE o.key=videos.key AND o.size=videos.size
-              AND (lower(coalesce(json_extract(m.meta,'$.mode'),''))='shootingrange'
-                OR lower(coalesce(json_extract(m.meta,'$.map'),''))='rangev2')
-        )",
-        [],
-    )?;
-    tx.execute(
-        "UPDATE videos SET issue='自定义游戏' WHERE issue='' AND EXISTS (
-            SELECT 1 FROM official o JOIN matches m ON m.account=o.account AND m.mid=o.mid
-            WHERE o.key=videos.key AND o.size=videos.size
-              AND lower(coalesce(json_extract(m.meta,'$.mode'),'')) IN ('customgame','custom game','自定义游戏')
-        )",
-        [],
-    )?;
-    tx.execute(
-        "UPDATE videos SET issue='无法识别名字' WHERE issue='' AND EXISTS (
-            SELECT 1 FROM official o JOIN matches m ON m.account=o.account AND m.mid=o.mid
-            WHERE o.key=videos.key AND o.size=videos.size
-              AND (coalesce(json_extract(m.meta,'$.hero'),'')=''
-                OR lower(coalesce(json_extract(m.meta,'$.hero'),''))='abilitydraftagent')
-              AND NOT (coalesce(json_extract(m.meta,'$.map'),'')=''
-                AND coalesce(json_extract(m.meta,'$.mode'),'')='')
-        )",
-        [],
-    )?;
+    tx.execute(include_str!("match_file_issues.sql"), [])?;
     // 官方对局缺少地图和模式时，把该对局的录像归入「异常文件」。
     tx.execute(
         "UPDATE videos SET issue='对局信息不完整' WHERE issue='' AND EXISTS (
@@ -434,6 +410,18 @@ fn scan_core(db:&mut Connection, env:&Environment, phase: impl Fn(u8), log_roots
         )",
         [],
     )?;
+    val_history::prune(&tx)?;
+    val_evidence::refresh(&tx, env)?;
+    // A repaired VAL metadata label is not a media error. Keep invalid files,
+    // training/custom games and every other game untouched.
+    tx.execute("UPDATE videos SET issue='' WHERE game='val'
+        AND issue IN ('无法识别名字','对局信息不完整') AND EXISTS (
+          SELECT 1 FROM val_evidence_view ev WHERE ev.video=videos.id
+           AND length(coalesce(json_extract(ev.meta,'$.hero'),''))>0
+           AND (length(coalesce(json_extract(ev.meta,'$.map'),''))>0
+                OR length(coalesce(json_extract(ev.meta,'$.mode'),''))>0)
+           AND lower(coalesce(json_extract(ev.meta,'$.mode'),'')) NOT IN ('customgame','custom game','自定义游戏','shootingrange')
+           AND lower(coalesce(json_extract(ev.meta,'$.map'),'')) <> 'rangev2')",[])?;
     tx.commit()?;
     phase(5);
     db.query_row("SELECT count(*),total(game='lol'),total(game='val'),total(o.key IS NOT NULL AND issue=''),total(o.key IS NULL AND issue=''),total(issue<>''),coalesce(sum(v.size),0),total(o.poster<>'') FROM videos v LEFT JOIN official o ON v.key=o.key AND v.size=o.size WHERE online AND NOT hidden",[],|r|{

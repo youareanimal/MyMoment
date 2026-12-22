@@ -1,6 +1,7 @@
+import { usePlayerSkinLabel } from "./player-skin-label";
 import { ArtworkInspection, useArtReload } from "./artwork-inspection";
 import * as Dialog from "@radix-ui/react-dialog";
-import { markNames } from "./model";
+import { markNames, valorantSourceText } from "./model";
 import { artworkFailed, hasLocalArtwork, localOnlyArtwork, matchArtwork, useArtworkEpoch } from "./game-art";
 import { artworkUrl } from "./online-art";
 import { cva, type VariantProps } from "class-variance-authority";
@@ -8,6 +9,7 @@ import { twMerge } from "tailwind-merge";
 import { Slot } from "@radix-ui/react-slot";
 import {
   type ComponentProps,
+  type CSSProperties,
   type ReactNode,
   useCallback,
   useEffect,
@@ -153,7 +155,7 @@ export function Face({ game, src, fallback, inspect, banner, alternate }: { game
         <Art src={active} pending={loaded !== active} onLoad={() => setLoaded(active)}
           onError={() => setBroken(old => new Set([...(old ?? []), active]))} />
       )}
-      {inspect&&src&&<ArtworkInspection label="英雄头像" source={src} shown={active} loader={loader} selector="img.art" banner={banner} alternate={alternate}/>}
+      {inspect&&(src||alternate)&&<ArtworkInspection label="英雄头像" source={src} shown={active} loader={loader} failed={!active&&(!!src&&!!broken?.has(src)||!!alternate)} fallback={src&&!!broken?.has(src)&&active===fallback&&fallback?{label:"备用头像",missed:src}:undefined} selector="img.art" banner={banner} alternate={alternate}/>}
     </span>
   );
 }
@@ -287,7 +289,7 @@ export function Card({
         ) : v.online && !v.issue && !bad ? (
           <span className="coverPending" aria-hidden="true" />
         ) : (
-          <span className="fallback">
+          <span className="fallback" title={bad && v.online && !v.issue ? "未能生成封面。请检查录像能否播放，以及 Windows 是否支持此视频编码（N 版可能需要媒体功能包）。" : undefined}>
             {v.issue ? <TriangleAlert /> : <Film />}
             {v.issue || (!v.online ? "磁盘离线" : "无封面")}
           </span>
@@ -384,7 +386,7 @@ function readPlaybackVolume(): number {
 }
 
 export function Player({
-  v,
+  v, dossier, poster, skinId, skinName,
   run,
   close,
   manage,
@@ -392,6 +394,10 @@ export function Player({
   blocked,
 }: {
   v: Video;
+  dossier: boolean;
+  poster: ReactNode;
+  skinId?: number;
+  skinName?: string;
   blocked: boolean;
   run: (op: string, ids: number[], value?: string) => void;
   close: () => void;
@@ -418,6 +424,8 @@ export function Player({
   const validMarks = marks.filter(
     (m) => duration > 0 && m.ms >= 0 && m.ms <= duration && m.type in markNames,
   );
+  const skin = usePlayerSkinLabel(skinId, skinName, localOnlyArtwork());
+  const playerHero = skin || heroLabel(v) || (v.game === "val" ? "未记录特工" : "未记录英雄");
   const score = matchScore(v);
   const silent = muted || volume === 0;
   const volumePercent = silent ? 0 : Math.round(volume * 100);
@@ -472,8 +480,29 @@ export function Player({
   useEffect(() => {
     if (blocked) ref.current?.pause();
   }, [blocked]);
+  const toggle = useCallback(() => {
+    const x = ref.current;
+    if (!x || blocked) return;
+    if (x.paused) {
+      void x.play().catch((e: DOMException) => {
+        if (e.name !== "AbortError")
+          setPlayerMessage("未能开始播放，请重试或检查视频编码。");
+      });
+    } else x.pause();
+  }, [blocked]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // This is a non-modal preview: never steal Space from the library, text
+      // fields, sliders, menus, or buttons (which already handle it natively).
+      if (e.key === " " && !blocked && !e.defaultPrevented && !e.isComposing &&
+          !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && ref.current &&
+          e.target instanceof Element && box.current?.closest(".mm-playerWindow")?.contains(e.target) &&
+          !(e.target instanceof HTMLElement && e.target.isContentEditable) &&
+          !e.target.closest("button,a[href],input,textarea,select,summary,[role=button],[role=slider],[role^=menu],[role=textbox]")) {
+        e.preventDefault();
+        if (!e.repeat) toggle();
+        return;
+      }
       if (
         e.key === "Escape" &&
         !blocked &&
@@ -484,17 +513,7 @@ export function Player({
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [blocked, close]);
-  const toggle = () => {
-    const x = ref.current;
-    if (!x || blocked) return;
-    if (x.paused) {
-      void x.play().catch((e: DOMException) => {
-        if (e.name !== "AbortError")
-          setPlayerMessage("未能开始播放，请重试或检查视频编码。");
-      });
-    } else x.pause();
-  };
+  }, [blocked, close, toggle]);
   const seek = (t: number) => {
     const el = ref.current;
     if (el && duration && Number.isFinite(t)) {
@@ -517,6 +536,7 @@ export function Player({
       <div className="mm-playerMedia">
       <div
         className="viewer"
+        tabIndex={-1}
         ref={box}
         onKeyDown={(e) => {
           if (e.key === "Escape" && document.fullscreenElement) {
@@ -569,13 +589,14 @@ export function Player({
                 value={pos}
                 disabled={!duration}
                 style={{
-                  background:
+                  backgroundImage:
                     "linear-gradient(90deg,var(--accent) " +
                     (duration ? (pos / duration) * 100 : 0) +
                     "%,#42474e 0)",
                 }}
                 onChange={(e) => seek(+e.target.value)}
               />
+              <div className="mm-playerCueTrack">
               {validMarks.map((m) => (
                 <button
                   key={m.type + m.ms}
@@ -585,6 +606,7 @@ export function Player({
                   onClick={() => seek(m.ms - 1500)}
                 />
               ))}
+              </div>
             </div>
             <div className="flex items-center gap-2">
               <Button variant="icon" onClick={toggle} title="播放或暂停">
@@ -661,6 +683,26 @@ export function Player({
           {playerMessage}
         </p>
       )}
+        {dossier ? (
+        <footer className="pv-file">
+          <div className="pv-hero"><div className="insPortrait"><Face game={v.game} src={portrait}/></div>
+            <div><span className="pv-heroKicker">{v.game === "lol" ? (skin ? "本场皮肤" : "本场英雄") : "本场特工"}</span><b>{playerHero}</b></div>
+          </div>
+          <div className="pv-fileIdentity"><span className="pv-label">录像文件</span><strong>{v.path.split(/[\\/]/).at(-1) || title(v)}</strong>
+
+          <div className="pv-fileMeta"><span>{date(v)}</span><span>{v.w && v.h ? v.w + " × " + v.h : "分辨率未知"}</span>{v.fps && <span>{v.fps} FPS</span>}<span>{size(v.size)}</span><span>{status(v)}</span></div>
+          {(v.collection || v.tags.length > 0) && <div className="pv-path">{[v.collection, ...v.tags].filter(Boolean).join(" · ")}</div>}
+          <p className="pv-path" title={v.path}>{v.path}</p>
+          </div>
+            <div className="selectedActions pv-fileButtons">
+              <Button variant="icon" onClick={() => run(v.star ? "unstar" : "star", [v.id])} title={v.star ? "取消收藏" : "收藏"}><Heart fill={v.star ? "currentColor" : "none"} /></Button>
+              <Button onClick={manage}><Tags/>管理</Button>
+              <Button disabled={!v.online} onClick={() => run("show", [v.id])}><FolderOpen/>文件位置</Button>
+              <Button disabled={!v.online} onClick={() => run("export", [v.id])}><ArrowDownToLine/>导出</Button>
+              {recycle && <Button variant="icon" onClick={recycle} title="移到 Windows 回收站"><Trash2/></Button>}
+            </div>
+        </footer>
+        ) : (
         <div className="mm-playerClipSummary">
           <div className="mm-playerClipActions">
         <div className="titleLine">
@@ -716,8 +758,30 @@ export function Player({
           <p title={v.path}>{v.path}</p>
         </div>
         </div>
+        )}
       </div>
-      <div className="inspectBody">
+      <div className={dossier ? "pv-detailsColumn" : "pv-detailsColumn pv-classicBackdrop"}>
+        {!dossier && poster && <div className="pv-classicImage" aria-hidden="true">{poster}</div>}
+      <div className={dossier ? "inspectBody pv-dossier" : "inspectBody"}
+        role={dossier ? "complementary" : undefined} aria-label={dossier ? "对局资料" : undefined}
+        data-recording-game={dossier ? v.game : undefined}>
+        {dossier ? <>
+        <div className="pv-cover">
+          <div className="pv-coverArt" aria-hidden="true">{poster}</div>
+          {!poster && <span className="pv-coverEmpty">暂无英雄海报</span>}
+          <div className="pv-gameLabel"><i/>{games[v.game]}</div>
+
+        </div>
+        <div className="pv-scoreline">
+          <div><label>对局结果</label><b className={v.won == null ? "" : v.won ? "pv-won" : "pv-lost"}>{v.won==null?"未知":v.won?"胜利":"失败"}{score && <small title={matchScoreTitle(v.game)}>{score}</small>}</b></div>
+          <div><label>K / D / A</label><b>{v.kills==null?"—":[v.kills,v.deaths??"—",v.assists??"—"].join(" / ")}</b></div>
+        </div>
+        <dl className="pv-facts">
+          <dt>账号</dt><dd>{account(v)}</dd>
+          <dt>地图</dt><dd>{v.map || "未识别"}</dd>
+          <dt>模式</dt><dd>{v.mode || "未记录"}</dd>
+        </dl>
+        </> : (
         <div className="eventList">
           <div className="titleLine">
             <h3>对局信息</h3>
@@ -728,7 +792,7 @@ export function Player({
               <Face game={v.game} src={portrait} />
             </div>
             <div className="metaTitle">
-              <b>{heroLabel(v) || "未记录英雄"}</b>
+              <b>{playerHero}</b>
               <span>
                 {v.kills == null
                   ? "未记录战绩"
@@ -747,6 +811,7 @@ export function Player({
             </span>
           </div>
           <dl className="infoGrid">
+            {valorantSourceText(v) && <><dt>资料来源</dt><dd>{valorantSourceText(v)}</dd></>}
             <dt>账号</dt>
             <dd>{account(v)}</dd>
             <dt>地图</dt>
@@ -755,13 +820,14 @@ export function Player({
             <dd>{v.mode || "未记录"}</dd>
           </dl>
         </div>
+        )}
         {validMarks.length > 0 && playable && (
           <div className="eventList mm-playerHighlights">
             <div className="titleLine">
-              <h3>候选事件</h3>
-              <span>提前 1.5 秒定位</span>
+              <h3>候选事件{dossier && <em>{validMarks.length}</em>}</h3>
+              {!dossier && <span>提前 1.5 秒定位</span>}
             </div>
-            <div className="events">
+            <div className="events" style={{ "--mm-event-clock": clock(duration).length + "ch" } as CSSProperties}>
               {validMarks.map((m, i) => (
                 <button
                   key={m.type + m.ms}
@@ -776,14 +842,16 @@ export function Player({
                   title={"跳转到 " + clock(Math.max(0, m.ms - 1500))}
                 >
                   <span>{clock(m.ms)}</span>
-                  <i />
+                  <span className="pv-eventAxis" aria-hidden="true"><i /></span>
                   <b>{markNames[m.type]}</b>
                   <Play />
                 </button>
               ))}
             </div>
+            {dossier && <div className="pv-eventHint"><Play size={11} aria-hidden="true"/>点击事件，提前 1.5 秒播放</div>}
           </div>
         )}
+      </div>
       </div>
     </div>
   );

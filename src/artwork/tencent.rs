@@ -10,6 +10,9 @@ const ICON: &str = "https://game.gtimg.cn/images/lol/act/img/skin/small_";
 #[serde(rename_all = "camelCase")]
 struct Skin {
     skin_id: String,
+    // An invalid label must never invalidate a usable image record.
+    #[serde(default)]
+    name: serde_json::Value,
     hero_id: String,
     chromas: String,
     #[serde(default)]
@@ -70,6 +73,14 @@ impl SkinIndex {
     pub(super) fn avatar(&self) -> Option<&str> {
         allowed_file(&self.base()?.1.icon_img, ICON)
     }
+    pub(super) fn label(&self, id: i64) -> Option<&str> {
+        let (parent, _) = self.target(Some(id))?;
+        let skin = self.0.get(&id)?;
+        if id % 1000 == 0 || skin.is_base == "1" { return None; }
+        let exact = super::skin_labels::chinese_label(&skin.name);
+        exact.or_else(|| self.0.get(&parent).filter(|s| s.is_base != "1")
+            .and_then(|s| super::skin_labels::chinese_label(&s.name)))
+    }
     pub(super) fn target(&self, requested: Option<i64>) -> Option<(i64, Option<&str>)> {
         let id = requested.or_else(|| self.base().map(|(id, _)| *id))?;
         let skin = self.0.get(&id)?;
@@ -110,6 +121,25 @@ pub(super) fn val_map(asset: &str, key: Option<&str>) -> Option<String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn verified_labels_do_not_depend_on_available_art() {
+        let bytes = serde_json::to_vec(&json!({"hero":{"heroId":"777"}, "skins":[
+            {"skinId":"777000","heroId":"777","chromas":"0","isBase":"1","name":"封魔剑魂"},
+            {"skinId":"777035","heroId":"777","chromas":"0","name":"墨之影武者 永恩"},
+            {"skinId":"777044","heroId":"777","chromas":"1","chromasBelongId":"777035","name":"墨之影武者 永恩 灵墨刻影"},
+            {"skinId":"777045","heroId":"777","chromas":"1","chromasBelongId":"777035","name":100},
+            {"skinId":"777046","heroId":"777","chromas":"1","chromasBelongId":"778001","name":"错误"},
+            {"skinId":"777047","heroId":"777","chromas":"0","name":"777047"}
+        ]})).unwrap();
+        let index = SkinIndex::parse(&bytes,777).unwrap();
+        assert_eq!(index.label(777000), None);
+        assert_eq!(index.label(777035), Some("墨之影武者 永恩"));
+        assert_eq!(index.label(777044), Some("墨之影武者 永恩 灵墨刻影"));
+        assert_eq!(index.label(777045), index.label(777035));
+        for id in [777046,777047,777048,778044] { assert_eq!(index.label(id),None); }
+        assert_eq!(index.target(Some(777044)), Some((777035,None)));
+    }
 
     #[test]
     fn matches_exact_skin_and_only_local_nonchroma_parent() {

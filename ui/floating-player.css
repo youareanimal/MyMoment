@@ -15,7 +15,7 @@
   padding: 0;
   overflow: hidden;
   color: var(--ink);
-  background: color-mix(in srgb, var(--base, #101722) 87%, transparent);
+  background: transparent;
   border: 0;
   border-radius: 0;
   -webkit-backdrop-filter: var(--mm-panel-frost, none);
@@ -27,7 +27,6 @@
 .mm-playerTitlebar {
   display: flex; align-items: center; gap: 6px; padding: 0 12px;
   flex: none; min-height: 64px;
-  background: linear-gradient(90deg, rgb(var(--rgb) / .09), transparent 74%);
 }
 .mm-playerHandle {
   flex: 1; align-self: stretch; min-width: 0; display: flex; align-items: center;
@@ -66,7 +65,6 @@
   overflow:hidden;
   pointer-events:none;
   z-index:-1;
-  background:linear-gradient(134deg,rgb(var(--rgb) / .12),transparent 65%);
 }
 .mm-playerBackdrop img {
   position:absolute;
@@ -85,8 +83,8 @@
   content:"";
   position:absolute;
   inset:0;
-  background:linear-gradient(90deg,var(--base,#101722) 0%, transparent 76%),
-    linear-gradient(180deg,transparent 0%,color-mix(in srgb,var(--base,#101722) 72%,transparent) 100%);
+  /* The per-game mask sits above the optional blurred artwork, below playback. */
+  background:rgb(var(--mm-mask-rgb,var(--mm-base-rgb,20 25 31)) / var(--mm-mask-opacity,0));
 }
 .mm-playerWindow :is(.controls,.inspectBody,.playerMessage,.viewer:not(:fullscreen),button,input,select) {border-radius:0;}
 .mm-playerWindow .viewer video {filter:none;}
@@ -95,7 +93,7 @@
    long metadata or a short desktop window makes it necessary. */
 .mm-playerWindow .mm-playerColumns {
   display:grid;
-  grid-template-columns:minmax(0,1fr) minmax(245px,29%);
+  grid-template-columns:minmax(0,1fr) fit-content(20rem);
   gap:16px;
   padding:12px 14px 14px;
   align-items:start;
@@ -143,10 +141,22 @@
 .mm-playerWindow .inspectBody > .eventList:first-child {padding-top:2px;}
 .mm-playerWindow .mm-playerHighlights .events {max-height:152px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;}
 @container player (min-width:741px) {
-  .mm-playerWindow .mm-playerColumns .viewer:not(:fullscreen) {max-height:max(120px,calc(var(--mm-player-height, 100dvh) - 260px));}
-}
-@media (741px <= width <= 800px) and (height <= 620px) {
-  .mm-playerWindow .mm-playerColumns .viewer:not(:fullscreen) {max-height:max(110px,calc(var(--mm-player-height, 100dvh) - 290px));}
+  /* The title, clip details and resize grip keep their natural height; only
+     playback grows into free space. Short windows can still scroll. */
+  .mm-playerScroll {display:flex; flex-direction:column; flex:1 1 auto;}
+  .mm-playerWindow .mm-playerColumns {
+    flex:1 1 auto; min-height:0; grid-template-rows:minmax(0,1fr);
+    align-items:stretch; padding-bottom:2px;
+  }
+  .mm-playerWindow .mm-playerMedia {display:flex; flex-direction:column; min-height:0;}
+  .mm-playerWindow .mm-playerColumns .viewer:not(:fullscreen) {
+    flex:1 1 auto; width:100%; min-height:120px; max-height:none;
+  }
+  .mm-playerWindow .mm-playerMedia > :not(.viewer) {flex:none;}
+  .mm-playerWindow .mm-playerClipSummary .selectedActions {margin-bottom:0;}
+  .mm-playerWindow .mm-playerColumns > .inspectBody {
+    min-width:245px; min-height:0; max-height:none; overflow-wrap:anywhere;
+  }
 }
 .mm-playerResizeBar {
   flex: none; display: flex; justify-content: flex-end; margin-top: auto;
@@ -157,3 +167,73 @@
 }
 .mm-playerResize:is(:hover,:focus-visible,[data-dragging]) {color:var(--ink);}
 .mm-playerResize:focus-visible {outline:2px solid var(--focus); outline-offset:-2px;}
+
+/* A separate cue lane leaves the slider itself draggable even at a kill. */
+.mm-playerWindow .viewer .track {--mm-thumb:10px; height:30px;}
+.mm-playerWindow .viewer .track input {
+  height:22px;
+  background-size:100% 3px;
+  background-position:center;
+  background-repeat:no-repeat;
+}
+.mm-playerWindow .viewer .track input::-webkit-slider-thumb {width:var(--mm-thumb); height:var(--mm-thumb);}
+.mm-playerCueTrack {position:absolute; inset:0 calc(var(--mm-thumb) / 2); pointer-events:none;}
+.mm-playerWindow .track .marker {
+  top:1px; width:9px; height:9px; padding:0; pointer-events:auto;
+  border:0;
+}
+/* The common glass-button rules clear button fills. Paint the cue itself,
+   independently of that hit target, so it contrasts with bright and dark film. */
+.mm-playerWindow .track .marker::before {
+  content:""; position:absolute; inset:0; pointer-events:none;
+  background:#ffd36d; border:1px solid #241806; box-shadow:0 0 0 1px #fff9,0 2px 4px #000c;
+}
+.mm-playerWindow .track .marker.death::before {background:#ff8585;}
+.mm-playerWindow .track .marker:is(:hover,:focus-visible)::before {background:white; outline:2px solid white; outline-offset:1px;}
+
+/* Classic keeps the existing body. The header only adds a skin name when it
+   isn't already shown with the recording. Long event lists scroll in-place. */
+[data-player-layout="classic"] .mm-playerTitlebar {min-height:40px;}
+[data-player-layout="classic"] .mm-playerHeading {display:flex;align-items:center;gap:10px;overflow:hidden;}
+[data-player-layout="classic"] .mm-playerHeading > h2 {flex:none;font-size:15px;}
+@container player (min-width:741px) {
+  .mm-playerWindow[data-player-layout="classic"] .mm-playerColumns > .inspectBody {
+    display:flex;flex-direction:column;min-height:0;
+  }
+  [data-player-layout="classic"] .inspectBody > .eventList:first-child {flex:none;}
+  .mm-playerWindow[data-player-layout="classic"] .mm-playerHighlights {
+    display:flex;flex-direction:column;flex:1 1 auto;min-height:96px;padding-bottom:0;
+  }
+  .mm-playerWindow[data-player-layout="classic"] .mm-playerHighlights .events {
+    flex:1 1 auto;min-height:33px;max-height:none;overflow:auto;
+  }
+}
+/* Both layouts use an actual column for connecting lines and the diamond,
+   rather than separate horizontal offsets that drift with text size. */
+.mm-playerWindow .mm-playerHighlights .events button { display:grid; position:relative; grid-template-columns:max(40px,var(--mm-event-clock,5ch)) 11px minmax(0,1fr) 12px; align-items:center; gap:7px; height:31px; padding:0 8px; }
+.mm-playerWindow .mm-playerHighlights .events button > span { width:auto; min-width:0; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.mm-playerWindow .mm-playerHighlights .events button .pv-eventAxis { display:grid; place-items:center; position:relative; align-self:stretch; }
+.mm-playerWindow .mm-playerHighlights .events button:not(:last-child)::before { content:none; }
+.pv-eventAxis::before,.pv-eventAxis::after { position:absolute; content:""; left:50%; width:1px; transform:translateX(-50%); background:color-mix(in srgb,var(--ink) 35%,transparent); }
+.pv-eventAxis::before { inset-block:0 calc(50% + 4px); } .pv-eventAxis::after { inset-block:calc(50% + 4px) 0; }
+.mm-playerWindow .mm-playerHighlights .events button:first-child .pv-eventAxis::before,.mm-playerWindow .mm-playerHighlights .events button:last-child .pv-eventAxis::after { content:none; }
+
+/* A dedicated, stationary backdrop behind the match dossier keeps the actual
+   video unfiltered. The ambient echo and the main image share the browser cache.
+   The gradient belongs to the artwork (not a fixed color mask over the window). */
+.pv-detailsColumn {display:contents;}
+.mm-playerWindow .pv-classicBackdrop {position:relative;isolation:isolate;display:flex;min-width:0;min-height:0;}
+.mm-playerWindow .pv-classicBackdrop > .inspectBody {
+  position:relative;display:flex;flex-direction:column;
+  flex:1;min-width:0;min-height:0;margin:0;padding:2px 4px 8px;overflow:auto;scrollbar-width:thin;overflow-wrap:anywhere;
+}
+.pv-classicImage {position:absolute;z-index:-1;inset:0;pointer-events:none;overflow:hidden;}
+.pv-classicImage img {width:100%;height:100%;object-fit:cover;object-position:center top;opacity:var(--mmp-hero-bg-alpha,.40);}
+.pv-classicImage::after {content:"";position:absolute;inset:0;background:linear-gradient(175deg,transparent,rgb(2 8 13 / .32) 47%,rgb(2 8 13 / .6));background-color:rgb(var(--mm-mask-rgb) / var(--mm-mask-opacity,0));}
+.mm-playerWindow .mm-playerBackdrop img.pv-ambientImage {inset:-8%;width:116%;height:116%;filter:blur(26px);opacity:calc(var(--mmp-hero-bg-alpha,.40) * .34);mask-image:none;}
+@container player (min-width:741px) {
+  .mm-playerWindow .pv-classicBackdrop {min-width:245px;max-width:20rem;}
+}
+@container player (max-width:740px) {
+  .mm-playerWindow .pv-classicBackdrop > .inspectBody {overflow:visible;padding:0;}
+}

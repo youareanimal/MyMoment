@@ -373,8 +373,9 @@ test("direct text drag takes the same bounded positions as keyboard sliders",()=
 });
 
 
-test("large recording groups use off-screen content skipping",()=>{
- const css=readFileSync(new URL("../ui/style.css",import.meta.url),"utf8");
- assert.match(css, /\.accountMatch\\s*\\{[\\s\\S]*content-visibility:\\s*auto/);
- assert.match(css, /contain-intrinsic-size:\\s*0\\s+180px/);
+test("offscreen match groups and clip grids keep skipping outside responsive resets",()=>{
+ const css=["style.css","crimson.css"].map(file=>readFileSync(new URL("../ui/"+file,import.meta.url),"utf8")).join("\n");
+ assert.match(css,/\.accountMatch\s*\{[^}]*content-visibility:\s*auto/);
+ assert.match(css,/#root\[data-mm-refresh-rails\] \.accountMatch\s*\{[^}]*content-visibility:\s*visible/);
+ assert.match(css,/\.matchClipRegion:not\(\[hidden\]\):not\(\[data-moving\]\)\s*\{[^}]*content-visibility:\s*auto/);
 });
