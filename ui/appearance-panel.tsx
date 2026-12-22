@@ -1,4 +1,4 @@
-import { autoMaskColor, dominantWallpaperColor, menuMaskInk, wallpaperAccent } from "./mask-color";
+import { autoMaskColor, contextMaskInk, dominantWallpaperColor, visibleWallpaperTone, wallpaperAccent } from "./mask-color";
 import {PosterSettings} from "./poster-desktop";
 import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -24,7 +24,7 @@ const cssKeys = [
   "--mm-lol-tab-rgb", "--mm-val-tab-rgb", "--mm-game-tab-glow-width", "--mm-game-tab-glow-alpha",
   "--mm-tab-bottom-width", "--mm-tab-bottom-height", "--mm-tab-bottom-alpha",
   "--mm-tab-press-width-multiplier", "--mm-tab-press-opacity-multiplier",
-  "--mm-mask-rgb", "--mm-context-ink", "--mm-context-hover-ink",
+  "--mm-mask-rgb", "--mm-context-ink", "--mm-context-hover-ink", "--mm-context-heading-ink",
 ] as const;
 const labels = { lol: "英雄联盟", val: "无畏契约" };
 function rgb(hex: string) {
@@ -41,8 +41,10 @@ function applyLook(game: AppearanceGame, profiles: AppearanceConfig["profiles"],
   const pressBoosts = gameTabPressBoosts(layout);
   const automatic = autoMaskColor(wallpaperTone,c.base,c.ink);
   const mask = c.maskColor ?? automatic;
+  const backdrop = visibleWallpaperTone(wallpaperTone,c.base,c.brightness);
+  const textAccent = c.textAccent ?? defaultTextAccent[game];
   const vars = [
-    themes[game], rgb(themes[game]), c.base, rgb(c.base), c.ink, c.textAccent ?? defaultTextAccent[game], c.textAccent ?? defaultTextAccent[game],
+    themes[game], rgb(themes[game]), c.base, rgb(c.base), c.ink, textAccent, textAccent,
     String(c.menuScrim / 100),
     String(c.brightness / 100), String(layout.font / 100), String(layout.spacing / 100),
     panelBlur ? "blur(" + panelBlur + "px)" : "none", matchSpotlight + "%", String(matchSpotlightOpacity / 100),
@@ -51,8 +53,9 @@ function applyLook(game: AppearanceGame, profiles: AppearanceConfig["profiles"],
     String(1 + pressBoosts.gameTabPressRangeBoost / 100),
     String(1 + pressBoosts.gameTabPressOpacityBoost / 100),
     rgb(mask),
-    menuMaskInk(mask,c.menuScrim,automatic,c.ink),
-    menuMaskInk(mask,c.menuScrim+(100-c.menuScrim)*.43,automatic,c.ink),
+    contextMaskInk(mask,c.menuScrim,backdrop,c.ink),
+    contextMaskInk(mask,c.menuScrim,backdrop,c.ink,true),
+    contextMaskInk(mask,c.menuScrim,backdrop,textAccent),
   ];
   h.dataset.appearanceGame = game;
   h.dataset.appearanceTypography = layout.typography;
@@ -60,6 +63,8 @@ function applyLook(game: AppearanceGame, profiles: AppearanceConfig["profiles"],
   h.dataset.appearanceItemBorders = layout.itemBorders ? "on" : "off";
   h.dataset.appearanceMatchSpotlight = matchSpotlight > 0 && matchSpotlightOpacity > 0 ? "on" : "off";
   h.classList.toggle("mm-has-wallpaper", c.paper !== "off");
+  h.toggleAttribute("data-mm-mask-visible",c.menuScrim>0);
+  h.toggleAttribute("data-mm-mask-opaque",c.menuScrim===100);
   cssKeys.forEach((key, i) => h.style.setProperty(key, vars[i]));
   applyTypography(h, layout, layout.fontSettings);
 }

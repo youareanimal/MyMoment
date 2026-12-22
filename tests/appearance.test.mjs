@@ -234,3 +234,14 @@ test("automatic wallpaper accent uses a representative hue; default text stays g
   assert.equal(parseAppearance(doc({accent:"#79a8aa",accentSource:"wallpaper"},{}),"lol").profiles.lol.accentSource,"wallpaper");
   assert.equal(parseAppearance(doc({accent:"#d2ae72",accentSource:"manual"},{}),"lol").profiles.lol.accentSource,"manual");
 });
+
+test("transparent menu contrast uses rendered wallpaper, not the dark auto mask",async()=>{
+  const {contextMaskInk,visibleWallpaperTone}=await import("../ui/mask-color.ts");
+  const bright=visibleWallpaperTone("#ffffff","#07131d",94);
+  assert.equal(bright,"#f0f0f0");
+  assert.equal(contextMaskInk("#161920",0,bright,"#f3e7d0"),"#10131a");
+  assert.equal(contextMaskInk("#f8f8f8",100,"#07131d","#d2ae72"),"#10131a");
+  assert.equal(contextMaskInk("#777777",100,"#07131d","#d2ae72"),"#000000");
+  assert.equal(contextMaskInk("#07131d",0,"#07131d","#d2ae72"),"#d2ae72");
+  assert.equal(visibleWallpaperTone(undefined,"#0e151a",94),"#0e151a");
+});

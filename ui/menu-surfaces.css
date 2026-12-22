@@ -4,7 +4,7 @@
   box-shadow:0 5px 22px rgb(0 0 0 /.20);color:var(--ink,#eef3fa);text-shadow:0 1px 3px #0008;
 }
 .mmContextMenu{min-width:min(176px,calc(100vw - 16px));padding:6px;}
-.mmContextMenu .mmMenuHeading{padding-block:3px 8px;color:var(--mm-text-accent,var(--accent));}
+.mmContextMenu .mmMenuHeading{padding-block:3px 8px;color:var(--mm-context-heading-ink,var(--mm-text-accent,var(--accent)));}
 .mmContextMenu .mmMenuHeading::before{background:var(--accent);}
 
 /* The original square menu geometry stays intact. A one-pixel inset outline

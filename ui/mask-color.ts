@@ -58,7 +58,26 @@ export function menuMaskInk(mask: string, opacity: number, backdrop: string, pre
   const background=luminance(layer.map((v,i)=>v*alpha+under[i]*(1-alpha)));
   const prefer=luminance(rgb(preferred));
   if(contrast(background,prefer)>=4.5)return preferred;
-  return contrast(background,0)>=contrast(background,1)?"#10131a":"#f5f7fb";
+  const dark=contrast(background,0)>=contrast(background,1);
+  const neutral=dark?"#10131a":"#f5f7fb";
+  return contrast(background,luminance(rgb(neutral)))>=4.5?neutral:dark?"#000000":"#ffffff";
+}
+
+/** Mirror the wallpaper's saturation and brightness filters before
+ * computing contrast against menu text. Use the actual image tone, not the
+ * deliberately darkened color proposed for the overlay. */
+export function visibleWallpaperTone(tone: string | undefined, fallback: string, brightness: number) {
+  if (!tone) return fallback;
+  const channels=rgb(tone);
+  const neutral=channels[0]*.213+channels[1]*.715+channels[2]*.072;
+  return hex(channels.map(v=>Math.max(0, Math.min(255, (v*.84+neutral*.16)*brightness/100))));
+}
+
+/** One shared mask behind the menu and a second on the menu itself, with
+ * a softer third layer on hovered/selected rows. CSS source-over alpha. */
+export function contextMaskInk(mask: string, opacity: number, backdrop: string, preferred: string, hover = false) {
+  const alpha = Math.max(0, Math.min(1,opacity/100));
+  return menuMaskInk(mask, 100 * (1 - (1-alpha)**2 * (hover ? .57 : 1)), backdrop, preferred);
 }
 
 /** Accent colors are sampled independently of mask tones. Saturated pixels
