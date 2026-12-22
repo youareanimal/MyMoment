@@ -431,7 +431,7 @@ function MatchSection({
     matchMapView(game, details?.map, details?.mode, !!identity);
   const inlineMapBadgeSrc = artworkUrl(inlineMapBadge, artworkEpoch, localOnlyArtwork());
   const championTitle = game === "lol" ? nationalChampionTitle(details?.hero ?? details?.heroLabel, details?.heroEn) : undefined;
-  const heading = championTitle || details?.heroLabel || details?.hero || (identity ? "已关联对局" : "未关联对局");
+  const heading = championTitle || details?.heroLabel || details?.hero || (identity ? (game === "lol" ? "已关联 · 缺少英雄资料" : "已关联对局") : "未关联对局");
   const headingHint =
     identity && !identity.synthetic
       ? "对局 #" + identity.id.toUpperCase()

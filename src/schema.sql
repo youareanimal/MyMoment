@@ -25,3 +25,8 @@ CREATE TABLE IF NOT EXISTS lol_history(account TEXT,mid TEXT,fingerprint TEXT,me
 CREATE TABLE IF NOT EXISTS relocations(
  id INTEGER PRIMARY KEY AUTOINCREMENT,src TEXT UNIQUE COLLATE NOCASE,dst TEXT UNIQUE COLLATE NOCASE,
  game TEXT,phase TEXT,manifest TEXT);
+
+-- Last successful scan of public, plaintext LoL logs. Not official matches or links.
+CREATE TABLE IF NOT EXISTS lol_local_sessions(
+ account TEXT NOT NULL, mid TEXT NOT NULL, hero TEXT, skin INTEGER,
+ start_ms INTEGER NOT NULL, end_ms INTEGER NOT NULL, reconnected INTEGER NOT NULL, closed INTEGER NOT NULL);

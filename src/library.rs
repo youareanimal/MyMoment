@@ -126,12 +126,18 @@ pub(crate) fn transient_offline_ids(db: &Connection) -> Result<std::collections:
 
 pub fn list_library(db: &Connection) -> Result<Value> {
     let transient = transient_offline_ids(db)?;
+    let sessions = crate::lol_recovery::read_sessions(db)?;
+    let recovery = crate::lol_recovery::Recovery::new(&sessions);
     let mut stmt=db.prepare("SELECT v.id,v.game,v.account,v.mid,v.kind,v.path,v.size,v.stamp/1000000,v.duration,v.width,v.height,v.issue,v.online,v.hidden,v.favorite,v.collection,v.digest,
- o.mid,o.extra,m.meta,s.award,(SELECT json_group_array(tag) FROM video_tags WHERE video=v.id),a.alias,h.meta,i.display_name,hm.meta,v.key
+ o.mid,o.extra,m.meta,s.award,(SELECT json_group_array(tag) FROM video_tags WHERE video=v.id),a.alias,h.meta,i.display_name,hm.meta,v.key,v.source,
+ coalesce(src.game='lol' AND NOT src.manual,0),EXISTS(SELECT 1 FROM official existing WHERE existing.key=v.key),
+ o.account,lm.meta
  FROM videos v LEFT JOIN official o ON v.key=o.key AND v.size=o.size
  LEFT JOIN matches m ON m.account=o.account AND m.mid=o.mid
  LEFT JOIN snapshots s ON s.account=o.account AND s.mid=o.mid
  LEFT JOIN accounts a ON a.game=v.game AND a.account=v.account
+ LEFT JOIN sources src ON src.path=v.source
+ LEFT JOIN matches lm ON v.game='lol' AND lm.account=('lol:' || v.account) AND lm.mid=v.mid
  LEFT JOIN account_identities i ON i.game=v.game AND i.account=v.account
  LEFT JOIN lol_history h ON v.game='lol' AND h.account=v.account AND h.mid=v.mid
  LEFT JOIN matches hm ON v.game='lol' AND o.key IS NULL AND h.account IS NOT NULL
@@ -188,7 +194,19 @@ pub fn list_library(db: &Connection) -> Result<Value> {
             // Sources can disappear; do not keep showing the old inferred ARAM map.
             item["map"] = json!("");
         }
-        if item["game"] == "lol" {
+        if item["game"] == "lol" && !sessions.is_empty() {
+            let (path, source, key) = (text(5)?, text(27)?, text(26)?);
+            let direct = r.get::<_,Option<String>>(30)?;
+            let meta = r.get::<_,Option<String>>(31)?;
+            let origin = crate::lol_recovery::Origin { path:Path::new(&path), source:Path::new(&source), key:&key,
+                auto:n(28)?==1, occupied:n(29)?==1, direct_account:direct.as_deref() };
+            recovery.project(db, &mut item, &origin, meta.as_deref(), &mut legacy_aliases)?;
+        }
+        out.push(item);
+    }
+    drop(rows);
+    crate::lol_pairing::associate(db, &mut out, &sessions)?;
+    for item in out.iter_mut().filter(|v| v["game"] == "lol") {
             if let Some(id) = item["skinId"]
                 .as_i64()
                 .filter(|id| crate::lol_skins::accepted_skin_id(*id))
@@ -199,8 +217,6 @@ pub fn list_library(db: &Connection) -> Result<Value> {
                     "http://moment.localhost/art/lol-skin-{id}?v=0"
                 ));
             }
-        }
-        out.push(item);
     }
     let mut q = db.prepare("SELECT path,game,manual FROM sources ORDER BY manual DESC,path")?;
     let src=q.query_map([],|r|{let p=r.get::<_,String>(0)?;Ok(json!({"path":p,"game":r.get::<_,String>(1)?,"manual":r.get::<_,bool>(2)?,"online":safe_directory(Path::new(&p))}))})?.collect::<rusqlite::Result<Vec<_>>>()?;

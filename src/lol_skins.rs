@@ -5,7 +5,7 @@ use crate::{is_reparse, regular, safe_directory, Environment};
 use regex::Regex;
 use serde_json::Value;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::HashMap,
     fs::File,
     io::Read,
     path::{Path, PathBuf},
@@ -264,7 +264,7 @@ fn install_paths(env: &Environment) -> Vec<PathBuf> {
     installs
 }
 
-fn log_roots(env: &Environment) -> Vec<PathBuf> {
+pub(crate) fn log_roots(env: &Environment) -> Vec<PathBuf> {
     let mut roots = Vec::new();
     if let Some(path) = std::env::var_os("MYMOMENT_LOL_LOG_DIR") {
         roots.push(PathBuf::from(path));
@@ -294,10 +294,10 @@ fn read_prefix(path: &Path) -> Option<String> {
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-pub(crate) fn facts(env: &Environment) -> Facts {
+pub(crate) fn facts(roots: &[PathBuf]) -> Facts {
     let mut out = Facts::new();
     let mut visited = 0usize;
-    for root in log_roots(env) {
+    for root in roots {
         let Ok(entries) = root.read_dir() else {
             continue;
         };
@@ -359,63 +359,9 @@ pub(crate) fn facts(env: &Environment) -> Facts {
     out
 }
 
-fn update_table(
-    db: &rusqlite::Connection,
-    table: &str,
-    prefixed: bool,
-    facts: &Facts,
-) -> anyhow::Result<()> {
-    let filter = if prefixed {
-        " WHERE account LIKE 'lol:%'"
-    } else {
-        ""
-    };
-    let mut query = db.prepare(&format!("SELECT account,mid,meta FROM {table}{filter}"))?;
-    let rows = query
-        .query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-            ))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    for (account, mid, raw) in rows {
-        let account_key = account.strip_prefix("lol:").unwrap_or(&account).to_ascii_lowercase();
-        let Some(Some(fact)) = facts.get(&(account_key, mid.clone())) else {
-            continue;
-        };
-        let mut meta: BTreeMap<String, Value> = serde_json::from_str(&raw)?;
-        if meta
-            .get("heroEn")
-            .and_then(Value::as_str)
-            .is_some_and(|code| !code.is_empty() && !code.eq_ignore_ascii_case(&fact.code))
-        {
-            continue;
-        }
-        if meta
-            .get("skinId")
-            .and_then(Value::as_i64)
-            .is_some_and(|id| id != fact.skin_id)
-        {
-            continue;
-        }
-        meta.insert("heroEn".into(), Value::String(fact.code.clone()));
-        meta.insert("skinId".into(), Value::from(fact.skin_id));
-        db.execute(
-            &format!("UPDATE {table} SET meta=?1 WHERE account=?2 AND mid=?3"),
-            rusqlite::params![serde_json::to_string(&meta)?, account, mid],
-        )?;
-    }
-    Ok(())
-}
-
-pub(crate) fn apply(db: &rusqlite::Connection, facts: &Facts) -> anyhow::Result<()> {
-    if facts.is_empty() {
-        return Ok(());
-    }
-    update_table(db, "matches", true, facts)?;
-    update_table(db, "lol_history", false, facts)?;
+// Session-derived champion and skin evidence is now applied only to display
+// rows. Do not write it into the source match/history metadata.
+pub(crate) fn save_display_names(db: &rusqlite::Connection, facts: &Facts) -> anyhow::Result<()> {
     for fact in facts.values().flatten() {
         let Some(name) = fact.riot_id.as_deref() else {
             continue;
@@ -433,6 +379,10 @@ pub(crate) fn apply(db: &rusqlite::Connection, facts: &Facts) -> anyhow::Result<
         )?;
     }
     Ok(())
+}
+
+pub(crate) fn champion_identity(value: &str) -> Option<(String, i64)> {
+    CHAMPIONS.get(&value.to_ascii_lowercase()).cloned()
 }
 
 pub(crate) fn valid_skin_id(skin_id: i64) -> bool {
@@ -513,7 +463,7 @@ mod tests {
     }
 
     #[test]
-    fn applies_facts_to_official_matches_and_unprefixed_history_rows() {
+    fn log_enrichment_leaves_official_matches_and_history_untouched() {
         let db = rusqlite::Connection::open_in_memory().unwrap();
         db.execute_batch(
             "CREATE TABLE matches(account TEXT,mid TEXT,meta TEXT);\
@@ -543,7 +493,7 @@ mod tests {
         };
         let mut facts = Facts::new();
         facts.insert((ACCOUNT.into(), fact.game.clone()), Some(fact));
-        apply(&db, &facts).unwrap();
+        save_display_names(&db, &facts).unwrap();
         for table in ["matches", "lol_history"] {
             let meta: String = db
                 .query_row(
@@ -553,7 +503,7 @@ mod tests {
                 )
                 .unwrap();
             let meta: Value = serde_json::from_str(&meta).unwrap();
-            assert_eq!(meta["skinId"], 777044, "{table}");
+            assert!(meta["skinId"].is_null(), "{table}");
             assert_eq!(meta["heroEn"], "Yone", "{table}");
         }
     }

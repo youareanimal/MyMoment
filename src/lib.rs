@@ -5,6 +5,9 @@ pub mod artwork_status;
 mod discover;
 mod icreate;
 mod lol_skins;
+mod lol_sessions;
+mod lol_pairing;
+mod lol_recovery;
 mod library;
 pub mod media;
 pub mod relocate;
@@ -254,6 +257,15 @@ pub fn scan(db: &mut Connection, env: &Environment) -> Result<Report> {
 }
 /// UI phases only; scanner logic and disk writes are identical for CLI and desktop.
 pub fn scan_progress(db:&mut Connection, env:&Environment, phase: impl Fn(u8)) -> Result<Report> {
+    scan_core(db, env, phase, &lol_sessions::default_log_roots(env))
+}
+/// Same scanner used by the desktop library. Supplying explicit read-only
+/// log roots allows fixtures to avoid host registry, drives and environment.
+#[doc(hidden)]
+pub fn scan_with_lol_log_roots(db:&mut Connection, env:&Environment, roots:&[PathBuf])->Result<Report> {
+    scan_core(db, env, |_| (), roots)
+}
+fn scan_core(db:&mut Connection, env:&Environment, phase: impl Fn(u8), log_roots:&[PathBuf])->Result<Report> {
     let mut report = Report::default();
     phase(1);
     let acl = env.roaming.join("ACLOS/WonderfulDb");
@@ -283,8 +295,11 @@ pub fn scan_progress(db:&mut Connection, env:&Environment, phase: impl Fn(u8)) -
     let mut items = discover::collect(&roots, &linked, &mut report);
     relocate::merge(db, &mut items, &linked, &mut report)?;
     icreate::historical(db, &items, &linked, &mut report)?;
-    let skin_facts = lol_skins::facts(env);
-    lol_skins::apply(db, &skin_facts)?;
+    let skin_facts = lol_skins::facts(log_roots);
+    lol_skins::save_display_names(db, &skin_facts)?;
+    // Only derived facts go into the app's own index. Never change native file
+    // associations, upstream match metadata or the game installation.
+    let sessions = lol_sessions::load_sessions(log_roots);
     type Old = (i64, String, i64, i64, String, bool);
     let old: Vec<Old> = db
         .prepare("SELECT id,key,size,stamp,identity,online FROM videos")?
@@ -306,6 +321,7 @@ pub fn scan_progress(db:&mut Connection, env:&Environment, phase: impl Fn(u8)) -
         .map(|o| ((o.4.clone(), o.2, o.3), o.0))
         .collect();
     let tx = db.transaction()?;
+    lol_recovery::replace_sessions(&tx, &sessions)?;
     for o in &old {
         if o.5 && !items.contains_key(&o.1) {
             tx.execute("UPDATE videos SET online=0 WHERE id=?1", [o.0])?;
