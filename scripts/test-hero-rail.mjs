@@ -67,10 +67,18 @@ async function survey(){
     await tick();main.scrollTop=y;
     const hit=[.4,.52,.65].map(f=>document.elementFromPoint(r.left+r.width*.45,r.top+r.height*f)?.closest('.accountMatch')?.querySelector('.stripe')).find(Boolean);
     if(!hit)continue;const vals=()=>Array.from(hit.querySelectorAll('.heroInfo > strong,.heroInfo > span'),e=>e.getBoundingClientRect().left);
+    // Edge can report the previous viewport's cached geometry while a
+    // content-visibility:auto subtree is skipped. That box is not painted.
+    // Start at the first renderable sample, not after a fixed settling delay.
+    const hero=hit.querySelector('.heroInfo');
+    const paintable=()=>hero.checkVisibility({contentVisibilityAuto:true});
+    let wait=0;while(!paintable()&&wait++<8)await tick();
+    if(!paintable())throw Error('banner did not become renderable after scrolling to '+y);
     const first=vals();if(first.length!==2)continue;
     const start=capture(hit);
     for(let frame=0;frame<4;frame++){
-      await tick();const c=vals(),delta=Math.max(...c.map((x,i)=>Math.abs(x-first[i])));
+      await tick();if(!paintable())throw Error('sampled banner stopped rendering: '+y);
+      const c=vals(),delta=Math.max(...c.map((x,i)=>Math.abs(x-first[i])));
       if(delta>maxDrift){maxDrift=delta;worst={frame,y,first,current:c,start,end:capture(hit)};}
     }
     samples++;
