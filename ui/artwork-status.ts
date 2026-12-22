@@ -120,3 +120,16 @@ export function transferDetails(s?: ArtworkStatus, presented = true) {
   ].filter((line):line is string=>!!line);
   return {percent,lines,phase:s?phaseText[s.phase]:"等待图片加载"};
 }
+
+/** Only a settled presentation or an observed failure justifies a diagnostics panel.
+ * The caller supplies real image events and the selected candidate's failed predecessors.
+ * In particular the cache/provider name is not evidence of a fallback on its own. */
+export function artworkException({pending, ready, failed, reloadFailed, used, status}: {
+  pending: boolean; ready: boolean; failed: boolean; reloadFailed?: boolean; used?: string; status?: ArtworkStatus;
+}): "failed" | "candidate" | "source" | undefined {
+  if (pending) return;
+  if (reloadFailed || failed || (!ready && status?.phase === "failed")) return "failed";
+  if (!ready) return;
+  if (used) return "candidate";
+  if (status?.phase === "ready" && status.source && status.previousSource && status.previousReason) return "source";
+}

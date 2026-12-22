@@ -178,6 +178,9 @@ fn update(db: &mut Connection, path: &Path, account: &str, snap: bool) -> Result
         data[&key].as_array().context("未知记录结构")?
     };
     let tx = db.transaction()?;
+    // This source is changing. Preserve verified prior facts in the same
+    // transaction, before either the official rows or award snapshot rotate.
+    crate::val_history::capture(&tx)?;
     if snap {
         if let Some((name,time,complete))=snapshot_names(rows) { save_display(&tx,"val",account,&name,if time>0 {time} else {mark/1_000_000_000},complete)?; }
         tx.execute("DELETE FROM snapshots WHERE account=?1", [account])?;

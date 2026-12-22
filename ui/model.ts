@@ -28,6 +28,7 @@ export type Video = {
   time?: number;
   hero?: string;
   historical?: boolean;
+  valorantSources?: Record<string, "log" | "index" | "history" | "archivedLog">;
   heroEn?: string;
   // Provider-supplied equipped LoL skin, not inferred from the champion.
   skinId?: number;
@@ -140,9 +141,22 @@ export const status = (v: Video) =>
       ? "异常文件"
       : v.linked
         ? "官方关联"
+        : v.valorantSources?.match === "log" ? "生成日志关联"
+        : v.valorantSources?.match === "archivedLog" ? "历史生成日志关联"
+        : v.valorantSources?.match === "history" ? "历史索引关联"
+        : v.valorantSources ? "同局资料"
         : v.historical
           ? "历史对局"
           : "仅文件";
+export function valorantSourceText(v: Video) {
+  if (v.game !== "val" || !v.valorantSources) return "";
+  const sources = { index: "当前官方索引", log: "官方录像生成日志", history: "历史官方索引", archivedLog: "先前验证的生成日志" };
+  const fields: Record<string,string> = { match: "录像归组", hero: "特工", map: "地图", mode: "模式", kills: "K/D/A", won: "胜负和比分", award: "奖项" };
+  return Object.entries(sources).flatMap(([source,label]) => {
+    const names = Object.entries(v.valorantSources!).filter(([key,s]) => s === source && fields[key]).map(([key]) => fields[key]);
+    return names.length ? [label + "：" + names.join("、")] : [];
+  }).join("；");
+}
 export function heroLabel(v: Pick<Video,"game"|"hero"|"heroEn">) {
   const raw = knownText(v.hero), code = knownText(v.heroEn);
   return v.game === "lol" ? nationalChampionName(raw, code) : raw ?? code;
@@ -287,7 +301,9 @@ export function matchIdentity(v: Video) {
   const synthetic = id.startsWith("local-");
   // An official index can associate recordings even if no original match ID exists.
   if (synthetic && !v.linked) return;
-  return { id, synthetic, key: JSON.stringify([v.game, v.account, id]) };
+  // VAL folder UUID casing may differ from the generation task / official index.
+  const groupId = v.game === "val" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id) ? id.toLowerCase() : id;
+  return { id, synthetic, key: JSON.stringify([v.game, v.account, groupId]) };
 }
 
 export const matchGroup = (v: Video) =>

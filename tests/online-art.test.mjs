@@ -3,9 +3,29 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { artKey, artworkUrl, lolMapId, lolPortraitCode, uniqueArtAliases } from "../ui/online-art.ts";
+import { valModeIcon, isValModeIconKey } from "../ui/val-mode-icon.ts";
 import { verifiedValMapKey } from "../ui/val-map-art.ts";
-import { artworkCandidates, artworkHint, artworkPresentation, artworkRequest, artworkRequestId, parseArtworkStatus, transferDetails } from "../ui/artwork-status.ts";
+import { artworkException, artworkCandidates, artworkHint, artworkPresentation, artworkRequest, artworkRequestId, parseArtworkStatus, transferDetails } from "../ui/artwork-status.ts";
 const metadata = (name) => JSON.parse(readFileSync(new URL("../ui/" + name, import.meta.url)));
+
+test("only observed failures or completed fallbacks expose artwork inspection", () => {
+  const state=(phase,details={})=>parseArtworkStatus({key:"test-icon",version:8,localOnly:false,revision:1,phase,...details});
+  const view=(overrides)=>artworkException({pending:false,ready:true,failed:false,...overrides});
+  for(const source of ["tencent","community_dragon","riot","local_cache"])
+    assert.equal(view({status:state("ready",{source})}),undefined); // First/unknown provenance, even a cache hit.
+  const backup={source:"community_dragon",previousSource:"tencent",previousReason:"not_found"};
+  assert.equal(view({status:state("ready",backup)}),"source");
+  assert.equal(view({status:state("ready",{...backup,source:"local_cache"})}),"source"); // Only with explicit evidence.
+  assert.equal(view({status:state("ready",{source:"tencent",previousSource:"riot"})}),undefined);
+  assert.equal(view({status:undefined}),undefined);
+  assert.equal(view({used:"默认英雄海报"}),"candidate"); // Selected by real failed-candidate events.
+  for(const phase of ["queued","cache","metadata","download","retry"])
+    assert.equal(view({pending:true,ready:false,status:state(phase,backup),used:"英雄头像"}),undefined);
+  assert.equal(view({ready:false,failed:true}),"failed"); // Decode failure even without native IPC.
+  assert.equal(view({ready:false,status:state("failed",{reason:"dns"})}),"failed");
+  assert.equal(view({reloadFailed:true}),"failed"); // A working image can survive a failed forced reload.
+  assert.equal(view({pending:true,reloadFailed:true}),undefined);
+});
 
 test("only exact native request identity is used; status messages never echo raw errors", () => {
   const local = artworkRequest(artworkUrl("lol-centered-skin-134006", 2, true));
@@ -263,4 +283,44 @@ test("a decoded-but-not-presented transfer does not replace the provenance of th
   const status=parseArtworkStatus({...request,phase:"ready",revision:1,source:"community_dragon"});
   assert.equal(transferDetails(status,true).lines[0],"已使用：Community Dragon");
   assert.equal(transferDetails(status,false).lines[0],"本次尝试来源：Community Dragon");
+});
+
+test("VAL published evidence labels use the same catalog asset, not a guessed agent ID", async () => {
+  const {nationalValEvidence}=await import("../ui/valorant-evidence-names.ts");
+  const v={game:"val",hero:"Hush",map:"Jam",mode:"competitive",valorantSources:{hero:"log",map:"log",mode:"log"}};
+  assert.deepEqual([nationalValEvidence(v).hero,nationalValEvidence(v).map,nationalValEvidence(v).mode],["遐思","莲华古城","竞技模式"]);
+  assert.equal(nationalValEvidence({...v,hero:"Unlisted"}).hero,"Unlisted");
+  assert.equal(nationalValEvidence({...v,map:"Unlisted"}).map,"Unlisted");
+  assert.equal(nationalValEvidence({...v,game:"lol"}).hero,"Hush");
+  assert.equal(nationalValEvidence({...v,valorantSources:undefined}).hero,"Hush");
+});
+
+test("VAL uses exact mode identities (including raw archival strings); map/agent names never select a badge", () => {
+  const index = metadata("valorant-mode-icons.json");
+  const seen = new Set();
+  for (const [id, {label, aliases, path, size}] of Object.entries(index)) {
+    const key = `val-mode-${id}`;
+    assert.match(path, /^(?:shared\/icons\/modes|textures\/icons\/gamemodes)\/[a-z0-9_]+\.png$/);
+    assert.ok([128, 256, 512].includes(size));
+    for (const alias of [id, label, ...aliases]) {
+      const normalized = alias.normalize("NFKC").trim().toLowerCase();
+      assert.ok(!seen.has(normalized), `ambiguous mode ${alias}`); seen.add(normalized);
+      assert.deepEqual(valModeIcon(` ${alias.toUpperCase()} `), { key, label });
+    }
+    assert.equal(artworkUrl(key, 4, true), `http://moment.localhost/art/${key}?v=4&local=1`);
+  }
+  assert.equal(valModeIcon("竞技模式").label, "竞技模式");
+  assert.equal(valModeIcon("unrated").label, "普通模式");
+  assert.equal(valModeIcon("494b69f1-4e3a-1b03-c2cd-a4875d6e9cb6").label, "普通模式");
+  for (const mode of ["standard", "标准", "96bd3920-4f36-d026-2b28-c683eb0bcac5"]) {
+    assert.equal(valModeIcon(mode).label, "标准"); // ruleset does not identify a queue
+  }
+  assert.equal(valModeIcon("abilitydraftarena").label, "异变轮战");
+  assert.equal(valModeIcon("shootingrange").label, "靶场");
+  for (const raw of [undefined, "", "RangeV2", "AbilityDraft", "AbilityDraftAgent", "射击训练未确认", "val-mode-unrated", "../competitive", "toString"]) {
+    assert.equal(valModeIcon(raw), undefined);
+  }
+  for (const key of ["val-mode-unknown", "val-mode-../foo", "val-mode-__proto__"]) {
+    assert.equal(isValModeIconKey(key), false); assert.equal(artworkUrl(key, 0, false), undefined);
+  }
 });
