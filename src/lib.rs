@@ -10,6 +10,7 @@ pub mod media;
 pub mod relocate;
 pub mod settings;
 pub mod upgrade;
+pub mod portable_update;
 use anyhow::{ensure, Context, Result};
 pub use library::*;
 use rusqlite::{params, Connection};

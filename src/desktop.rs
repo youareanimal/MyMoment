@@ -33,6 +33,9 @@ struct Runtime {
     watcher: Mutex<Option<RecommendedWatcher>>,
     dirty: Arc<AtomicBool>,
     thumbs: Mutex<()>,
+    update: Mutex<Option<upgrade::UpdateInfo>>,
+    update_progress: Mutex<upgrade::Progress>,
+    restarting: AtomicBool,
 }
 impl Runtime {
     fn reader(&self) -> Result<Connection> {
@@ -112,12 +115,50 @@ fn invoke(rt: &Runtime, p: Payload) -> Result<Value> {
     match op {
         "library" => return list_library(&rt.reader()?),
         "recordSettings" => return settings::overview(&Environment::system()?, &rt.reader()?),
-        "updateCheck" => return Ok(json!(upgrade::check()?)),
+        "updateStatus" => return Ok(json!({
+            "current": upgrade::BUILD_VERSION,
+            "lastResult": portable_update::last_result(&rt.home),
+        })),
+        "updateCheck" => {
+            let mut selected = rt.update.try_lock().map_err(|_| anyhow::anyhow!("已有更新任务正在运行"))?;
+            ensure!(!rt.restarting.load(Ordering::Acquire), "更新已经准备完毕");
+            *selected = None;
+            let info = upgrade::check(p.value == "preview")?;
+            let response = serde_json::to_value(&info)?;
+            *selected = Some(info);
+            return Ok(response);
+        }
+        "updateProgress" => return Ok(json!(*rt.update_progress.lock().map_err(|_| anyhow::anyhow!("更新状态不可用"))?)),
         "updateInstall" => {
-            let info = upgrade::check()?;
-            ensure!(info.available, "已经是最新版本");
-            let message = upgrade::install(&rt.home, &info)?;
-            return Ok(json!({"message": message, "latest": info.latest}));
+            let selected = rt.update.try_lock().map_err(|_| anyhow::anyhow!("已有更新任务正在运行"))?;
+            ensure!(!rt.restarting.load(Ordering::Acquire), "更新已经准备完毕");
+            let info = selected.as_ref().context("请先检查更新")?;
+            ensure!(info.available && p.value == info.latest, "请选择刚检查到的更新版本");
+            if let Some(error) = &info.install_error {
+                anyhow::bail!("{error}");
+            }
+            let progress = |state| {
+                if let Ok(mut value) = rt.update_progress.lock() {
+                    *value = state;
+                }
+            };
+            progress(upgrade::Progress::new("connecting", 0, info.size));
+            let result = (|| -> Result<()> {
+                // Download without blocking scanning, editing or reading the library.
+                let prepared = portable_update::prepare(info, &progress)?;
+                progress(upgrade::Progress::new("waiting", info.size, info.size));
+                let _lock = rt.gate.lock().map_err(|_| anyhow::anyhow!("任务已中断"))?;
+                ensure!(!rt.restarting.load(Ordering::Acquire), "更新已经准备完毕");
+                // Only hand off to the verified helper after existing edits have finished.
+                progress(upgrade::Progress::new("preparing", info.size, info.size));
+                prepared.launch()?;
+                rt.restarting.store(true, Ordering::Release);
+                progress(upgrade::Progress::new("restart", info.size, info.size));
+                Ok(())
+            })();
+            if result.is_err() { progress(upgrade::Progress::default()); }
+            result?;
+            return Ok(json!({"message": format!("v{} 已下载并校验，即将重启安装。", info.latest)}));
         }
         "dirty" => return Ok(json!(rt.dirty.swap(false, Ordering::AcqRel))),
         "events" => return markers(&rt.reader()?, id),
@@ -133,6 +174,7 @@ fn invoke(rt: &Runtime, p: Payload) -> Result<Value> {
         _ => (),
     }
     let _lock = rt.gate.lock().map_err(|_| anyhow::anyhow!("任务已中断"))?;
+    ensure!(!rt.restarting.load(Ordering::Acquire), "MyMoment 正在重启以安装更新");
     let mut db = open(&rt.home)?;
     match op {
         "scan" => return rt.rescan(&mut db),
@@ -242,11 +284,20 @@ fn invoke(rt: &Runtime, p: Payload) -> Result<Value> {
     Ok(json!(true))
 }
 #[tauri::command]
-async fn action(state: tauri::State<'_, Arc<Runtime>>, payload: Payload) -> Result<Value, String> {
+async fn action(app: tauri::AppHandle, state: tauri::State<'_, Arc<Runtime>>, payload: Payload) -> Result<Value, String> {
     let rt = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || invoke(&rt, payload).map_err(|e| format!("{e:#}")))
+    let should_exit = payload.op == "updateInstall";
+    let result = tauri::async_runtime::spawn_blocking(move || invoke(&rt, payload).map_err(|e| format!("{e:#}")))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())??;
+    if should_exit {
+        // Only a successfully prepared native handoff can reach this exit.
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(750));
+            app.exit(0);
+        });
+    }
+    Ok(result)
 }
 fn cover(rt: &Runtime, db: &Connection, id: i64, p: &Path) -> Result<Vec<u8>> {
     let (s,stamp):(String,i64)=db.query_row("SELECT coalesce(nullif(o.poster,''),v.cover),v.stamp FROM videos v LEFT JOIN official o ON v.key=o.key AND v.size=o.size WHERE id=?1",[id],|r|Ok((r.get(0)?,r.get(1)?)))?;
@@ -442,6 +493,9 @@ fn main() {
         watcher: Mutex::new(None),
         dirty: Arc::new(AtomicBool::new(false)),
         thumbs: Mutex::new(()),
+        update: Mutex::new(None),
+        update_progress: Mutex::new(upgrade::Progress::default()),
+        restarting: AtomicBool::new(false),
     });
     let media_state = state.clone();
     let artwork = Arc::new(artwork::ArtworkCache::new(&home));
@@ -487,6 +541,7 @@ fn main() {
             {
                 win.show()?;
                 square_window_corners(&win);
+                portable_update::acknowledge_startup();
             }
             #[cfg(feature = "smoke")]
             {
@@ -498,7 +553,6 @@ fn main() {
     let builder = builder.invoke_handler(tauri::generate_handler![
         action,
         artwork_status,
-        quit_for_update,
         appearance_config
     ]);
     #[cfg(feature = "smoke")]
@@ -506,7 +560,6 @@ fn main() {
         action,
         artwork_status,
         finish_test,
-        quit_for_update,
         appearance_config
     ]);
     builder
@@ -516,10 +569,6 @@ fn main() {
 #[tauri::command]
 fn artwork_status(state: tauri::State<'_, Arc<StatusLedger>>, requests: Vec<RequestKey>) -> Vec<Snapshot> {
     state.snapshots(&requests)
-}
-#[tauri::command]
-fn quit_for_update(app: tauri::AppHandle) {
-    app.exit(0);
 }
 #[cfg(feature = "smoke")]
 #[tauri::command]
