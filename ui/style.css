@@ -1903,6 +1903,9 @@ main {
 
 /* Normally skip complete offscreen groups. On an actual change of list width,
    refresh their responsive layout once; clip grids remain contained even then. */
+/* One live header per account supplies current coordinates; its expanded
+   clips are still skipped. All other rows keep whole-group culling. */
+#root .accountMatch[data-mm-rail-reference] { content-visibility:visible; }
 #root[data-mm-refresh-rails] .accountMatch { content-visibility:visible; }
 .accountMatch > .matchClipRegion:not([hidden]):not([data-moving]) {
   content-visibility: auto;

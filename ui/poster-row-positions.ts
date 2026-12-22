@@ -36,6 +36,10 @@ export function mountTextPositions(root:HTMLElement){
   const rows=new Set<HTMLElement>();
   const onscreen=new Set<HTMLElement>();
   let accounts:HTMLElement[]=[];
+  const references=new Set<HTMLElement>();
+  // Exactly one real header per account remains measurable, even when no
+  // banner from that account is onscreen. Translates do not resize these boxes.
+  const referenceResize=new ResizeObserver(()=>flush());
   const intersection=new IntersectionObserver(entries=>{
     for(const entry of entries){
       const stripe=entry.target as HTMLElement;
@@ -126,6 +130,16 @@ export function mountTextPositions(root:HTMLElement){
     if(needsRows){
       needsRows=false;
       accounts=Array.from(root.querySelectorAll<HTMLElement>(".accountSection"));
+      referenceResize.disconnect();
+      for(const ref of references)ref.parentElement?.removeAttribute("data-mm-rail-reference");
+      references.clear();
+      for(const group of accounts){
+        const row=group.querySelector<HTMLElement>(":scope > .accountMatch > .stripe");
+        if(!row)continue;
+        references.add(row);row.parentElement!.setAttribute("data-mm-rail-reference","");
+        referenceResize.observe(row);
+        const label=row.querySelector(".heroInfo > strong");if(label)referenceResize.observe(label);
+      }
       const current=new Set(root.querySelectorAll<HTMLElement>(stripeSelector));
       for(const r of rows)if(!current.has(r)){
         intersection.unobserve(r);rows.delete(r);onscreen.delete(r);
@@ -139,16 +153,17 @@ export function mountTextPositions(root:HTMLElement){
     }
     for(const el of offsets.keys())if(!el.isConnected||!isMoved(positions?.[nameOf(el)]))clear(el);
     if(!positions)return;
-    const picked:{box:DOMRect;el:HTMLElement;arrow?:DOMRect}[]=[];
-    for(const row of onscreen){
+    const picked:{box:DOMRect;el:HTMLElement;arrow?:DOMRect;reference:boolean}[]=[];
+    for(const row of new Set([...references,...onscreen])){
+      const reference=references.has(row);
       const box=row.getBoundingClientRect();
       // Do not force the inner layout of offscreen banners.
-      if(!box.width||box.bottom< -160||box.top>innerHeight+160)continue;
+      if(!box.width||(!reference&&(box.bottom< -160||box.top>innerHeight+160)))continue;
       const arrow=row.querySelector(".matchExpand svg")?.getBoundingClientRect();
       for(const name of textParts){
         if(!isMoved(positions[name]))continue;
         const el=row.querySelector<HTMLElement>('[data-poster-copy="'+name+'"]');
-        if(el?.textContent?.trim())picked.push({box,el,arrow});
+        if(el?.textContent?.trim())picked.push({box,el,arrow,reference});
       }
     }
     for(const {el} of picked)if(!offsets.has(el)){
@@ -158,14 +173,18 @@ export function mountTextPositions(root:HTMLElement){
     if(!isMoved(positions.hero))dropSeed();
     for(const group of seeded)if(!group.isConnected)seeded.delete(group);
     const plans=new Map<HTMLElement,{x:string;y:number}>();
-    const next=picked.map(({box,el,arrow})=>{
+    const next=picked.map(({box,el,arrow,reference})=>{
       const base=offsets.get(el)!,p=positions[nameOf(el)]!;
       const now=el.getBoundingClientRect();
       const right=Math.min(box.width-6,arrow?.width?arrow.left-box.left-7:Infinity);
       if(now.width<=0||now.height<=0)return {el,base,x:0,y:0};
       // Use the CSS container breakpoint, and keep the stored position intact.
-      const auto=getComputedStyle(el).getPropertyValue("--mmp-row-auto-placement").trim()==="1";
-      const anchor=now.left-box.left-base.x;
+      const style=getComputedStyle(el);
+      const auto=style.getPropertyValue("--mmp-row-auto-placement").trim()==="1";
+      // The compact CSS may have masked an inline X; measure the actual
+      // applied translation, not a pixel offset remembered from the old width.
+      const actualX=nameOf(el)==="hero"?(auto?0:parseFloat(style.translate)||0):base.x;
+      const anchor=now.left-box.left-actualX;
       const heroRail=sharedTextRails&&nameOf(el)==="hero"&&!auto;
       const measure=heroRail?sharedHeroTextWidth(el):now.width;
       let x=auto?0:placementOffset(anchor,measure,6,right,p.x);
@@ -174,10 +193,9 @@ export function mountTextPositions(root:HTMLElement){
         el.parentElement?.querySelector<HTMLElement>('[data-poster-copy="result"]'):undefined;
       let ink:number|undefined;
       const resultInk=()=>ink??=(result?firstPaintedTextX(result):Infinity);
-      // Publish a first-paint rail to all siblings (including banners
-      // not yet visited by this observer). Pick one measured wide row of
-      // each account, not one measurement per offscreen recording or scroll event.
-      if(nameOf(el)==="hero"){
+      // Never seed account geometry from an arbitrary newly visible row:
+      // Edge can render it with a transient font or anchor after resizing.
+      if(reference&&nameOf(el)==="hero"){
         const group=el.closest<HTMLElement>(".accountSection");
         if(group&&!plans.has(group))plans.set(group,{
           // Explicitly publish zero on compact rows. Leaving a prior wide seed
@@ -188,7 +206,7 @@ export function mountTextPositions(root:HTMLElement){
         });
       }
       if(result&&x>0){
-        const edge=now.right-base.x;
+        const edge=now.right-actualX;
         // On a wide row, retain the authored hero position wherever it still
         // leaves room for the result. Centered columns often have empty margins.
         if(edge+x+8>result.getBoundingClientRect().left)
@@ -196,14 +214,6 @@ export function mountTextPositions(root:HTMLElement){
       }
       return {el,base,x,y:placementOffset(now.top-box.top-base.y,now.height,4,box.height-4,p.y)};
     });
-    // Other accounts of the same game use these same columns. Seed them too,
-    // without touching any skipped row's layout, including when their first
-    // banner was reached directly by dragging the scrollbar thumb.
-    const byGame=new Map([...plans].map(([group,plan])=>[group.dataset.game,plan]));
-    for(const group of accounts){
-      const peer=byGame.get(group.dataset.game);
-      if(peer&&!plans.has(group))plans.set(group,peer);
-    }
     for(const [group,{x,y}] of plans){
       const style=group.style, yValue=`${y}px`;
       if(style.getPropertyValue("--mmp-hero-first-x")!==x)style.setProperty("--mmp-hero-first-x",x);
@@ -222,7 +232,9 @@ export function mountTextPositions(root:HTMLElement){
     monitoring=false;cancelAnimationFrame(frame);frame=0;
     watch.disconnect();rootWatch.disconnect();resize.disconnect();
     cancelAnimationFrame(releaseFrame);releaseFrame=0;lastWidth=undefined;delete root.dataset.mmRefreshRails;
-    intersection.disconnect();rows.clear();onscreen.clear();accounts=[];
+    referenceResize.disconnect();
+    for(const ref of references)ref.parentElement?.removeAttribute("data-mm-rail-reference");
+    references.clear();intersection.disconnect();rows.clear();onscreen.clear();accounts=[];
     window.removeEventListener("resize",queue);
     for(const el of offsets.keys())clear(el);
     dropSeed();

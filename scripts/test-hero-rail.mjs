@@ -56,7 +56,9 @@ try {
       console.log(game,'profile',shared,x,samples+' recorded jumps, max drift '+maxDrift.toFixed(2)+'px');
     }
     const computed=await evaluate(`(${verifyContainment})()`);
-    assert.equal(computed.header,'auto',game+' groups must resume offscreen skipping after resize');
+    assert.equal(computed.references,computed.accounts,'one live geometry reference per account');
+    assert.equal(computed.refStyle,'visible','reference must not be a skipped header');
+    assert.equal(computed.skipped,computed.groups-computed.references,'all other match headers must still skip offscreen layout');
     assert.equal(computed.clips,'auto',game+' expanded clip grids must keep offscreen skipping');
   }
 }finally{
@@ -104,11 +106,12 @@ async function survey(){
 }
 
 async function verifyContainment(){
-  const row=document.querySelector('.accountMatch'),area=row.querySelector('.matchClipRegion'),toggle=row.querySelector('.matchExpand');
+  const groups=[...document.querySelectorAll('.accountMatch')],refs=groups.filter(r=>r.hasAttribute('data-mm-rail-reference'));
+  const row=refs[0],area=row.querySelector('.matchClipRegion'),toggle=row.querySelector('.matchExpand');
   const closed=area.hidden;
   if(closed)toggle.click();
   for(let i=0;i<90&&(area.hidden||area.hasAttribute('data-moving'));i++)await new Promise(requestAnimationFrame);
   if(area.hidden||area.hasAttribute('data-moving'))throw Error('clip region failed to open for geometry check');
-  const styles={header:getComputedStyle(row).contentVisibility,clips:getComputedStyle(area).contentVisibility};
+  const styles={groups:groups.length,references:refs.length,accounts:document.querySelectorAll('.accountSection').length,refStyle:getComputedStyle(row).contentVisibility,skipped:groups.filter(r=>getComputedStyle(r).contentVisibility==='auto').length,clips:getComputedStyle(area).contentVisibility};
   if(closed)toggle.click();return styles;
 }
