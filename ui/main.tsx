@@ -87,7 +87,7 @@ import { artworkFailed, localOnlyArtwork, matchArtwork, matchBannerArtwork, setL
 import { ArtworkStatusHint, type ArtworkHintControl } from "./artwork-status-hint";
 import { artworkCandidates } from "./artwork-status";
 import { RecordingSettings } from "./recording-settings";
-import { UpdatePanel } from "./update-panel";
+import { UpdatePanel, useUpdates } from "./update-panel";
 import "./style.css";
 import "./crimson.css";
 import "./appearance.css";
@@ -848,6 +848,7 @@ function App() {
     [busy, setBusy] = useState(""),
     [toast, setToast] = useState(""),
     [report, setReport] = useState<Report>();
+  const updates = useUpdates(setToast);
   const [records, setRecords] = useState<Recording[] | null>(null);
   const [page, setPage] = useState("all"),
     [game, setGame] = useState<Game | "">(readLibraryGame),
@@ -1938,7 +1939,7 @@ function App() {
                 </section>
                   </>}
                   {settingsSection === "updates" && <>
-                    <UpdatePanel />
+                    <UpdatePanel updates={updates} />
                 <footer>
                   MyMoment {DISPLAY_BUILD_VERSION}　·　Your games. Your moments. One place.
                 </footer>

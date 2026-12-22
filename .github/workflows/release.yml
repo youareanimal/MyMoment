@@ -51,7 +51,7 @@ jobs:
       - name: Select release channel and test frontend
         id: channel
         run: |
-          node --experimental-strip-types --test tests/appearance.test.mjs tests/online-art.test.mjs tests/context-menu.test.mjs tests/player-window-size.test.mjs tests/release-channel.test.mjs
+          node --experimental-strip-types --test tests/appearance.test.mjs tests/online-art.test.mjs tests/context-menu.test.mjs tests/player-window-size.test.mjs tests/release-channel.test.mjs tests/portable-update.test.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/release-channel.mjs
 
@@ -112,7 +112,7 @@ jobs:
           $dir = "release/$bundle"
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           Copy-Item target/release/MyMoment.exe $dir
-          Copy-Item target/release/moment-scan.exe $dir
+          Copy-Item target/release/moment-scan.exe, target/release/updater.exe $dir
           Copy-Item README.md, THIRD-PARTY.md, ARTWORK-NOTICES.md $dir
           Compress-Archive -Path $dir -DestinationPath "release/$bundle-portable.zip" -Force
           $hash = (Get-FileHash "release/$bundle-portable.zip" -Algorithm SHA256).Hash.ToLower()

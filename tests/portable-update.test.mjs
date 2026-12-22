@@ -1,0 +1,23 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+const read = (path) => readFileSync(new URL("../" + path, import.meta.url), "utf8");
+
+test("automatic startup only invokes a check; installation is selected and user-triggered", () => {
+  const panel = read("ui/update-panel.tsx");
+  assert.match(panel, /autoCheckPref = "mymoment\.portable-auto-check"/);
+  assert.match(panel, /if \(!native \|\| !autoCheck\) return;/);
+  assert.match(panel, /setTimeout\(\(\) => void check\(true\),/);
+  assert.match(panel, /call<\{ message: string \}>\("updateInstall", \[\], info\.latest\)/);
+  assert.match(panel, /onClick=\{\(\) => void install\(\)\}/);
+  assert.match(read("ui/main.tsx"), /const updates = useUpdates\(setToast\)/);
+});
+
+test("preview releases and PR artifacts package the Windows helper", () => {
+  const workflow = read(".github/workflows/release.yml");
+  assert.match(workflow, /Copy-Item[^\n]+target\/release\/updater\.exe/);
+  assert.match(workflow, /prerelease: true/);
+  assert.match(workflow, /make_latest: false/);
+  assert.match(read(".github/workflows/ci.yml"), /Copy-Item[^\n]+target\/release\/updater\.exe/);
+  assert.match(read("Cargo.toml"), /\[\[bin\]\]\s+name = "updater"\s+path = "src\/updater\.rs"/);
+});
