@@ -1901,10 +1901,13 @@ main {
 
 
 
-/* Keep large recording libraries responsive: browsers skip layout/paint for off-screen match groups. */
-.accountMatch {
+/* Leave responsive banners in layout. Edge can paint the cached *wide*
+   container-query geometry when a skipped group re-enters a narrow viewport.
+   The costly clip grids still skip offscreen work; collapsed grids are absent. */
+.accountMatch { contain: layout paint; }
+.accountMatch > .matchClipRegion:not([hidden]):not([data-moving]) {
   content-visibility: auto;
-  contain-intrinsic-size: 0 180px;
+  contain-intrinsic-block-size: auto 180px;
 }
 
 .updateTransfer { display: grid; gap: .45rem; margin-block: .7rem; font-variant-numeric: tabular-nums; }
