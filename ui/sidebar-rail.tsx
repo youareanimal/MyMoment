@@ -3,6 +3,19 @@ import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import "./sidebar-rail.css";
 
 const storageKey = "mymoment.sidebar-collapsed.v1";
+const navLogoKey = "mymoment.sidebar-nav-logo.v1";
+const navLogoEvent = "mymoment-sidebar-nav-logo-changed";
+let previewNavLogo: boolean | undefined;
+export function sidebarNavLogoVisible() {
+  try { return previewNavLogo ?? localStorage.getItem(navLogoKey) !== "0"; }
+  catch { return previewNavLogo ?? true; }
+}
+export function toggleSidebarNavLogo() {
+  const next = !sidebarNavLogoVisible();
+  try { localStorage.setItem(navLogoKey, next ? "1" : "0"); previewNavLogo = undefined; }
+  catch { previewNavLogo = next; }
+  window.dispatchEvent(new Event(navLogoEvent));
+}
 type RailState = { target: string; collapsed: boolean; toggle: () => void };
 const RailContext = createContext<RailState | null>(null);
 
@@ -13,6 +26,17 @@ function readPreference() {
 
 export function SidebarRail({ children }: { children: ReactNode }) {
   const [collapsed, setCollapsed] = useState(readPreference);
+  const [showNavLogo, setShowNavLogo] = useState(sidebarNavLogoVisible);
+  useEffect(() => {
+    const refresh = () => setShowNavLogo(sidebarNavLogoVisible());
+    const storage = (event: StorageEvent) => { if (event.key === navLogoKey || event.key === null) refresh(); };
+    window.addEventListener(navLogoEvent, refresh);
+    window.addEventListener("storage", storage);
+    return () => {
+      window.removeEventListener(navLogoEvent, refresh);
+      window.removeEventListener("storage", storage);
+    };
+  }, []);
   const target = useId();
   const [motion, setMotion] = useState<"opening" | "closing">();
   const motionEnd = useRef<number | undefined>(undefined);
@@ -51,6 +75,7 @@ export function SidebarRail({ children }: { children: ReactNode }) {
   }
   return <RailContext.Provider value={{ target, collapsed, toggle }}>
     <aside id={target} className="mm-sidebar-rail" aria-label="左侧栏"
+      data-sidebar-nav-logo={showNavLogo ? "shown" : "hidden"}
       data-sidebar-collapsed={collapsed} data-sidebar-motion={motion} data-tauri-drag-region="deep">
       {children}
     </aside>

@@ -20,7 +20,7 @@
   user-select: none;
 }
 
-.mmContextMenu button[role="menuitem"] {
+.mmContextMenu button:is([role="menuitem"],[role="menuitemcheckbox"]) {
   box-sizing: border-box;
   display: block;
   width: 100%;
@@ -36,7 +36,7 @@
   overflow-wrap: anywhere;
 }
 
-.mmContextMenu button[role="menuitem"]:is(:hover, :focus-visible) {
+.mmContextMenu button:is([role="menuitem"],[role="menuitemcheckbox"]):is(:hover, :focus-visible) {
   color: var(--soft, #f3d59e);
   background: color-mix(in srgb, var(--accent, #d2ae72) 12%, transparent);
   outline: 1px solid var(--focus, #d2ae72);

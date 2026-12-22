@@ -2,7 +2,7 @@ import { createRoot } from "react-dom/client";
 import { AppContextMenu, type ContextAction } from "./context-menu";
 import { canPlayRecording, recordingActions, type RecordingAction } from "./context-menu-model";
 import { RecordingUsage } from "./recording-usage";
-import { SidebarRail, SidebarCollapseToggle } from "./sidebar-rail";
+import { SidebarRail, SidebarCollapseToggle, sidebarNavLogoVisible, toggleSidebarNavLogo } from "./sidebar-rail";
 import { FloatingPlayerWindow } from "./floating-player";
 import { TabIconSettings, TopTabIcon } from "./tab-icons";
 import { aimTopGameBottomReveal, aimTopGameSpotlight, beginTopGameFade, releaseTopGameSpotlight, showTopGamePressCircle } from "./top-game-fade";
@@ -1421,7 +1421,7 @@ function App() {
         className={"nav " + (active ? "active" : "")}
         aria-current={active ? "page" : undefined}
         aria-label={label}
-        data-mm-context={p.startsWith("c:") ? "category" : undefined}
+        data-mm-context={p.startsWith("c:") ? "category" : p !== "settings" ? "sidebar-navigation" : undefined}
         data-context-id={p.startsWith("c:") ? p : undefined}
         title={label}
         onClick={() => go(p)}
@@ -1503,10 +1503,13 @@ function App() {
   const contextActions = (owner: HTMLElement): ContextAction[] => {
     const kind = owner.dataset.mmContext;
     const id = owner.dataset.contextId ?? "";
+    const navLogoAction: ContextAction = {id: "sidebar-nav-logo", label: "显示 Logo",
+      checked: sidebarNavLogoVisible(), run: toggleSidebarNavLogo};
+    if (kind === "sidebar-navigation") return [navLogoAction];
     if (kind === "category-list") return desktopMenu
-      ? [{ id: "create", label: "新建分类", run: () => open("new") }] : [];
+      ? [{ id: "create", label: "新建分类", run: () => open("new") }, navLogoAction] : [navLogoAction];
     if (kind === "category") return page !== id && collections.includes(id.slice(2))
-      ? [{ id: "category", label: "打开分类", run: () => go(id) }] : [];
+      ? [{ id: "category", label: "打开分类", run: () => go(id) }, navLogoAction] : [navLogoAction];
     if (kind === "clip") {
       const clip = all.find(v => v.id === Number(id));
       if (!clip) return [];
@@ -1667,7 +1670,7 @@ function App() {
           <Art src={themeArt.backdrop} />
         </div>
         <Logo />
-        <div className="navScroll">
+        <div className="navScroll" data-mm-context="sidebar-navigation">
           <h4 className="mm-sidebar-library-heading">
             <span>录像库</span>
             <SidebarCollapseToggle />
@@ -1683,7 +1686,7 @@ function App() {
           {collections.length ? (
             collections.map((c) => nav("c:" + c))
           ) : (
-            <button className="nav" type="button" title="创建分类" aria-label="创建分类" onClick={() => open("new")}>
+            <button className="nav" type="button" data-mm-context="sidebar-navigation" title="创建分类" aria-label="创建分类" onClick={() => open("new")}>
               <FolderPlus />
               <span className="flex-1 truncate text-left">创建分类</span>
             </button>
