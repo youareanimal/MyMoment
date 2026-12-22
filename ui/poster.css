@@ -182,6 +182,10 @@ html[data-poster-profile-scope][data-poster-backdrop-games~="val"] .shell .accou
 .shell .stripe .resultText > strong:has(.score) {display:flex;align-items:baseline;justify-content:center;gap:.35em;flex-wrap:wrap}
 .shell .stripe .resultText > strong > .score {padding-inline-start:0;white-space:nowrap;}
 .shell .posterTune {margin:0;min-width:0;display:grid;gap:7px;padding:8px 10px;background:transparent;border:0}
+.mm-appearance-grid > .posterTune {grid-column:1 / -1;}
+.shell .posterTuneColumns {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:12px;align-items:start;}
+.shell .posterTuneColumn {display:grid;align-content:start;gap:7px;min-width:0;}
+.shell .posterTune > .button {justify-self:start;}
 .shell .posterTune small {display:block;color:var(--muted);font-size:11px}
 .shell .posterRange {display:grid;gap:1px;margin:3px 0;color:var(--sub);font-size:11px}
 .shell .posterRange>span {display:flex;justify-content:space-between;align-items:center;gap:6px}
