@@ -117,6 +117,39 @@ fn job(path: &Path, mid: &str, hero: &str) -> Value {
 }
 
 #[test]
+fn discovered_tilde_root_matches_its_own_spelling_but_not_aliases() -> anyhow::Result<()> {
+    let mut f = Fixture::new()?;
+    f.env.videos = f.env.profile.join("SYNTH~1").join("videos");
+    let full = f.record(A, RECORD);
+    let clip = f.clip(A, ONE, CLIP)?;
+    video(&full)?;
+    let other_root = f
+        .env
+        .profile
+        .join("other")
+        .join(format!("wonderfulVideos{A}"));
+    let foreign = other_root.join("record").join(RECORD);
+    video(&foreign)?;
+    let short_account = f.env.videos.join("WONDER~1").join("record").join(RECORD);
+    let short_record = f.account(A).join("RECORD~1").join(RECORD);
+    let short_file = f.record(A, "202601~1.mp4");
+    f.logs(&[
+        job(&full, ONE, "Sage"),
+        job(&foreign, TWO, "Jett"),
+        job(&short_account, TWO, "Jett"),
+        job(&short_record, TWO, "Jett"),
+        job(&short_file, TWO, "Jett"),
+    ])?;
+    let unrelated = f.clip(A, TWO, CLIP)?;
+    let list = f.scan()?;
+    assert_eq!(row(&list, &full)["match"], ONE);
+    assert_eq!(row(&list, &full)["valorantSources"]["match"], "log");
+    assert_eq!(row(&list, &clip)["hero"], "Sage");
+    assert!(row(&list, &unrelated)["hero"].is_null());
+    Ok(())
+}
+
+#[test]
 fn native_job_recovers_full_record_and_missing_source_group_but_not_other_accounts(
 ) -> anyhow::Result<()> {
     let mut f = Fixture::new()?;

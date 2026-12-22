@@ -54,10 +54,7 @@ pub(crate) fn native_kind(p: &Path, root: &Path, account: &str) -> Option<Native
     }
     let raw = p.to_str()?;
     if raw.split(['/', '\\']).any(|c| {
-        matches!(c, "." | "..")
-            || c.ends_with(['.', ' '])
-            || c.contains('~')
-            || c.chars().any(char::is_control)
+        matches!(c, "." | "..") || c.ends_with(['.', ' ']) || c.chars().any(char::is_control)
     }) {
         return None;
     }
@@ -75,6 +72,12 @@ pub(crate) fn native_kind(p: &Path, root: &Path, account: &str) -> Option<Native
     }
     let dir = parent.file_name()?.to_str()?;
     let name = p.file_stem()?.to_str()?;
+    // The scanner may itself discover a root under a Windows short name (or
+    // a literal tilde). Its spelling was checked above, never expanded or
+    // guessed. Do not allow a short filename to masquerade as a native clip.
+    if name.contains('~') {
+        return None;
+    }
     let date = |s: &str| {
         s.len() == 15 && chrono::NaiveDateTime::parse_from_str(s, "%Y%m%d-%H%M%S").is_ok()
     };

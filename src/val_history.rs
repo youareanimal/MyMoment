@@ -491,7 +491,7 @@ mod tests {
         db.execute_batch(include_str!("schema.sql"))?;
         db.execute_batch(SCHEMA)?;
         let temp = tempfile::tempdir()?;
-        let source = temp.path().join("wonderfulVideos1234");
+        let source = temp.path().join("PROFILE~1").join("wonderfulVideos1234");
         let folder = source.join(MID);
         fs::create_dir_all(&folder)?;
         let path = folder.join("10000000000000000000000000000000.mp4");

@@ -43,7 +43,7 @@ fn safe_component(s: &str) -> bool {
         && !s.ends_with(['.', ' '])
         && !s
             .chars()
-            .any(|c| c.is_control() || matches!(c, ':' | '<' | '>' | '"' | '|' | '?' | '*' | '~'))
+            .any(|c| c.is_control() || matches!(c, ':' | '<' | '>' | '"' | '|' | '?' | '*'))
         && !matches!(
             s.split('.')
                 .next()
@@ -131,6 +131,9 @@ fn native_record(raw: &str, allowed: &HashSet<String>) -> Option<(String, String
     if account.is_empty() || account.len() > 64 || !account.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
+    // A discovered root may contain a tilde (including an 8.3 component).
+    // Do not expand a supplied short name to find a match: require the exact
+    // scanner root key. All three trailing components use native grammars.
     let root_key = file_key(root);
     if !allowed.contains(&root_key) || !safe_directory(root) {
         return None;
