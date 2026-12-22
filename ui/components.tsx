@@ -287,7 +287,7 @@ export function Card({
         ) : v.online && !v.issue && !bad ? (
           <span className="coverPending" aria-hidden="true" />
         ) : (
-          <span className="fallback">
+          <span className="fallback" title={bad && v.online && !v.issue ? "未能生成封面。请检查录像能否播放，以及 Windows 是否支持此视频编码（N 版可能需要媒体功能包）。" : undefined}>
             {v.issue ? <TriangleAlert /> : <Film />}
             {v.issue || (!v.online ? "磁盘离线" : "无封面")}
           </span>
