@@ -131,8 +131,10 @@ pub fn list_library(db: &Connection) -> Result<Value> {
     let mut stmt=db.prepare("SELECT v.id,v.game,v.account,v.mid,v.kind,v.path,v.size,v.stamp/1000000,v.duration,v.width,v.height,v.issue,v.online,v.hidden,v.favorite,v.collection,v.digest,
  o.mid,o.extra,m.meta,s.award,(SELECT json_group_array(tag) FROM video_tags WHERE video=v.id),a.alias,h.meta,i.display_name,hm.meta,v.key,v.source,
  coalesce(src.game='lol' AND NOT src.manual,0),EXISTS(SELECT 1 FROM official existing WHERE existing.key=v.key),
- o.account,lm.meta
+ o.account,lm.meta,ev.mid,ev.meta,ev.sources
  FROM videos v LEFT JOIN official o ON v.key=o.key AND v.size=o.size
+ LEFT JOIN val_evidence_view ev ON v.game='val' AND ev.video=v.id AND ev.key=v.key
+    AND ev.size=v.size AND ev.stamp=v.stamp AND ev.identity=v.identity AND v.online AND NOT v.hidden
  LEFT JOIN matches m ON m.account=o.account AND m.mid=o.mid
  LEFT JOIN snapshots s ON s.account=o.account AND s.mid=o.mid
  LEFT JOIN accounts a ON a.game=v.game AND a.account=v.account
@@ -156,10 +158,19 @@ pub fn list_library(db: &Connection) -> Result<Value> {
         if item["linked"] == true {
             item["match"] = json!(text(17)?);
             for i in [18, 19] {
-                let val: Value = serde_json::from_str(&text(i)?)?;
+                let raw=text(i)?;
+                // The exact VAL recording row can outlive its match details.
+                // An absent payload does not invalidate the separate file link.
+                if item["game"]=="val" && raw.trim().is_empty(){continue}
+                let val: Value = serde_json::from_str(&raw)?;
                 if let Some(vals) = val.as_object() {
                     item.as_object_mut().unwrap().extend(vals.clone());
                 }
+            }
+        }
+        if item["game"] == "val" {
+            if let Some(mid) = r.get::<_,Option<String>>(32)? {
+                crate::val_evidence::merge(&mut item,mid,text(33)?,text(34)?);
             }
         }
         if item["linked"] != true && !text(23)?.is_empty() {

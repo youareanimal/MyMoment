@@ -1,3 +1,4 @@
+import {localizedLibrary} from "./valorant-evidence-names";
 import {SyncControl} from "./sync-status";
 import {finishSync,failureLabel,type SyncAttempt} from "./sync-status-model";
 import { createRoot } from "react-dom/client";
@@ -1085,7 +1086,7 @@ function App() {
       if (!response.ok) throw new Error("真实录像库不可用");
       const data = await response.json() as Library;
       if (!Array.isArray(data.items)) throw new Error("真实录像库格式异常");
-      setLib(data);
+      setLib(localizedLibrary(data));
       const previewRecords: Recording[] = [];
       const seen = new Set<string>();
       for (const item of data.items) {
@@ -1115,7 +1116,7 @@ function App() {
       });
       return;
     }
-    setLib(await call<Library>("library"));
+    setLib(localizedLibrary(await call<Library>("library")));
   };
   useEffect(() => {
     if (webPreview) return;

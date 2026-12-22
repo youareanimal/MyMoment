@@ -1,6 +1,6 @@
 import { ArtworkInspection, useArtReload } from "./artwork-inspection";
 import * as Dialog from "@radix-ui/react-dialog";
-import { markNames } from "./model";
+import { markNames, valorantSourceText } from "./model";
 import { artworkFailed, hasLocalArtwork, localOnlyArtwork, matchArtwork, useArtworkEpoch } from "./game-art";
 import { artworkUrl } from "./online-art";
 import { cva, type VariantProps } from "class-variance-authority";
@@ -747,6 +747,7 @@ export function Player({
             </span>
           </div>
           <dl className="infoGrid">
+            {valorantSourceText(v) && <><dt>资料来源</dt><dd>{valorantSourceText(v)}</dd></>}
             <dt>账号</dt>
             <dd>{account(v)}</dd>
             <dt>地图</dt>

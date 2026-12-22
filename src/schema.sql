@@ -30,3 +30,12 @@ CREATE TABLE IF NOT EXISTS relocations(
 CREATE TABLE IF NOT EXISTS lol_local_sessions(
  account TEXT NOT NULL, mid TEXT NOT NULL, hero TEXT, skin INTEGER,
  start_ms INTEGER NOT NULL, end_ms INTEGER NOT NULL, reconnected INTEGER NOT NULL, closed INTEGER NOT NULL);
+
+-- Rebuilt per scan; provenance is per field, never a synthetic official video link.
+CREATE TABLE IF NOT EXISTS val_evidence_view(
+ video INTEGER PRIMARY KEY REFERENCES videos(id) ON DELETE CASCADE,
+ key TEXT NOT NULL, identity TEXT NOT NULL, size INTEGER NOT NULL, stamp INTEGER NOT NULL,
+ mid TEXT NOT NULL, meta TEXT NOT NULL, sources TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS val_history(
+ key TEXT PRIMARY KEY NOT NULL,account TEXT NOT NULL,mid TEXT NOT NULL,source TEXT NOT NULL,
+ size INTEGER NOT NULL,stamp INTEGER NOT NULL,identity TEXT NOT NULL,meta TEXT NOT NULL,award TEXT NOT NULL);

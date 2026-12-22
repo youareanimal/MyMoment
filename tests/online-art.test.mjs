@@ -264,3 +264,13 @@ test("a decoded-but-not-presented transfer does not replace the provenance of th
   assert.equal(transferDetails(status,true).lines[0],"已使用：Community Dragon");
   assert.equal(transferDetails(status,false).lines[0],"本次尝试来源：Community Dragon");
 });
+
+test("VAL published evidence labels use the same catalog asset, not a guessed agent ID", async () => {
+  const {nationalValEvidence}=await import("../ui/valorant-evidence-names.ts");
+  const v={game:"val",hero:"Hush",map:"Jam",mode:"competitive",valorantSources:{hero:"log",map:"log",mode:"log"}};
+  assert.deepEqual([nationalValEvidence(v).hero,nationalValEvidence(v).map,nationalValEvidence(v).mode],["遐思","莲华古城","竞技模式"]);
+  assert.equal(nationalValEvidence({...v,hero:"Unlisted"}).hero,"Unlisted");
+  assert.equal(nationalValEvidence({...v,map:"Unlisted"}).map,"Unlisted");
+  assert.equal(nationalValEvidence({...v,game:"lol"}).hero,"Hush");
+  assert.equal(nationalValEvidence({...v,valorantSources:undefined}).hero,"Hush");
+});

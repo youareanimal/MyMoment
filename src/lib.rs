@@ -1,5 +1,10 @@
 //! Only this application's SQLite index is writable by the scanner.
 mod aclos;
+mod val_evidence;
+mod val_history;
+mod val_log_history;
+mod val_job_logs;
+mod val_labels;
 pub mod artwork;
 pub mod artwork_status;
 mod discover;
@@ -434,6 +439,18 @@ fn scan_core(db:&mut Connection, env:&Environment, phase: impl Fn(u8), log_roots
         )",
         [],
     )?;
+    val_history::prune(&tx)?;
+    val_evidence::refresh(&tx, env)?;
+    // A repaired VAL metadata label is not a media error. Keep invalid files,
+    // training/custom games and every other game untouched.
+    tx.execute("UPDATE videos SET issue='' WHERE game='val'
+        AND issue IN ('无法识别名字','对局信息不完整') AND EXISTS (
+          SELECT 1 FROM val_evidence_view ev WHERE ev.video=videos.id
+           AND length(coalesce(json_extract(ev.meta,'$.hero'),''))>0
+           AND (length(coalesce(json_extract(ev.meta,'$.map'),''))>0
+                OR length(coalesce(json_extract(ev.meta,'$.mode'),''))>0)
+           AND lower(coalesce(json_extract(ev.meta,'$.mode'),'')) NOT IN ('customgame','custom game','自定义游戏','shootingrange')
+           AND lower(coalesce(json_extract(ev.meta,'$.map'),'')) <> 'rangev2')",[])?;
     tx.commit()?;
     phase(5);
     db.query_row("SELECT count(*),total(game='lol'),total(game='val'),total(o.key IS NOT NULL AND issue=''),total(o.key IS NULL AND issue=''),total(issue<>''),coalesce(sum(v.size),0),total(o.poster<>'') FROM videos v LEFT JOIN official o ON v.key=o.key AND v.size=o.size WHERE online AND NOT hidden",[],|r|{
