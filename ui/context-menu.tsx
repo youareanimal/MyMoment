@@ -3,10 +3,10 @@ import { createPortal } from "react-dom";
 import { menuFocusIndex, menuPosition } from "./context-menu-model";
 import "./context-menu.css";
 
-const candidates = "[data-mm-context],button,a[href],input,textarea,select,video,audio,[contenteditable],[role=button],[role=menuitem]";
+const candidates = "[data-mm-context],button,a[href],input,textarea,select,video,audio,[contenteditable],[role=button],[role=menuitem],[role=menuitemcheckbox]";
 const textInputs = new Set(["text", "search", "url", "tel", "email", "password"]);
 
-export type ContextAction = { id: string; label: string; run: () => void };
+export type ContextAction = { id: string; label: string; run: () => void; checked?: boolean };
 type Request = { owner: HTMLElement; x: number; y: number; editor: boolean };
 
 function textEditor(node: HTMLElement) {
@@ -16,6 +16,8 @@ function textEditor(node: HTMLElement) {
 }
 
 function originFor(owner: HTMLElement) {
+  if (owner.dataset.mmContext === "sidebar-navigation" && owner.tagName !== "BUTTON")
+    return owner.querySelector<HTMLElement>("button.nav") ?? owner;
   if (owner.dataset.mmContext === "category-list")
     return owner.querySelector<HTMLElement>("button") ?? owner;
   return owner.dataset.mmContext === "match" && owner.tagName !== "BUTTON"
@@ -137,7 +139,7 @@ export function AppContextMenu({
         // Move on from the original trigger using the normal tab sequence.
         close(true);
       } else {
-        const items = Array.from(menu.current.querySelectorAll<HTMLButtonElement>("[role=menuitem]"));
+        const items = Array.from(menu.current.querySelectorAll<HTMLButtonElement>("[role=menuitem],[role=menuitemcheckbox]"));
         const next = menuFocusIndex(event.key, items.indexOf(document.activeElement as HTMLButtonElement), items.length);
         if (next !== undefined) {
           event.preventDefault();
@@ -182,7 +184,7 @@ export function AppContextMenu({
     const position = menuPosition(request.x, request.y, box.width, box.height, viewport);
     panel.style.left = position.left + "px";
     panel.style.top = position.top + "px";
-    panel.querySelector<HTMLElement>("[role=menuitem]")?.focus({ preventScroll: true });
+    panel.querySelector<HTMLElement>("[role=menuitem],[role=menuitemcheckbox]")?.focus({ preventScroll: true });
   }, [request, hasMenu, host]);
 
   if (!request || !hasMenu) return null;
@@ -190,7 +192,7 @@ export function AppContextMenu({
     <div ref={menu} className="mmContextMenu" role="menu" aria-label={request.editor ? "编辑文字" : "快捷操作"}
       popover="manual" onClick={(event: ReactMouseEvent) => event.stopPropagation()}>
       {actions.map(action => (
-        <button key={action.id} role="menuitem" type="button" tabIndex={-1} onClick={() => {
+        <button key={action.id} role={action.checked === undefined ? "menuitem" : "menuitemcheckbox"} aria-checked={action.checked} type="button" tabIndex={-1} onClick={() => {
           if (requestRef.current !== request || !request.owner.isConnected) return;
           close(true);
           action.run();
