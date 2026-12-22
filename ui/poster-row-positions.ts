@@ -40,12 +40,7 @@ export function mountTextPositions(root:HTMLElement){
     for(const entry of entries){
       const stripe=entry.target as HTMLElement;
       if(entry.isIntersecting&&rows.has(stripe))onscreen.add(stripe);
-      else {
-        onscreen.delete(stripe);
-        // Do not keep an old viewport's pixel measurement on a skipped row.
-        const hero=stripe.querySelector<HTMLElement>('[data-poster-copy="hero"]');
-        if(hero&&offsets.has(hero))clear(hero);
-      }
+      else onscreen.delete(stripe);
     }
     queue();
   },{rootMargin:"160px 0px"});
@@ -65,7 +60,25 @@ export function mountTextPositions(root:HTMLElement){
     else if(records.some(r=>(r.target instanceof Element?r.target:r.target.parentElement)?.closest(stripeSelector)))queue();
   });
   const rootWatch=new MutationObserver(queue);
-  const resize=new ResizeObserver(queue);
+  let lastWidth:number|undefined, releaseFrame=0;
+  const resize=new ResizeObserver(()=>{
+    const stage=root.querySelector<HTMLElement>(".stage > main");
+    const width=stage?.clientWidth;
+    if(width&&lastWidth!==undefined&&width!==lastWidth){
+      // Edge may reuse the *old* container query and rendered width of a row
+      // skipped by content-visibility:auto, even on its first visible frame.
+      // Invalidate its cached geometry only on a resize, never on scroll.
+      root.dataset.mmRefreshRails="";
+      for(const el of offsets.keys())if(el.dataset.posterCopy==="hero")clear(el);
+      void root.offsetWidth;
+      cancelAnimationFrame(releaseFrame);
+      releaseFrame=requestAnimationFrame(()=>{
+        releaseFrame=0;delete root.dataset.mmRefreshRails;
+      });
+    }
+    if(width)lastWidth=width;
+    queue();
+  });
   // Only layout geometry is shared. Saved profiles and any per-label collision
   // handling stay in their original coordinate system. Do not query offscreen text.
   const seeded=new Set<HTMLElement>();
@@ -117,8 +130,7 @@ export function mountTextPositions(root:HTMLElement){
       }
       for(const r of current)if(!rows.has(r)){
         rows.add(r);intersection.observe(r);
-        // Read the contained outer box, not the stripe inside off-screen
-        // content-visibility:auto rows. Only seed rows about to be painted.
+        // Read the contained outer box, not an offscreen banner subtree. Only seed rows about to be painted.
         const outer=r.parentElement?.getBoundingClientRect();
         if(outer?.width&&outer.bottom>=-160&&outer.top<=innerHeight+160)onscreen.add(r);
       }
@@ -128,7 +140,7 @@ export function mountTextPositions(root:HTMLElement){
     const picked:{box:DOMRect;el:HTMLElement;arrow?:DOMRect}[]=[];
     for(const row of onscreen){
       const box=row.getBoundingClientRect();
-      // Do not force the inner layout of off-screen content-visibility rows.
+      // Do not force the inner layout of offscreen banners.
       if(!box.width||box.bottom< -160||box.top>innerHeight+160)continue;
       const arrow=row.querySelector(".matchExpand svg")?.getBoundingClientRect();
       for(const name of textParts){
@@ -160,8 +172,8 @@ export function mountTextPositions(root:HTMLElement){
         el.parentElement?.querySelector<HTMLElement>('[data-poster-copy="result"]'):undefined;
       let ink:number|undefined;
       const resultInk=()=>ink??=(result?firstPaintedTextX(result):Infinity);
-      // Publish a first-paint rail to all siblings (including rows Chromium
-      // currently skips via content-visibility). Pick one measured wide row of
+      // Publish a first-paint rail to all siblings (including banners
+      // not yet visited by this observer). Pick one measured wide row of
       // each account, not one measurement per offscreen recording or scroll event.
       if(!auto&&nameOf(el)==="hero"){
         const group=el.closest<HTMLElement>(".accountSection");
@@ -205,12 +217,22 @@ export function mountTextPositions(root:HTMLElement){
     if(!monitoring)return;
     monitoring=false;cancelAnimationFrame(frame);frame=0;
     watch.disconnect();rootWatch.disconnect();resize.disconnect();
+    cancelAnimationFrame(releaseFrame);releaseFrame=0;lastWidth=undefined;delete root.dataset.mmRefreshRails;
     intersection.disconnect();rows.clear();onscreen.clear();accounts=[];
     window.removeEventListener("resize",queue);
     for(const el of offsets.keys())clear(el);
     dropSeed();
   }
+  // Remember values, not the mutable editor object: drafts may be applied repeatedly.
+  // Do not throw away warm offsets on a scroll, or on an unrelated art setting.
+  let previous:Record<TextPart,string>|undefined,previousShared:boolean|undefined;
   function reconcile(){
+    const points=Object.fromEntries(textParts.map(k=>[k,`${pending?.[k]?.x??0}/${pending?.[k]?.y??0}`])) as Record<TextPart,string>;
+    const changed=new Set(textParts.filter(k=>previous&&previous[k]!==points[k]));
+    if(previousShared!==undefined&&previousShared!==sharedTextRails)changed.add("hero");
+    // A change to the result's location also changes the hero collision boundary.
+    if(changed.has("result"))changed.add("hero");
+    previous=points;previousShared=sharedTextRails;
     if(!textParts.some(k=>isMoved(pending?.[k]))){stop();return;}
     if(!monitoring){
       monitoring=true;needsRows=true;
@@ -223,7 +245,10 @@ export function mountTextPositions(root:HTMLElement){
       flush();
       return;
     }
-    queue();
+    if(changed.size){
+      for(const el of offsets.keys())if(changed.has(nameOf(el)))clear(el);
+      flush(); // publish the new first-paint rail before a previously visited row can appear
+    }else queue();
   }
   refresh=reconcile;reconcile();
   return ()=>{if(refresh===reconcile)refresh=undefined;stop();};

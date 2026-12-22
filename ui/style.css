@@ -1901,10 +1901,9 @@ main {
 
 
 
-/* Leave responsive banners in layout. Edge can paint the cached *wide*
-   container-query geometry when a skipped group re-enters a narrow viewport.
-   The costly clip grids still skip offscreen work; collapsed grids are absent. */
-.accountMatch { contain: layout paint; }
+/* Normally skip complete offscreen groups. On an actual change of list width,
+   refresh their responsive layout once; clip grids remain contained even then. */
+#root[data-mm-refresh-rails] .accountMatch { content-visibility:visible; }
 .accountMatch > .matchClipRegion:not([hidden]):not([data-moving]) {
   content-visibility: auto;
   contain-intrinsic-block-size: auto 180px;
