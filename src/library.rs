@@ -190,6 +190,16 @@ pub fn list_library(db: &Connection) -> Result<Value> {
                 }
             }
         }
+        if item["game"] == "val" {
+            // The mode's draft slot is not an agent. Preserve a real name (including
+            // one supplied by independent match evidence), but do not request artwork
+            // for or display the placeholder; keep the original match metadata intact.
+            for field in ["hero", "heroEn"] {
+                if item[field].as_str().is_some_and(|v| v.trim().eq_ignore_ascii_case("AbilityDraftAgent")) {
+                    item.as_object_mut().unwrap().remove(field);
+                }
+            }
+        }
         if item["game"] == "lol" && item["mode"].as_str().is_some_and(|m| m.contains("大乱斗")) && matches!(item["map"].as_str(), Some("嚎哭深渊" | "Howling Abyss")) {
             // Sources can disappear; do not keep showing the old inferred ARAM map.
             item["map"] = json!("");
