@@ -1,6 +1,6 @@
 // Windows decodes a frame from the actual video. Do not use Shell icon/thumbnail providers:
 // a generic file icon or embedded album artwork is not a video frame.
-use anyhow::{ensure, Result};
+use anyhow::{bail, ensure, Context, Result};
 use std::{
     path::Path,
     time::{Duration, Instant},
@@ -18,6 +18,13 @@ use windows::{
 };
 
 pub(super) fn frame(path: &Path) -> Result<Vec<u8>> {
+    match frame_mf(path) {
+        Ok(bytes) => Ok(bytes),
+        Err(mf_err) => frame_winrt(path).map_err(|_| mf_err),
+    }
+}
+
+fn frame_winrt(path: &Path) -> Result<Vec<u8>> {
     // Runs on a blocking worker, never the WebView thread. Balance even S_FALSE.
     unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
     struct Apartment;
@@ -92,6 +99,133 @@ pub(super) fn frame(path: &Path) -> Result<Vec<u8>> {
         &rgb,
         width,
         height,
+        image::ExtendedColorType::Rgb8,
+    )?;
+    Ok(bytes)
+}
+
+/// Alternative decoder: Media Foundation's Source Reader goes through the normal
+/// Win32 file API, not the WinRT StorageFile broker. The latter refuses paths
+/// outside the app's allowed locations (e.g. a game folder on another drive),
+/// which is where most recordings live.
+pub(super) fn frame_mf(path: &Path) -> Result<Vec<u8>> {
+    use windows::Win32::Media::MediaFoundation::{
+        MFCreateAttributes, MFCreateMediaType, MFCreateSourceReaderFromURL, MFShutdown, MFStartup,
+        IMFAttributes, IMFMediaType, IMFSample, MFMediaType_Video, MFVideoArea, MFVideoFormat_RGB32,
+        MFSTARTUP_FULL, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE,
+        MF_MT_MINIMUM_DISPLAY_APERTURE, MF_MT_SUBTYPE,
+        MF_SOURCE_READERF_ENDOFSTREAM, MF_SOURCE_READERF_ERROR,
+        MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, MF_SOURCE_READER_FIRST_VIDEO_STREAM, MF_VERSION,
+    };
+
+    unsafe { MFStartup(MF_VERSION, MFSTARTUP_FULL)? };
+    struct Mf;
+    impl Drop for Mf {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = MFShutdown();
+            }
+        }
+    }
+    let _mf = Mf;
+
+    let mut attrs: Option<IMFAttributes> = None;
+    unsafe { MFCreateAttributes(&mut attrs, 1)? };
+    let attrs = attrs.context("无法创建 Media Foundation 属性")?;
+    unsafe { attrs.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1)? };
+
+    let url = HSTRING::from(path.as_os_str());
+    let reader = unsafe { MFCreateSourceReaderFromURL(&url, &attrs)? };
+
+    let media_type: IMFMediaType = unsafe { MFCreateMediaType()? };
+    unsafe {
+        media_type.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
+        media_type.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32)?;
+        reader.SetCurrentMediaType(
+            MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32,
+            None,
+            &media_type,
+        )?;
+    }
+
+    let deadline = Instant::now() + Duration::from_secs(12);
+    let sample = loop {
+        let mut flags = 0u32;
+        let mut got: Option<IMFSample> = None;
+        unsafe {
+            reader.ReadSample(
+                MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32,
+                0,
+                None,
+                Some(&mut flags),
+                None,
+                Some(&mut got),
+            )?;
+        }
+        if flags & MF_SOURCE_READERF_ERROR.0 as u32 != 0 {
+            bail!("Media Foundation 读取失败");
+        }
+        if let Some(s) = got {
+            break s;
+        }
+        if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
+            bail!("视频中没有可用的帧");
+        }
+        if Instant::now() >= deadline {
+            bail!("Media Foundation 读取超时");
+        }
+    };
+
+    let cur = unsafe { reader.GetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32)? };
+    let size = unsafe { cur.GetUINT64(&MF_MT_FRAME_SIZE)? };
+    let width = (size >> 32) as usize;
+    let height = (size & 0xFFFF_FFFF) as usize;
+    ensure!(width > 0 && height > 0, "无可用视频轨");
+    let mut disp_w = width;
+    let mut disp_h = height;
+    let mut area_buf = [0u8; std::mem::size_of::<MFVideoArea>()];
+    if unsafe { cur.GetBlob(&MF_MT_MINIMUM_DISPLAY_APERTURE, &mut area_buf, None) }.is_ok() {
+        let area = unsafe { std::ptr::read_unaligned(area_buf.as_ptr().cast::<MFVideoArea>()) };
+        if area.Area.cx > 0 && area.Area.cy > 0 {
+            ensure!(area.Area.cx as usize <= width && area.Area.cy as usize <= height, "显示区域无效");
+            disp_w = area.Area.cx as usize;
+            disp_h = area.Area.cy as usize;
+        }
+    }
+    let raw_stride = unsafe { cur.GetUINT32(&MF_MT_DEFAULT_STRIDE) }
+        .map(|v| v as i32)
+        .unwrap_or(width as i32 * 4);
+    let stride = raw_stride.unsigned_abs() as usize;
+    ensure!(stride >= width * 4, "视频帧步长无效");
+
+    let buffer = unsafe { sample.ConvertToContiguousBuffer()? };
+    let mut ptr = std::ptr::null_mut::<u8>();
+    let mut len = 0u32;
+    unsafe { buffer.Lock(&mut ptr, None, Some(&mut len))? };
+    let data = unsafe { std::slice::from_raw_parts(ptr, len as usize) }.to_vec();
+    unsafe { buffer.Unlock()? };
+    ensure!(data.len() >= stride * height, "视频帧数据不完整");
+
+    let mut rgb = Vec::with_capacity(disp_w * disp_h * 3);
+    for y in 0..disp_h {
+        let src_y = if raw_stride < 0 { height - 1 - y } else { y };
+        let row = src_y * stride;
+        for x in 0..disp_w {
+            let p = row + x * 4;
+            rgb.extend_from_slice(&[data[p + 2], data[p + 1], data[p]]);
+        }
+    }
+    let img = image::RgbImage::from_raw(disp_w as u32, disp_h as u32, rgb)
+        .context("无法创建视频帧图像")?;
+    let scale = 480.0 / disp_w.max(disp_h) as f32;
+    let out_w = ((disp_w as f32 * scale).round() as u32).max(1);
+    let out_h = ((disp_h as f32 * scale).round() as u32).max(1);
+    let img = image::imageops::thumbnail(&img, out_w, out_h);
+    let mut bytes = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 82).encode(
+        img.as_raw(),
+        img.width(),
+        img.height(),
         image::ExtendedColorType::Rgb8,
     )?;
     Ok(bytes)
