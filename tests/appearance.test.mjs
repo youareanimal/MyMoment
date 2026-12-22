@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  appearanceFormat, appearanceRevision, defaultAppearance, defaultConfig, defaultMatchSpotlight,
+  appearanceFormat, appearanceRevision, defaultAppearance, defaultConfig, defaultMatchSpotlight, defaultTextAccent,
   defaultMatchSpotlightOpacity, defaultPair, isRasterData,
   parseAppearance, serializeAppearance, wallpaperSource,
 } from "../ui/appearance-model.ts";
@@ -170,4 +170,67 @@ test("menu surface can be completely clear without changing other masks or text"
     assert.equal(loaded.profiles.lol.menuScrim,level);assert.equal(loaded.profiles.val.menuScrim,0);
     assert.equal(loaded.panelBlur,11);
   }
+});
+
+
+test("one mask color per game round-trips; old configs use menu opacity and automatic color",async()=>{
+  const {parseMaskColors,autoMaskColor,dominantWallpaperColor,menuMaskInk}=await import("../ui/mask-color.ts");
+  assert.equal(defaultPair().lol.maskColor,undefined);
+  const c=defaultConfig();
+  c.profiles.lol.maskColor="#355577";
+  c.profiles.val.maskColor="#220022";
+  const x=parseAppearance(serializeAppearance(c),"val");
+  assert.deepEqual(x.profiles,c.profiles);
+  assert.deepEqual(parseMaskColors({headerScrim:"#AABBCC",workspaceScrim:"url(https://x)",unknown:"#ffffff"}),{headerScrim:"#aabbcc"});
+  assert.equal(autoMaskColor(undefined,"#07131d","#ffffff"),"#07131d");
+  assert.equal(dominantWallpaperColor([255,0,0,0]),undefined);
+  assert.equal(dominantWallpaperColor([210,42,60,255,210,42,60,255,4,4,4,255]),"#d22a3c");
+  assert.notEqual(autoMaskColor("#eb3655","#07131d","#ffffff"),"#07131d");
+  assert.equal(menuMaskInk("#ffffff",100,"#001122","#eeeeee"),"#10131a");
+  assert.equal(c.profiles.lol.menuScrim,0);
+  const migrated=parseAppearance(doc({sidebarScrim:92,menuScrim:26,maskColors:{menuScrim:"#aabbcc"}},{workspaceScrim:100}),"lol");
+  assert.equal(migrated.profiles.lol.menuScrim,26);
+  assert.equal(migrated.profiles.lol.maskColor,"#aabbcc");
+  assert.equal(migrated.profiles.val.menuScrim,0);
+  assert.equal(migrated.profiles.val.maskColor,undefined);
+});
+
+test("top game Logo and text share parent glow states and identical filter transitions",async()=>{
+  const css=await (await import("node:fs/promises")).readFile(new URL("../ui/top-game-fade.css",import.meta.url),"utf8");
+  assert.match(css,/\[aria-pressed="true"\]\s*\{\s*--mm-tab-content-glow/);
+  assert.match(css,/:is\(:hover,:focus-visible\)\s*\{\s*--mm-tab-content-glow/);
+  assert.match(css,/:active\s*\{\s*--mm-tab-content-glow/);
+  assert.match(css,/:is\(\.mm-top-game-label, img, \.glyph, \.mmGameIconSlot\)\s*\{\s*text-shadow: none;\s*filter: drop-shadow/);
+  assert.deepEqual([...css.matchAll(/text-shadow:[^;]+;/g)].map(([rule])=>rule.trim()),["text-shadow: none;"]);
+});
+
+
+test("text emphasis remains optional, validated and separate from theme and ordinary text",()=>{
+  const config=defaultConfig();
+  assert.equal(config.profiles.lol.textAccent,undefined);
+  assert.equal(config.profiles.val.textAccent,undefined);
+  config.profiles.lol.textAccent="#64dabf";
+  config.profiles.val.textAccent="#ffd07a";
+  const restored=parseAppearance(serializeAppearance(config),"lol").profiles;
+  assert.deepEqual(restored,config.profiles);
+  const unsafe=parseAppearance(doc({textAccent:"url(https://example.com)"},{textAccent:"#AABBCC"}),"val").profiles;
+  assert.equal(unsafe.lol.textAccent,undefined);
+  assert.equal(unsafe.val.textAccent,"#aabbcc");
+  assert.equal(unsafe.val.accent,defaultPair().val.accent);
+  assert.equal(unsafe.val.ink,defaultPair().val.ink);
+});
+
+test("automatic wallpaper accent uses a representative hue; default text stays gold or white", async ()=>{
+  const {wallpaperAccent}=await import("../ui/mask-color.ts");
+  assert.equal(defaultTextAccent.lol,"#d2ae72");
+  assert.equal(defaultTextAccent.val,"#ffffff");
+  assert.equal(defaultPair().val.accentSource,"wallpaper");
+  // Dark saturated stripes still yield color; a pure gray image does not.
+  const blue=wallpaperAccent([14,42,130,255,15,41,126,255,5,5,5,255],"#07131d");
+  const red=wallpaperAccent([130,18,30,255,126,20,36,255,5,5,5,255],"#0e151a");
+  assert.notEqual(blue,undefined);assert.notEqual(red,undefined);assert.notEqual(blue,red);
+  assert.equal(wallpaperAccent([20,20,20,255,220,220,220,255],"#0e151a"),undefined);
+  assert.equal(parseAppearance(doc({accent:"#79a8aa"},{accent:"#f04d61"}),"lol").profiles.lol.accentSource,"manual");
+  assert.equal(parseAppearance(doc({accent:"#79a8aa",accentSource:"wallpaper"},{}),"lol").profiles.lol.accentSource,"wallpaper");
+  assert.equal(parseAppearance(doc({accent:"#d2ae72",accentSource:"manual"},{}),"lol").profiles.lol.accentSource,"manual");
 });

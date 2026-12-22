@@ -53,36 +53,37 @@ html[data-motion-comparison] .mm-top-game-spotlight-crop { display: none; }
   .mm-top-game-spotlight-crop { display: none; }
 }
 
-/* Mark the selected game without lighting the button background at rest. */
-.shell .gameTabs > button[data-game-tab] > .mm-top-game-label {
-  transition: color 190ms ease-out, text-shadow 190ms ease-out;
-}
-.shell .gameTabs > button[data-game-tab] > :is(img, .glyph, .mmGameIconSlot) {
-  transition: filter 240ms ease-out;
+/* Both foreground layers use the same parent state, accent, gain and
+   transition. The independent spotlight underneath is unchanged. */
+.shell .gameTabs > button[data-game-tab] {
+  --mm-tab-content-glow: 0;
+  --mm-tab-content-blur: 4px;
+  --mm-tab-content-duration: 240ms;
 }
 @media (forced-colors: none) {
-  .shell .gameTabs > button[data-game-tab][aria-pressed="true"] > .mm-top-game-label {
-    text-shadow: 0 0 8px rgb(var(--mm-control-spotlight-rgb) / .64);
+  .shell .gameTabs > button[data-game-tab][aria-pressed="true"] {
+    --mm-tab-content-glow: .46;
   }
-  .shell .gameTabs > button[data-game-tab][aria-pressed="true"] > :is(img, .glyph, .mmGameIconSlot) {
-    filter: drop-shadow(0 0 4px rgb(var(--mm-control-spotlight-rgb) / .77));
+  .shell .gameTabs > button[data-game-tab]:is(:hover,:focus-visible) {
+    --mm-tab-content-glow: .61;
+  }
+  .shell .gameTabs > button[data-game-tab]:active {
+    --mm-tab-content-glow: .77;
+    --mm-tab-content-blur: 5px;
+    --mm-tab-content-duration: 85ms;
+  }
+  .shell .gameTabs > button[data-game-tab] > :is(.mm-top-game-label, img, .glyph, .mmGameIconSlot) {
+    text-shadow: none;
+    filter: drop-shadow(0 0 var(--mm-tab-content-blur) rgb(var(--mm-control-spotlight-rgb) / var(--mm-tab-content-glow)));
+    transition: filter var(--mm-tab-content-duration) ease-out;
   }
 }
 @media (prefers-reduced-motion: reduce) {
   .shell .gameTabs > button[data-game-tab] > :is(.mm-top-game-label, img, .glyph, .mmGameIconSlot) { transition: none !important; }
 }
-/* Keep label feedback independent of the pointer light and logo. */
-@media (forced-colors: none) {
-  .shell .gameTabs > button[data-game-tab]:active > .mm-top-game-label {
-    color: color-mix(in srgb, var(--ink, #f3e7d0) 62%, white);
-    text-shadow: 0 0 8px rgb(var(--mm-control-spotlight-rgb) / .78);
-    transition-duration: 85ms;
-    transition-timing-function: cubic-bezier(.17,.72,.28,1);
-  }
-  .shell .gameTabs > button[data-game-tab]:active:not([data-tab-press-circle]) > :is(img, .glyph, .mmGameIconSlot) {
-    filter: drop-shadow(0 0 6px rgb(var(--mm-control-spotlight-rgb) / .96)) brightness(1.15);
-    transition-duration: 0ms;
-  }
+
+.shell .gameTabs > button[data-game-tab][aria-pressed="true"] > .mm-top-game-label {
+  color:var(--mm-tab-label-ink,var(--ink));
 }
 
 /* Width and opacity interpolate on the same pointer-following hover layer.

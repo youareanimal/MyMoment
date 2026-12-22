@@ -74,9 +74,9 @@ html[data-appearance-item-borders="on"] .shell .accountMatch { --mm-item-border:
   box-shadow:none;
   color:var(--accent);
 }
-.shell > aside .nav.active[aria-current="page"] small,
+.shell > aside .nav.active[aria-current="page"] > :is(span,small),
 .shell > aside .asideFoot .usageBar[aria-current="page"] :is(.usageBarHeading,.usageBarTotal) {
-  color:inherit;
+  color:var(--mm-text-accent,var(--accent));
 }
 
 
@@ -348,6 +348,7 @@ html[data-appearance-item-borders="on"] .shell .accountMatch { --mm-item-border:
 .settingsNavigation > button small { margin-top:2px; font-size:11px; color:var(--sub); }
 .settingsNavigation > button:hover { color:var(--ink); }
 .settingsNavigation > button[aria-current="page"] { border-inline-start-color:var(--accent); color:var(--accent); }
+.settingsNavigation > button[aria-current="page"] b {color:var(--mm-text-accent,var(--accent));}
 .settingsContent { min-width:0; }
 .settingsContent > section { min-width:0; }
 .settingsContent .settingsStorageLink { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; }
@@ -407,7 +408,11 @@ html[data-appearance-item-borders="on"] .shell .accountMatch { --mm-item-border:
 
 :is(.shell,.modal) .button:is(.standard,.solid,.batchToggle,.filterToggle):is([aria-pressed="true"],[aria-expanded="true"],[aria-checked="true"],[aria-current="page"]),
 .shell :is(.toolbar .seg > button,.bulk > .button:not(.danger,.icon)):is([aria-pressed="true"],[aria-expanded="true"],[aria-checked="true"],[aria-current="page"]) {
-  color:var(--mm-accent,var(--accent)) !important;
+  color:var(--mm-text-accent,var(--mm-accent,var(--accent))) !important;
+}
+:is(.shell,.modal) .button:is(.standard,.solid,.batchToggle,.filterToggle):is([aria-pressed="true"],[aria-expanded="true"],[aria-checked="true"],[aria-current="page"]) > svg,
+.shell :is(.toolbar .seg > button,.bulk > .button:not(.danger,.icon)):is([aria-pressed="true"],[aria-expanded="true"],[aria-checked="true"],[aria-current="page"]) > svg {
+  color:var(--mm-accent,var(--accent));
 }
 
 /* Full date and time share one line; the recording count stays separate. */

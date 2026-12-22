@@ -132,15 +132,8 @@
   .shell > .mm-sidebar-rail .mm-sidebar-library-heading > .mm-sidebar-collapse { display:none; }
 }
 
-/* Constrain this preference to icons in the library/category rows. */
-.mm-sidebar-rail[data-sidebar-nav-logo="hidden"] .navScroll button.nav > svg { display:none; }
-.shell > .mm-sidebar-rail[data-sidebar-nav-logo="hidden"][data-sidebar-collapsed="true"] .navScroll button.nav {
-  padding-inline:2px; justify-content:center;
-}
-.mm-sidebar-rail[data-sidebar-nav-logo="hidden"][data-sidebar-collapsed="true"] .navScroll button.nav > span {
-  opacity:1; visibility:visible;
-}
-@media (width <= 840px) {
-  .shell > .mm-sidebar-rail[data-sidebar-nav-logo="hidden"] .navScroll button.nav { padding-inline:2px; justify-content:center; }
-  .mm-sidebar-rail[data-sidebar-nav-logo="hidden"] .navScroll button.nav > span { display:block; opacity:1; visibility:visible; }
+/* Logo-off applies only to expanded navigation. Compact and responsive
+   rails keep their original icons, labels and widths regardless of preference. */
+@media (width > 840px) {
+  .mm-sidebar-rail[data-sidebar-nav-logo="hidden"][data-sidebar-collapsed="false"] .navScroll button.nav > svg { display:none; }
 }

@@ -1,5 +1,5 @@
 .mmSyncStream{min-width:0;max-width:min(24ch,17vw);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--sub);font-size:11px}
 .mmSyncReader{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .mmSyncPanel{position:fixed;z-index:205;display:grid;gap:7px;padding:12px 14px;max-width:min(335px,calc(100vw - 12px));pointer-events:none;font-size:12px}
-.mmSyncPanel small{display:block;color:var(--sub)}.mmSyncPanel b{color:var(--accent)}
+.mmSyncPanel small{display:block;color:var(--sub)}.mmSyncPanel b{color:var(--mm-text-accent,var(--accent))}
 @media(max-width:820px){.mmSyncStream{display:none}.shell .sync:is([data-sync-badge=failed],[data-sync-badge=partial]){display:inline-flex}}
