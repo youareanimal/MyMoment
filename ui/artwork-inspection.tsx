@@ -1,11 +1,11 @@
 import {invoke} from "@tauri-apps/api/core";
 import {useEffect,useId,useRef,useState} from "react";
 import {createPortal} from "react-dom";
-import {artworkRequest,artworkRequestId,parseArtworkStatus,transferDetails,type ArtworkStatus,type ArtworkRequest} from "./artwork-status";
+import {artworkException,artworkRequest,artworkRequestId,parseArtworkStatus,transferDetails,type ArtworkStatus,type ArtworkRequest} from "./artwork-status";
 import "./artwork-status-hint.css";
 import "./artwork-inspection.css";
 const desktop=()=> "__TAURI_INTERNALS__" in window;
-type Watch={request:ArtworkRequest; clients:Set<(s:ArtworkStatus)=>void>};
+type Watch={request:ArtworkRequest; clients:Map<(s?:ArtworkStatus)=>void,boolean>};
 const watches=new Map<string,Watch>();
 let timer:number|undefined, busy=false, offset=0, version=0;
 function tick(){
@@ -15,32 +15,41 @@ function tick(){
     const all=[...watches.values()];
     if(!all.length){offset=0;busy=false;return;}
     const start=offset%all.length;
-    const batch=all.slice(start,start+8);offset=start+batch.length;
+    const batch=all.slice(start,start+8).map(w=>({w,clients:[...w.clients]}));offset=start+batch.length;
     try {
-      const rows=await invoke<unknown>("artwork_status",{requests:batch.map(w=>w.request)});
-      if(Array.isArray(rows))for(const raw of rows){const s=parseArtworkStatus(raw);if(s)watches.get(artworkRequestId(s))?.clients.forEach(fn=>fn(s));}
-    }catch{/* IPC is optional in previews. */}finally{busy=false;tick();}
+      const rows=await invoke<unknown>("artwork_status",{requests:batch.map(({w})=>w.request)});
+      const byId=new Map<string,ArtworkStatus>();
+      if(Array.isArray(rows))for(const raw of rows){const s=parseArtworkStatus(raw);if(s)byId.set(artworkRequestId(s),s);}
+      for(const {w,clients} of batch)for(const [cb] of clients)
+        if(w.clients.has(cb))cb(byId.get(artworkRequestId(w.request)));
+    }catch{/* IPC is optional in previews. */}finally{
+      for(const {w,clients} of batch){
+        for(const [cb,continuous] of clients)if(!continuous)w.clients.delete(cb);
+        const id=artworkRequestId(w.request);if(!w.clients.size&&watches.get(id)===w)watches.delete(id);
+      }
+      busy=false;tick();
+    }
   },250);
 }
-function useSnapshot(url: string|undefined, enabled:boolean) {
+function useSnapshot(url: string|undefined, enabled:boolean, continuous=false, inspect=false) {
   const [snapshot,setSnapshot]=useState<ArtworkStatus>();
   const request=url?artworkRequest(url):undefined;
   const key=request?artworkRequestId(request):undefined;
   useEffect(()=>{
     if(!request||!key||!enabled||!desktop())return;
-    const watch=watches.get(key)??{request,clients:new Set<(s:ArtworkStatus)=>void>()};
-    const cb=(s:ArtworkStatus)=>setSnapshot(old=>old&&artworkRequestId(old)===key&&old.revision>=s.revision?old:s);
-    watch.clients.add(cb);watches.set(key,watch);tick();
+    const watch=watches.get(key)??{request,clients:new Map<(s?:ArtworkStatus)=>void,boolean>()};
+    const cb=(s?:ArtworkStatus)=>setSnapshot(old=>s&&old&&artworkRequestId(old)===key&&old.revision>=s.revision?old:s);
+    watch.clients.set(cb,continuous);watches.set(key,watch);tick();
     return()=>{
       watch.clients.delete(cb);
-      if(!watch.clients.size)watches.delete(key);
+      if(!watch.clients.size&&watches.get(key)===watch)watches.delete(key);
       if(!watches.size) {
         offset=0;
         if(timer!==undefined)window.clearTimeout(timer);
         timer=undefined;
       }
     };
-  },[key,enabled]);
+  },[key,enabled,continuous,inspect]);
   return snapshot&&artworkRequestId(snapshot)===key?snapshot:undefined;
 }
 let io:IntersectionObserver|undefined;
@@ -75,9 +84,10 @@ export function useArtReload(){
   };
   return {result,attempt,reload};
 }
-export function ArtworkInspection({label,source,shown,loader,selector="img",className="",banner=false,external=false,alternate}:{
+export function ArtworkInspection({label,source,shown,loader,selector="img",className="",banner=false,external=false,alternate,fallback,failed=false}:{
   label:string; source?:string; shown?:string; loader:ReturnType<typeof useArtReload>; selector?:string;
   className?:string; banner?:boolean; external?:boolean;
+  fallback?:{label:string; missed:string}; failed?:boolean;
   alternate?:{source:string;fallback?:string;loader:ReturnType<typeof useArtReload>};
 }){
   const ref=useRef<HTMLSpanElement>(null), button=useRef<HTMLButtonElement>(null), panel=useRef<HTMLDivElement>(null);
@@ -92,10 +102,19 @@ export function ArtworkInspection({label,source,shown,loader,selector="img",clas
   const altBusy=!!altAttempt&&!altAttempt.error&&alternate?.loader.result?.url!==altAttempt.url;
   const watched=attempt?.url||shown||source;
   const request=watched?artworkRequest(watched):undefined;
-  const snapshot=useSnapshot(watched,visible&&(open||pending));
-  const altSnapshot=useSnapshot(altAttempt?.url||alternate?.source,visible&&(open||altBusy));
+  // A settled visible image gets one read, not permanent polling. It might have
+  // succeeded through a lower-priority native provider despite an unchanged DOM URL.
+  const snapshot=useSnapshot(watched,visible,pending,open);
+  const altSnapshot=useSnapshot(altAttempt?.url||alternate?.source,visible&&open,altBusy);
   const fallbackSnapshot=useSnapshot(alternate?.fallback,visible&&open);
-  const ready=shown&&image?.url===shown&&image.ready;
+  const missed=useSnapshot(fallback?.missed,visible&&open);
+  const ready=!!shown&&image?.url===shown&&image.ready;
+  const issue=artworkException({pending:pending||altBusy,ready,
+    failed:failed||!!shown&&image?.url===shown&&!image.ready,
+    reloadFailed:attempt?.error||altAttempt?.error,used:fallback?.label,status:snapshot});
+  const described=!!issue&&visible&&open;
+  const available=useRef(false);
+  useEffect(()=>{available.current=!!issue;},[issue]);
   const closeLater=()=>{clearTimeout(hideTimer.current);hideTimer.current=window.setTimeout(()=>{
     const active=document.activeElement, anchor=button.current??ref.current?.closest("button");
     if(!panel.current?.contains(active)&&!(active===anchor&&anchor?.matches(":focus-visible")))setOpen(false);
@@ -120,14 +139,14 @@ export function ArtworkInspection({label,source,shown,loader,selector="img",clas
       if(inside!==hit){inside=hit;if(hit)show();else closeLater();}};
     const leave=()=>{inside=false;closeLater();};
     const outer=external?el.closest("button"):null;
-    const access=(e:KeyboardEvent)=>{if(e.altKey&&e.key==="ArrowDown"){e.preventDefault();show();requestAnimationFrame(()=>panel.current?.querySelector<HTMLElement>("button")?.focus());}};
+    const access=(e:KeyboardEvent)=>{if(available.current&&e.altKey&&e.key==="ArrowDown"){e.preventDefault();show();requestAnimationFrame(()=>panel.current?.querySelector<HTMLElement>("button")?.focus());}};
     anchor.addEventListener("pointermove",move);anchor.addEventListener("pointerleave",leave);
     const keyboardFocus=()=>{if(outer?.matches(":focus-visible"))show();};
     outer?.addEventListener("focus",keyboardFocus);outer?.addEventListener("blur",closeLater);outer?.addEventListener("keydown",access);
     return()=>{clearTimeout(hideTimer.current);anchor.removeEventListener("pointermove",move);anchor.removeEventListener("pointerleave",leave);outer?.removeEventListener("focus",keyboardFocus);outer?.removeEventListener("blur",closeLater);outer?.removeEventListener("keydown",access);};
   },[banner,visible,external]);
   useEffect(()=>{
-    if(!open)return;
+    if(!described)return;
     const escape=(e:KeyboardEvent)=>{if(e.key==="Escape"&&!document.querySelector(".mmContextMenu")){
       if(panel.current?.contains(document.activeElement))(button.current??ref.current?.closest("button"))?.focus();
       setOpen(false);e.stopImmediatePropagation();
@@ -136,7 +155,8 @@ export function ArtworkInspection({label,source,shown,loader,selector="img",clas
     window.addEventListener("scroll",closeLater,true);
     window.addEventListener("resize",closeLater);
     return()=>{window.removeEventListener("keydown",escape,true);window.removeEventListener("scroll",closeLater,true);window.removeEventListener("resize",closeLater);};
-  },[open]);
+  },[described]);
+  const prior=transferDetails(missed,false);
   const detail=transferDetails(snapshot,!!ready&&!retrying&&!attempt?.error);
   const altDetail=transferDetails(altSnapshot,false);
   const fallbackDetail=transferDetails(fallbackSnapshot,false);
@@ -148,13 +168,14 @@ export function ArtworkInspection({label,source,shown,loader,selector="img",clas
       <circle cx="16" cy="16" r="13" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" pathLength="100"
         strokeDasharray={(percentage??24)+" 100"} transform="rotate(-90 16 16)"/>
     </svg>}
-    {!external&&source&&<button type="button" ref={button} className="mmArtTrigger" aria-label={label+"加载详情"} aria-expanded={open&&visible}
+    {!external&&visible&&issue&&(source||alternate)&&<button type="button" ref={button} className="mmArtTrigger" aria-label={label+"加载详情"} aria-expanded={described} aria-controls={described?id:undefined}
       onFocus={show} onBlur={closeLater} onClick={e=>{e.stopPropagation();show();requestAnimationFrame(()=>panel.current?.querySelector<HTMLElement>("button")?.focus());}}>i</button>}
-    {visible&&open&&createPortal(<div ref={panel} id={id} className="artworkStatusHint mmArtPanel" role="group"
+    {described&&createPortal(<div ref={panel} id={id} className="artworkStatusHint mmArtPanel" role="group"
       style={position} aria-label={label+"加载详情"} onPointerEnter={()=>clearTimeout(hideTimer.current)} onPointerLeave={closeLater} onBlur={closeLater} onClick={e=>e.stopPropagation()}>
       <div className="mmMenuKicker">素材详情</div>
-      <strong>{attempt?.error?"未能重新加载":pending?label+" · "+detail.phase:ready?label+" · 已显示":label+"未能加载"}</strong>
+      <strong>{attempt?.error?"未能重新加载":issue==="candidate"?"已改用"+fallback?.label:issue==="source"?label+" · 已改用备用来源":ready?label+" · 已显示":label+"未能加载"}</strong>
       {detail.lines.map(line=><span key={line}>{line}</span>)}
+      {issue==="candidate"&&<span>首选素材未能显示{prior.lines.length?"："+prior.lines.join("；"):""}</span>}
       {alternate&&<>
         <strong>{altAttempt?.error?"未能重新加载英雄海报":altBusy?"英雄海报 · "+altDetail.phase:
           altSnapshot?.phase==="failed"?"原英雄海报未能加载":"原英雄海报"}</strong>

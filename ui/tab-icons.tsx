@@ -44,16 +44,16 @@ async function readPng(file: File) {
 
 export function TopTabIcon({ game }: { game: Game }) {
   const custom=useSyncExternalStore(subscribe,()=>read(game),()=>null);
-  const [bad,setBad]=useState<string>();
+  const [badCustom,setBadCustom]=useState<string>();
   const epoch=useArtworkEpoch(),loader=useArtReload();
   const official="__TAURI_INTERNALS__" in window?artworkUrl("game-icon-"+game,epoch,localOnlyArtwork()):
     "__mymomentPreview" in window?"/brand/"+game+"-official.png":undefined;
-  const source=custom&&bad!==custom?custom:official;
+  const source=custom&&badCustom!==custom?custom:official;
   const icon=source&&loader.result?.input===source?loader.result.url:source;
   return <span className="mmGameIconSlot">
     {icon&&<img key={icon} src={icon} alt="" aria-hidden="true" draggable={false}
-      onError={e=>{e.currentTarget.style.visibility="hidden";setBad(icon);}}/>}
-    {source&&<ArtworkInspection label={games[game]+"图标"} source={source} shown={icon} loader={loader} external/>}
+      onError={e=>{e.currentTarget.style.visibility="hidden";if(icon===custom)setBadCustom(icon);}}/>}
+    {source&&<ArtworkInspection label={games[game]+"图标"} source={source} shown={icon} loader={loader} fallback={custom&&custom===badCustom?{label:"官方图标",missed:custom}:undefined} external/>}
   </span>;
 }
 

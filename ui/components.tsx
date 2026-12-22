@@ -153,7 +153,7 @@ export function Face({ game, src, fallback, inspect, banner, alternate }: { game
         <Art src={active} pending={loaded !== active} onLoad={() => setLoaded(active)}
           onError={() => setBroken(old => new Set([...(old ?? []), active]))} />
       )}
-      {inspect&&src&&<ArtworkInspection label="英雄头像" source={src} shown={active} loader={loader} selector="img.art" banner={banner} alternate={alternate}/>}
+      {inspect&&(src||alternate)&&<ArtworkInspection label="英雄头像" source={src} shown={active} loader={loader} failed={!active&&(!!src&&!!broken?.has(src)||!!alternate)} fallback={src&&!!broken?.has(src)&&active===fallback&&fallback?{label:"备用头像",missed:src}:undefined} selector="img.art" banner={banner} alternate={alternate}/>}
     </span>
   );
 }

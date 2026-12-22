@@ -4,8 +4,27 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { artKey, artworkUrl, lolMapId, lolPortraitCode, uniqueArtAliases } from "../ui/online-art.ts";
 import { verifiedValMapKey } from "../ui/val-map-art.ts";
-import { artworkCandidates, artworkHint, artworkPresentation, artworkRequest, artworkRequestId, parseArtworkStatus, transferDetails } from "../ui/artwork-status.ts";
+import { artworkException, artworkCandidates, artworkHint, artworkPresentation, artworkRequest, artworkRequestId, parseArtworkStatus, transferDetails } from "../ui/artwork-status.ts";
 const metadata = (name) => JSON.parse(readFileSync(new URL("../ui/" + name, import.meta.url)));
+
+test("only observed failures or completed fallbacks expose artwork inspection", () => {
+  const state=(phase,details={})=>parseArtworkStatus({key:"test-icon",version:8,localOnly:false,revision:1,phase,...details});
+  const view=(overrides)=>artworkException({pending:false,ready:true,failed:false,...overrides});
+  for(const source of ["tencent","community_dragon","riot","local_cache"])
+    assert.equal(view({status:state("ready",{source})}),undefined); // First/unknown provenance, even a cache hit.
+  const backup={source:"community_dragon",previousSource:"tencent",previousReason:"not_found"};
+  assert.equal(view({status:state("ready",backup)}),"source");
+  assert.equal(view({status:state("ready",{...backup,source:"local_cache"})}),"source"); // Only with explicit evidence.
+  assert.equal(view({status:state("ready",{source:"tencent",previousSource:"riot"})}),undefined);
+  assert.equal(view({status:undefined}),undefined);
+  assert.equal(view({used:"默认英雄海报"}),"candidate"); // Selected by real failed-candidate events.
+  for(const phase of ["queued","cache","metadata","download","retry"])
+    assert.equal(view({pending:true,ready:false,status:state(phase,backup),used:"英雄头像"}),undefined);
+  assert.equal(view({ready:false,failed:true}),"failed"); // Decode failure even without native IPC.
+  assert.equal(view({ready:false,status:state("failed",{reason:"dns"})}),"failed");
+  assert.equal(view({reloadFailed:true}),"failed"); // A working image can survive a failed forced reload.
+  assert.equal(view({pending:true,reloadFailed:true}),undefined);
+});
 
 test("only exact native request identity is used; status messages never echo raw errors", () => {
   const local = artworkRequest(artworkUrl("lol-centered-skin-134006", 2, true));

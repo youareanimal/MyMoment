@@ -525,11 +525,14 @@ function MatchSection({
             )}
           </div>
           <ArtworkInspection label="英雄海报" source={preferredPoster} shown={splash} loader={postLoader}
+            failed={!!preferredPoster&&!splash&&failedArtwork.has(preferredPoster)}
+            fallback={preferredPoster&&failedArtwork.has(preferredPoster)&&chosenPoster!==preferredPoster&&chosenPoster
+              ? {label:candidates.find(c=>c.src===chosenPoster)!.label,missed:preferredPoster}:undefined}
             className="mmPosterInspect" selector=".matchHeroArt > img" banner />
           <div className="matchHeroAvatar">
             {/* At narrow widths show the official square champion avatar, not a crop of skin art. */}
             <Face key={portrait ?? game} game={game} src={portrait} inspect banner
-              alternate={preferredPoster&&(!splash||failedArtwork.has(preferredPoster))
+              alternate={preferredPoster&&!splash&&failedArtwork.has(preferredPoster)
                 ? {source:preferredPoster,fallback:candidates[1]&&candidates[1].src!==portrait&&failedArtwork.has(candidates[1].src)?candidates[1].src:undefined,loader:postLoader}:undefined} />
           </div>
         </div>
