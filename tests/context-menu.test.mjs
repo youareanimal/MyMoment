@@ -37,6 +37,15 @@ test("menu focus wraps and supports Home/End without claiming unrelated keys", (
   assert.equal(menuFocusIndex("ArrowDown", 1, 0), undefined);
 });
 
+test("submenu movement toward either child edge stays in the tolerance triangle",async()=>{
+ const {aimsAtSubmenu,childMenuPosition}=await import("../ui/context-menu-model.ts");
+ const right={left:170,right:330,top:130,bottom:280}, left={left:10,right:170,top:130,bottom:280};
+ assert.equal(aimsAtSubmenu({x:110,y:155},{x:136,y:205},right,"right"),true);
+ assert.equal(aimsAtSubmenu({x:240,y:155},{x:215,y:195},left,"left"),true);
+ assert.equal(aimsAtSubmenu({x:110,y:155},{x:108,y:220},right,"right"),false);
+ const row={left:260,right:310,top:30,bottom:60};
+ assert.equal(childMenuPosition(row,165,160,{left:0,top:0,right:320,bottom:250}).side,"left");
+});
 
 test("sidebar preference is opt-out and affects only the scoped library navigation rows", async () => {
   const {readFile}=await import("node:fs/promises");

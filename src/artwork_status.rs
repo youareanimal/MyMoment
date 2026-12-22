@@ -5,6 +5,7 @@ use std::{
     collections::{HashMap, VecDeque},
     io,
     sync::Mutex,
+    time::{Duration, Instant},
 };
 
 const CAPACITY: usize = 4096;
@@ -65,8 +66,32 @@ pub enum Reason {
     OfflineCacheMiss,
     QueueBusy,
     InvalidImage,
+    TooLarge,
     Unavailable,
 }
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Source { LocalCache, Tencent, CommunityDragon, DataDragon, Riot }
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Details {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<Source>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub downloaded_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous_source: Option<Source>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous_reason: Option<Reason>,
+}
+impl Details {
+    pub fn source(source: Source) -> Self { Self { source: Some(source), ..Self::default() } }
+}
+pub type Reporter<'a> = dyn Fn(Phase, Option<Reason>, Details) + 'a;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Fault(pub Reason);
@@ -88,7 +113,7 @@ pub fn typed_network_failure(error: &anyhow::Error) -> Option<Reason> {
         if let Some(ureq::Error::Transport(transport)) = source.downcast_ref::<ureq::Error>() {
             if transport.kind() == ureq::ErrorKind::Dns { return Some(Reason::Dns); }
         }
-        if source.downcast_ref::<io::Error>().is_some_and(|io| io.kind() == io::ErrorKind::TimedOut) {
+        if source.downcast_ref::<io::Error>().is_some_and(|io| matches!(io.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock)) {
             return Some(Reason::Timeout);
         }
     }
@@ -118,6 +143,8 @@ pub struct Snapshot {
     phase: Phase,
     #[serde(skip_serializing_if = "Option::is_none")]
     reason: Option<Reason>,
+    #[serde(flatten)]
+    details: Details,
     revision: u64,
 }
 
@@ -132,6 +159,7 @@ struct Entry { attempt: u64, snapshot: Snapshot }
 struct Ledger {
     entries: HashMap<RequestKey, Entry>,
     insertion_order: VecDeque<RequestKey>,
+    reloads: HashMap<String, (u64, Instant)>,
     revision: u64,
 }
 
@@ -139,6 +167,26 @@ struct Ledger {
 pub struct StatusLedger(Mutex<Ledger>);
 
 impl StatusLedger {
+    pub fn permit_reload(&self, request: &RequestKey) -> bool {
+        let Ok(mut state) = self.0.lock() else { return false };
+        if request.local_only || !valid_key(&request.key) || request.version == 0
+            || request.version > 9_007_199_254_740_991 { return false; }
+        let now = Instant::now();
+        state.reloads.retain(|_, (_, expires)| *expires > now);
+        if state.reloads.len() >= 64 || state.reloads.contains_key(&request.key)
+            || state.entries.contains_key(request) { return false; }
+        state.reloads.insert(request.key.clone(), (request.version, now + Duration::from_secs(10)));
+        true
+    }
+
+    pub fn take_reload(&self, request: &RequestKey) -> bool {
+        let Ok(mut state) = self.0.lock() else { return false };
+        if request.local_only || !state.reloads.get(&request.key)
+            .is_some_and(|(version, expires)| *version == request.version && *expires > Instant::now()) { return false; }
+        state.reloads.remove(&request.key);
+        true
+    }
+
     pub fn begin(&self, request: RequestKey) -> Option<Attempt> {
         let mut state = self.0.lock().ok()?;
         if !state.entries.contains_key(&request) {
@@ -150,20 +198,26 @@ impl StatusLedger {
         state.revision += 1;
         let sequence = state.revision;
         state.entries.insert(request.clone(), Entry { attempt: sequence, snapshot: Snapshot {
-            request: request.clone(), phase: Phase::Queued, reason: None, revision: sequence,
+            request: request.clone(), phase: Phase::Queued, reason: None, details: Details::default(), revision: sequence,
         }});
         Some(Attempt { request, sequence })
     }
 
+    #[cfg(test)]
     pub fn record(&self, attempt: &Attempt, phase: Phase, reason: Option<Reason>) {
+        self.record_details(attempt, phase, reason, Details::default());
+    }
+
+    pub fn record_details(&self, attempt: &Attempt, phase: Phase, reason: Option<Reason>, details: Details) {
         let Ok(mut state) = self.0.lock() else { return };
         let Some(previous) = state.entries.get(&attempt.request) else { return; };
-        if previous.attempt != attempt.sequence || (previous.snapshot.phase == phase && previous.snapshot.reason == reason) { return; }
+        if previous.attempt != attempt.sequence || (previous.snapshot.phase == phase && previous.snapshot.reason == reason && previous.snapshot.details == details) { return; }
         state.revision += 1;
         let revision = state.revision;
         if let Some(entry) = state.entries.get_mut(&attempt.request) {
             entry.snapshot.phase = phase;
             entry.snapshot.reason = reason;
+            entry.snapshot.details = details;
             entry.snapshot.revision = revision;
         }
     }

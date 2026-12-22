@@ -149,12 +149,13 @@ const valLookup = (local: Record<string, string>, catalog: Record<string, string
   })), (val) => val);
   return (name?: string) => name ? byName.get(keyFor(name)) ?? byLocalPath.get(keyFor(name)) : undefined;
 };
-const valPortrait = valLookup(valIndex.portrait, catalogAliases.portrait, "agent");
-const valCommunitySplashAliases = Object.fromEntries(Object.entries(communityPortraits).flatMap(([slug, [id]]) => {
-  const key = "val-splash-" + id;
-  return [[slug, key], [id, key]];
-}));
-const valSplash = valLookup(valIndex.portrait, { ...valCommunitySplashAliases, ...catalogAliases.splash }, "agent");
+const valCommunityAliases = (kind: "portrait" | "splash") =>
+  Object.fromEntries(Object.entries(communityPortraits).flatMap(([slug, [id]]) => {
+    const key = "val-" + kind + "-" + id;
+    return [[slug, key], [id, key]];
+  }));
+const valPortrait = valLookup(valIndex.portrait, { ...valCommunityAliases("portrait"), ...catalogAliases.portrait }, "agent");
+const valSplash = valLookup(valIndex.portrait, { ...valCommunityAliases("splash"), ...catalogAliases.splash }, "agent");
 const valMap = valLookup(valIndex.backdrop, catalogAliases.map, "map");
 const valAgentFallback = (value?: string) => {
   const slug = value?.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");

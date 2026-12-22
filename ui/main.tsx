@@ -1,3 +1,5 @@
+import {SyncControl} from "./sync-status";
+import {finishSync,failureLabel,type SyncAttempt} from "./sync-status-model";
 import { createRoot } from "react-dom/client";
 import { AppContextMenu, type ContextAction } from "./context-menu";
 import { canPlayRecording, recordingActions, type RecordingAction } from "./context-menu-model";
@@ -84,7 +86,7 @@ import {
   Player,
 } from "./components";
 import { artworkFailed, localOnlyArtwork, matchArtwork, matchBannerArtwork, setLocalOnlyArtwork, useArtworkEpoch } from "./game-art";
-import { ArtworkStatusHint, type ArtworkHintControl } from "./artwork-status-hint";
+import { ArtworkInspection, useArtReload } from "./artwork-inspection";
 import { artworkCandidates } from "./artwork-status";
 import { RecordingSettings } from "./recording-settings";
 import { UpdatePanel, useUpdates } from "./update-panel";
@@ -97,8 +99,9 @@ import "./match-result-badge.css";
 import "./clean-surfaces.css";
 import "./disclosure-motion.css";
 import "./square-corners.css";
+import "./menu-surfaces.css";
 import { useDisclosurePresence, useTriggerDisclosureMotion } from "./disclosure-motion";
-import {PosterDock,usePosterLayout} from "./poster-desktop";
+import {PosterDock,usePosterLayout,bannerVisibility,setBannerVisibility} from "./poster-desktop";
 import { applyPosterRightEdge } from "./poster-right-edge";
 import {centeredHero,centerPath,isFixtureMatch,matchLoLSkin} from "./centered-hero";
 import { matchMapView } from "./match-map";
@@ -310,8 +313,9 @@ function MatchSection({
   toggle: () => void;
 }) {
   const clipListId = useId();
-  const artworkHintControl = useRef<ArtworkHintControl>(null);
-  const artworkStatusId = clipListId + "-artwork";
+  const postLoader = useArtReload();
+  const mapLoader = useArtReload();
+  const badgeLoader = useArtReload();
   const [failedArtwork,setFailedArtwork]=useState<Set<string>>(()=>new Set());
   const artworkEpoch = useArtworkEpoch();
   useEffect(() => {
@@ -410,8 +414,12 @@ function MatchSection({
   const baseCentered = centered?.skinId !== undefined ? centeredHero(items,code,true) : centered;
   const candidates = artworkCandidates(game, {skin: skinArt, base: baseCentered ? centerSrc(baseCentered) : undefined,
     full: fullArt, preview: previewSplash, alternate: splashFallback, portrait});
-  const splash = candidates.find(({src}) => !failedArtwork.has(src))?.src;
-  const activeCentered=baseCentered&&splash===centerSrc(baseCentered)?baseCentered:undefined;
+  const preferredPoster = candidates[0]?.src;
+  const replacement = postLoader.result && candidates.some(({src}) => src === postLoader.result?.input)
+    ? postLoader.result : undefined;
+  const chosenPoster = replacement?.input ?? candidates.find(({src}) => !failedArtwork.has(src))?.src;
+  const splash = replacement?.url ?? chosenPoster;
+  const activeCentered=baseCentered&&chosenPoster===centerSrc(baseCentered)?baseCentered:undefined;
   const localPose = !!splash && splash.startsWith("/game-art/") &&
     !splash.startsWith("/game-art/lol/preview-");
   const artStyle=splash ? {
@@ -428,7 +436,8 @@ function MatchSection({
     identity && !identity.synthetic
       ? "对局 #" + identity.id.toUpperCase()
       : heading;
-  const inspectArtwork = !!(candidates.length || portrait || details?.hero || details?.heroEn);
+  const mapSrc=mapLoader.result && mapLoader.result.input===backdrop?mapLoader.result.url:backdrop;
+  const badgeSrc=badgeLoader.result && badgeLoader.result.input===inlineMapBadgeSrc?badgeLoader.result.url:inlineMapBadgeSrc;
 
   const outcome =
     details?.won === undefined ? "胜负未确认" : details.won ? "胜利" : "失败";
@@ -465,20 +474,8 @@ function MatchSection({
       data-expanded={showClips}
     >
       <div className="stripe" data-mm-context="match" data-context-id={items[0].id} style={artStyle}
-        onPointerEnter={trackMatchSpotlight} onPointerMove={event => {
-          trackMatchSpotlight(event);
-          artworkHintControl.current?.pointer(event.currentTarget, event.clientX, event.clientY, event.pointerType);
-        }}
-        onPointerDown={trackMatchSpotlight} onPointerLeave={event => {
-          leaveMatchSpotlight(event);
-          artworkHintControl.current?.leave();
-        }}
-        onPointerCancel={event => {
-          leaveMatchSpotlight(event);
-          artworkHintControl.current?.leave();
-        }}>
-        {inspectArtwork && <ArtworkStatusHint control={artworkHintControl} id={artworkStatusId}
-          candidates={candidates} active={splash} portrait={portrait} />}
+        onPointerEnter={trackMatchSpotlight} onPointerMove={trackMatchSpotlight}
+        onPointerDown={trackMatchSpotlight} onPointerLeave={leaveMatchSpotlight} onPointerCancel={leaveMatchSpotlight}>
         <span className="matchPointerGlow" aria-hidden="true" />
         {artStyle && <Fragment key={splash}>
           <div className="matchAmbientExtension" aria-hidden="true" />
@@ -490,15 +487,7 @@ function MatchSection({
           <button type="button" className="posterAmbientDrag" aria-label="拖动本条目海报背景"
             title="拖动海报背景；不移动前景或地图"><GripHorizontal size={15} aria-hidden="true" /></button>
         </Fragment>}
-        <div className="matchHeroBackdrop" data-no-poster={!splash||undefined}
-          aria-hidden={compact || !inspectArtwork ? true : undefined}
-          role={!compact && inspectArtwork ? "group" : undefined}
-          aria-label={!compact && inspectArtwork ? "英雄素材状态" : undefined}
-          aria-describedby={!compact && inspectArtwork ? artworkStatusId : undefined}
-          tabIndex={!compact && inspectArtwork ? 0 : undefined}
-          onFocus={event => { if (!compact && event.currentTarget.matches(":focus-visible"))
-            artworkHintControl.current?.focus(event.currentTarget.parentElement ?? undefined); }}
-          onBlur={() => artworkHintControl.current?.focus()}>
+        <div className="matchHeroBackdrop" data-no-poster={!splash||undefined}>
           <div className="matchHeroArt" data-centered={activeCentered?.file} data-skin-id={activeCentered?.skinId} style={artStyle}>
             {splash && (
               <img
@@ -510,7 +499,7 @@ function MatchSection({
                 loading="lazy"
                 decoding="async"
                 onError={() => {
-                  setFailedArtwork(old => new Set([...old, splash]));
+                  setFailedArtwork(old => new Set([...old, chosenPoster ?? splash]));
                   artworkFailed(splash);
                 }}
                 onLoad={(e) => {
@@ -535,9 +524,13 @@ function MatchSection({
               />
             )}
           </div>
+          <ArtworkInspection label="英雄海报" source={preferredPoster} shown={splash} loader={postLoader}
+            className="mmPosterInspect" selector=".matchHeroArt > img" banner />
           <div className="matchHeroAvatar">
             {/* At narrow widths show the official square champion avatar, not a crop of skin art. */}
-            <Face key={portrait ?? game} game={game} src={portrait} />
+            <Face key={portrait ?? game} game={game} src={portrait} inspect banner
+              alternate={preferredPoster&&(!splash||failedArtwork.has(preferredPoster))
+                ? {source:preferredPoster,fallback:candidates[1]&&candidates[1].src!==portrait&&failedArtwork.has(candidates[1].src)?candidates[1].src:undefined,loader:postLoader}:undefined} />
           </div>
         </div>
         <div className="statline">
@@ -550,8 +543,11 @@ function MatchSection({
           <div className="resultText" data-poster-copy="result">
             <div className="matchResultWithMap">
               {inlineMapBadgeSrc ? (
-                <img className="matchResultMapBadge" src={inlineMapBadgeSrc}
-                  alt={inlineMapLabel} title={inlineMapLabel} width={28} height={28} loading="lazy" />
+                <div className="mmMapBadgeSlot">
+                  <img className="matchResultMapBadge" src={badgeSrc}
+                    alt={inlineMapLabel} title={inlineMapLabel} width={28} height={28} loading="lazy" />
+                  <ArtworkInspection label="地图徽标" source={inlineMapBadgeSrc} shown={badgeSrc} loader={badgeLoader} banner />
+                </div>
               ) : (
                 <i className="matchResultMapSpacer" aria-hidden="true" />
               )}
@@ -571,7 +567,11 @@ function MatchSection({
           </div>
         </div>
         <div className="mapStripe" data-map-unknown={mapUnknown||undefined}>
-          {!aramIconOnly && backdrop && <div className="matchStripeMapArt"><Art src={backdrop} /></div>}
+          {!aramIconOnly && backdrop && <>
+            <div className="matchStripeMapArt"><Art src={mapSrc} /></div>
+            <ArtworkInspection label="地图素材" source={backdrop} shown={mapSrc} loader={mapLoader}
+              className="mmMapInspect" selector=".matchStripeMapArt > img" banner />
+          </>}
           {!aramIconOnly && (mapLabel || mapUnknown) && <b data-poster-copy="map" title={mapUnknown ? "当前录像资料没有记录具体地图" : details?.map}>
             {mapLabel && <span className="matchMapName">{mapLabel}</span>}
           </b>}
@@ -591,11 +591,6 @@ function MatchSection({
             }
             aria-expanded={showClips}
             aria-controls={clipListId}
-            aria-describedby={inspectArtwork ? artworkStatusId : undefined}
-            onFocus={event => { if (event.currentTarget.matches(":focus-visible"))
-              artworkHintControl.current?.focus(event.currentTarget.parentElement ?? undefined); }}
-            onBlur={() => artworkHintControl.current?.focus()}
-            title={showClips ? "收起录像" : "展开录像"}
             onClick={toggleWithFeedback}
           >
             <span className="matchClickFeedback" aria-hidden="true" />
@@ -842,6 +837,8 @@ type SettingsSection = (typeof settingsSections)[number]["id"];
 
 function App() {
   usePosterLayout();
+  const [attempt,setAttempt]=useState<SyncAttempt>(),[lastGood,setLastGood]=useState<SyncAttempt>();
+  const syncResult=(r:Report)=>{const v=finishSync(r,Date.now());setAttempt(v);if(v.state==="success")setLastGood(v)};
   const artworkEpoch = useArtworkEpoch();
   const [posterDock,setPosterDock]=useState(() => location.hostname === "127.0.0.1" && new URLSearchParams(location.search).get("edit") === "poster");
   const [lib, setLib] = useState<Library>(initials),
@@ -1145,13 +1142,13 @@ function App() {
         return;
       }
       if (op === "scan") {
-        working.current = true;
+        working.current = true; setAttempt({state:"running",at:Date.now()});
         if (!silent) setBusy("正在读取本机真实录像库");
         try {
           await reload();
-          if (!silent) setToast("已重新读取本机真实录像库");
+          setAttempt({state:"preview",at:Date.now()});
         } catch {
-          setToast("本机真实录像库暂时不可用");
+          setAttempt({state:"failed",at:Date.now(),reason:"本机预览索引暂时不可用"});
         } finally {
           setBusy("");
           working.current = false;
@@ -1176,23 +1173,18 @@ function App() {
       relocate: "正在核对和迁移整目录",
       undoMove: "正在恢复原目录",
     };
+    const syncOp=["scan","source","removeSource"].includes(op);
+    if(syncOp)setAttempt({state:"running",at:Date.now()});
     setBusy(titles[op] || "正在更新");
     try {
       const result = await call<any>(op, ids, value);
-      if (result === null) return;
+      if (result === null){if(syncOp)setAttempt(lastGood);return;}
       if (op === "scan" || op === "source" || op === "removeSource") {
         const r = result as Report;
         setReport(r);
-        if (!silent)
-          setToast(
-            "索引已更新 · " +
-              locale(r.total) +
-              " 个文件，复用 " +
-              locale(r.reused) +
-              " 条",
-          );
+        syncResult(r);
       } else if (op === "relocate" || op === "undoMove") {
-        setReport(result.report);
+        setReport(result.report);syncResult(result.report);
         setView(0);
         clearBatch();
         setToast(result.message);
@@ -1230,7 +1222,7 @@ function App() {
       }
       await reload();
     } catch (error) {
-      setToast(error instanceof Error ? error.message : String(error));
+      if(syncOp)setAttempt({state:"failed",at:Date.now(),reason:failureLabel(error)});else setToast(error instanceof Error ? error.message : String(error));
       if (op === "relocate" || op === "undoMove")
         await reload().catch(() => {});
       // The backend error is shown through the status banner; avoid logging paths.
@@ -1242,8 +1234,9 @@ function App() {
   useEffect(() => {
     if (webPreview) {
       setBusy("正在读取本机真实录像库");
-      reload()
+      reload().then(()=>setAttempt({state:"preview",at:Date.now()}))
         .catch(() => {
+          setAttempt({state:"failed",at:Date.now(),reason:"预览索引不可用，当前仅有演示数据"});
           setLib(previewLibrary);
           setToast("本机真实录像库暂时不可用，当前显示预览数据");
         })
@@ -1540,6 +1533,13 @@ function App() {
         id: "play", label: clips.length > 1 ? "播放首条可用录像" : "播放录像",
         run: () => openRecording(playable, owner.matches("button") ? owner : owner.querySelector<HTMLElement>(".matchExpand") ?? owner),
       });
+      const v=bannerVisibility(first.game);
+      actions.push({id:"map-display",label:"地图显示",children:[
+        {id:"map-only",label:"仅地图",map:true,name:false},{id:"map-name",label:"仅地图名称",map:false,name:true},
+        {id:"map-both",label:"地图和名称",map:true,name:true},{id:"map-off",label:"关闭",map:false,name:false}].map(({id,label,map,name})=>
+          ({id,label,checked:v.map===map&&v.name===name,run:()=>{if(!setBannerVisibility(first.game,{map,name}))setToast("无法保存地图显示设置");}}))},
+        {id:"poster-display",label:"海报显示",children:[{id:"poster-both",label:"海报和头像",poster:true},{id:"portrait-only",label:"仅头像",poster:false}]
+          .map(({id,label,poster})=>({id,label,checked:v.poster===poster,run:()=>{if(!setBannerVisibility(first.game,{poster}))setToast("无法保存海报显示设置");}}))});
       return actions;
     }
     return [];
@@ -1706,6 +1706,7 @@ function App() {
                 key={g}
                 aria-pressed={page === "all" && g === game}
                 aria-label={games[g]}
+                aria-keyshortcuts="Alt+ArrowDown"
                 data-game-tab={g}
                 onPointerEnter={(event) => aimTopGameSpotlight(event.currentTarget, event.clientX, event.clientY, event.pointerType)}
                 onPointerDown={(event) => showTopGamePressCircle(event.currentTarget, event.nativeEvent)}
@@ -1726,27 +1727,7 @@ function App() {
           <div className="band" aria-hidden="true">
             <Art src={themeArt.portrait} />
           </div>
-          <span className="sync" role="status">
-            {busy ? (
-              <>
-                <LoaderCircle className="spin" />
-                {busy}
-              </>
-            ) : report ? (
-              <>
-                <CheckCheck />
-                已同步
-              </>
-            ) : null}
-          </span>
-          <Button
-            variant="icon"
-            title="刷新录像库"
-            disabled={!!busy}
-            onClick={() => run("scan")}
-          >
-            <RefreshCw className={busy ? "spin" : ""} />
-          </Button>
+          <SyncControl attempt={attempt} lastGood={lastGood} busy={busy} desktop={!webPreview} run={()=>void run("scan")} />
           <WindowControls />
         </header>
         <div className="stage">

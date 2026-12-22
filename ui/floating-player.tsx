@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { GripVertical, MoveDiagonal2, X } from "lucide-react";
-import { windowSizeAt, type Size } from "./player-window-size";
+import { windowSizeAt, savedPlayerSize, savePlayerSize, type Size } from "./player-window-size";
 import "./floating-player.css";
 
 type Point = { x: number; y: number };
@@ -25,7 +25,7 @@ export function FloatingPlayerWindow({ clip, caption, artwork, close, blocked, c
     if (!el) return;
     const {clientWidth: width, clientHeight: height} = document.documentElement;
     const fitted = windowSizeAt(request, origin, {width, height});
-    size.current = request;
+    size.current = fitted;
     el.style.setProperty("--mm-player-width", fitted.width + "px");
     el.style.setProperty("--mm-player-height", fitted.height + "px");
     place(origin);
@@ -33,6 +33,7 @@ export function FloatingPlayerWindow({ clip, caption, artwork, close, blocked, c
   const finish = (id?: number) => {
     const d = drag.current;
     if (!d || (id !== undefined && id !== d.id)) return;
+    if(d.mode==="resize" && size.current)savePlayerSize(size.current);
     drag.current = null;
     delete d.handle.dataset.dragging;
     if (d.handle.hasPointerCapture(d.id)) d.handle.releasePointerCapture(d.id);
@@ -65,7 +66,7 @@ export function FloatingPlayerWindow({ clip, caption, artwork, close, blocked, c
       }
       clamp();
     };
-    clamp();
+    size.current=savedPlayerSize()??null; viewportChanged();
     const observer = new ResizeObserver(clamp);
     observer.observe(el);
     const move = (e: globalThis.PointerEvent) => {
@@ -120,7 +121,7 @@ export function FloatingPlayerWindow({ clip, caption, artwork, close, blocked, c
     e.preventDefault();
     const rect = windowEl.current.getBoundingClientRect(), step = e.shiftKey ? 40 : 12;
     if (mode === "move") place({x: rect.left + d[0] * step, y: rect.top + d[1] * step});
-    else resize({width:rect.width + d[0] * step, height:rect.height + d[1] * step}, {x:rect.left, y:rect.top});
+    else { resize({width:rect.width + d[0]*step,height:rect.height+d[1]*step},{x:rect.left,y:rect.top}); if(size.current)savePlayerSize(size.current); }
   };
 
   return (

@@ -1,5 +1,7 @@
 import { useState, useSyncExternalStore } from "react";
-import { Glyph } from "./components";
+import { ArtworkInspection, useArtReload } from "./artwork-inspection";
+import { artworkUrl } from "./online-art";
+import { useArtworkEpoch,localOnlyArtwork } from "./game-art";
 import type { Game } from "./model";
 import { games } from "./model";
 
@@ -41,12 +43,18 @@ async function readPng(file: File) {
 }
 
 export function TopTabIcon({ game }: { game: Game }) {
-  const src = useSyncExternalStore(subscribe, () => read(game), () => null);
-  const [broken, setBroken] = useState<string | null>(null);
-  const icon = src && broken !== src ? src : "__mymomentPreview" in window ? "/brand/" + game + "-official.png" : null;
-  if (!icon || broken === icon) return <Glyph game={game} />;
-  return <img src={icon} alt="" aria-hidden="true" width={20} height={20} draggable={false}
-    style={{ objectFit: "contain", flex: "0 0 20px" }} onError={() => setBroken(icon)} />;
+  const custom=useSyncExternalStore(subscribe,()=>read(game),()=>null);
+  const [bad,setBad]=useState<string>();
+  const epoch=useArtworkEpoch(),loader=useArtReload();
+  const official="__TAURI_INTERNALS__" in window?artworkUrl("game-icon-"+game,epoch,localOnlyArtwork()):
+    "__mymomentPreview" in window?"/brand/"+game+"-official.png":undefined;
+  const source=custom&&bad!==custom?custom:official;
+  const icon=source&&loader.result?.input===source?loader.result.url:source;
+  return <span className="mmGameIconSlot">
+    {icon&&<img key={icon} src={icon} alt="" aria-hidden="true" draggable={false}
+      onError={e=>{e.currentTarget.style.visibility="hidden";setBad(icon);}}/>}
+    {source&&<ArtworkInspection label={games[game]+"图标"} source={source} shown={icon} loader={loader} external/>}
+  </span>;
 }
 
 function TabIconSetting({ game }: { game: Game }) {
