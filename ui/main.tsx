@@ -1626,6 +1626,7 @@ function App() {
       : [current];
     const code = current.game === "lol" ? canonicalChampionCode(current.hero, current.heroEn) : undefined;
     const skin = matchLoLSkin(items, code);
+    const equipped = matchLoLSkin([current], code);
     const artwork = matchArtwork(current.game, current.hero, current.map, current.heroEn);
     const centered = current.game === "lol" ? centeredHero(items, code) : undefined;
     const skinPath = centered?.skinId !== undefined
@@ -1641,6 +1642,8 @@ function App() {
       fallback,
       finalFallback: artwork.portrait,
       skin: skin?.name,
+      equippedId: equipped?.id,
+      equippedName: equipped?.name ?? (equipped && skin?.id === equipped.id ? skin.name : undefined),
       hero: current.hero,
     };
   }, [current, scope, artworkEpoch]);
@@ -2373,12 +2376,12 @@ function App() {
         </div>
       </div>
       {current && (
-        <FloatingPlayerWindow clip={current.id} maskStyle={appearance.maskStyleFor(current.game)} artwork={playerArtwork} caption={current.kind || "对局片段"}
+        <FloatingPlayerWindow dossier={appearance.layout.playerLayout === "dossier"} clip={current.id} maskStyle={appearance.maskStyleFor(current.game)} artwork={playerArtwork} caption={current.kind || "对局片段"}
           close={closePlayer} blocked={!!dialog || filtersOpen} concealed={filtersOpen}>
-          <Player key={current.id + "-" + current.mtime} v={current}
+          {(poster) => <Player dossier={appearance.layout.playerLayout === "dossier"} poster={poster} skinId={playerArtwork?.equippedId} skinName={playerArtwork?.equippedName} key={current.id + "-" + current.mtime} v={current}
             blocked={!!dialog || filtersOpen} close={closePlayer} manage={() => open("manage")}
             recycle={!busy && canRecycle(current) ? () => recycle(current) : undefined}
-            run={run} />
+            run={run} />}
         </FloatingPlayerWindow>
       )}
       {page === "settings" && dialog === "add" && (

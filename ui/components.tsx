@@ -1,3 +1,4 @@
+import { usePlayerSkinLabel } from "./player-skin-label";
 import { ArtworkInspection, useArtReload } from "./artwork-inspection";
 import * as Dialog from "@radix-ui/react-dialog";
 import { markNames } from "./model";
@@ -8,6 +9,7 @@ import { twMerge } from "tailwind-merge";
 import { Slot } from "@radix-ui/react-slot";
 import {
   type ComponentProps,
+  type CSSProperties,
   type ReactNode,
   useCallback,
   useEffect,
@@ -384,7 +386,7 @@ function readPlaybackVolume(): number {
 }
 
 export function Player({
-  v,
+  v, dossier, poster, skinId, skinName,
   run,
   close,
   manage,
@@ -392,6 +394,10 @@ export function Player({
   blocked,
 }: {
   v: Video;
+  dossier: boolean;
+  poster: ReactNode;
+  skinId?: number;
+  skinName?: string;
   blocked: boolean;
   run: (op: string, ids: number[], value?: string) => void;
   close: () => void;
@@ -418,6 +424,8 @@ export function Player({
   const validMarks = marks.filter(
     (m) => duration > 0 && m.ms >= 0 && m.ms <= duration && m.type in markNames,
   );
+  const skin = usePlayerSkinLabel(skinId, skinName, localOnlyArtwork());
+  const playerHero = skin || heroLabel(v) || (v.game === "val" ? "未记录特工" : "未记录英雄");
   const score = matchScore(v);
   const silent = muted || volume === 0;
   const volumePercent = silent ? 0 : Math.round(volume * 100);
@@ -675,6 +683,26 @@ export function Player({
           {playerMessage}
         </p>
       )}
+        {dossier ? (
+        <footer className="pv-file">
+          <div className="pv-hero"><div className="insPortrait"><Face game={v.game} src={portrait}/></div>
+            <div><span className="pv-heroKicker">{v.game === "lol" ? (skin ? "本场皮肤" : "本场英雄") : "本场特工"}</span><b>{playerHero}</b></div>
+          </div>
+          <div className="pv-fileIdentity"><span className="pv-label">录像文件</span><strong>{v.path.split(/[\\/]/).at(-1) || title(v)}</strong>
+
+          <div className="pv-fileMeta"><span>{date(v)}</span><span>{v.w && v.h ? v.w + " × " + v.h : "分辨率未知"}</span>{v.fps && <span>{v.fps} FPS</span>}<span>{size(v.size)}</span><span>{status(v)}</span></div>
+          {(v.collection || v.tags.length > 0) && <div className="pv-path">{[v.collection, ...v.tags].filter(Boolean).join(" · ")}</div>}
+          <p className="pv-path" title={v.path}>{v.path}</p>
+          </div>
+            <div className="selectedActions pv-fileButtons">
+              <Button variant="icon" onClick={() => run(v.star ? "unstar" : "star", [v.id])} title={v.star ? "取消收藏" : "收藏"}><Heart fill={v.star ? "currentColor" : "none"} /></Button>
+              <Button onClick={manage}><Tags/>管理</Button>
+              <Button disabled={!v.online} onClick={() => run("show", [v.id])}><FolderOpen/>文件位置</Button>
+              <Button disabled={!v.online} onClick={() => run("export", [v.id])}><ArrowDownToLine/>导出</Button>
+              {recycle && <Button variant="icon" onClick={recycle} title="移到 Windows 回收站"><Trash2/></Button>}
+            </div>
+        </footer>
+        ) : (
         <div className="mm-playerClipSummary">
           <div className="mm-playerClipActions">
         <div className="titleLine">
@@ -730,8 +758,30 @@ export function Player({
           <p title={v.path}>{v.path}</p>
         </div>
         </div>
+        )}
       </div>
-      <div className="inspectBody">
+      <div className={dossier ? "pv-detailsColumn" : "pv-detailsColumn pv-classicBackdrop"}>
+        {!dossier && poster && <div className="pv-classicImage" aria-hidden="true">{poster}</div>}
+      <div className={dossier ? "inspectBody pv-dossier" : "inspectBody"}
+        role={dossier ? "complementary" : undefined} aria-label={dossier ? "对局资料" : undefined}
+        data-recording-game={dossier ? v.game : undefined}>
+        {dossier ? <>
+        <div className="pv-cover">
+          <div className="pv-coverArt" aria-hidden="true">{poster}</div>
+          {!poster && <span className="pv-coverEmpty">暂无英雄海报</span>}
+          <div className="pv-gameLabel"><i/>{games[v.game]}</div>
+
+        </div>
+        <div className="pv-scoreline">
+          <div><label>对局结果</label><b className={v.won == null ? "" : v.won ? "pv-won" : "pv-lost"}>{v.won==null?"未知":v.won?"胜利":"失败"}{score && <small title={matchScoreTitle(v.game)}>{score}</small>}</b></div>
+          <div><label>K / D / A</label><b>{v.kills==null?"—":[v.kills,v.deaths??"—",v.assists??"—"].join(" / ")}</b></div>
+        </div>
+        <dl className="pv-facts">
+          <dt>账号</dt><dd>{account(v)}</dd>
+          <dt>地图</dt><dd>{v.map || "未识别"}</dd>
+          <dt>模式</dt><dd>{v.mode || "未记录"}</dd>
+        </dl>
+        </> : (
         <div className="eventList">
           <div className="titleLine">
             <h3>对局信息</h3>
@@ -742,7 +792,7 @@ export function Player({
               <Face game={v.game} src={portrait} />
             </div>
             <div className="metaTitle">
-              <b>{heroLabel(v) || "未记录英雄"}</b>
+              <b>{playerHero}</b>
               <span>
                 {v.kills == null
                   ? "未记录战绩"
@@ -769,13 +819,14 @@ export function Player({
             <dd>{v.mode || "未记录"}</dd>
           </dl>
         </div>
+        )}
         {validMarks.length > 0 && playable && (
           <div className="eventList mm-playerHighlights">
             <div className="titleLine">
-              <h3>候选事件</h3>
-              <span>提前 1.5 秒定位</span>
+              <h3>候选事件{dossier && <em>{validMarks.length}</em>}</h3>
+              {!dossier && <span>提前 1.5 秒定位</span>}
             </div>
-            <div className="events">
+            <div className="events" style={{ "--mm-event-clock": clock(duration).length + "ch" } as CSSProperties}>
               {validMarks.map((m, i) => (
                 <button
                   key={m.type + m.ms}
@@ -790,14 +841,16 @@ export function Player({
                   title={"跳转到 " + clock(Math.max(0, m.ms - 1500))}
                 >
                   <span>{clock(m.ms)}</span>
-                  <i />
+                  <span className="pv-eventAxis" aria-hidden="true"><i /></span>
                   <b>{markNames[m.type]}</b>
                   <Play />
                 </button>
               ))}
             </div>
+            {dossier && <div className="pv-eventHint"><Play size={11} aria-hidden="true"/>点击事件，提前 1.5 秒播放</div>}
           </div>
         )}
+      </div>
       </div>
     </div>
   );

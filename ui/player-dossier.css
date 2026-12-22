@@ -1,0 +1,77 @@
+/* Scheme 2 only. Scheme 1 keeps the original header, artwork and dimensions. */
+.mm-playerWindow[data-player-layout="dossier"] {
+  --pv-sub: color-mix(in srgb, var(--ink) 66%, transparent);
+  --pv-line: color-mix(in srgb, var(--ink) 15%, transparent);
+}
+[data-player-layout="dossier"] .mm-playerTitlebar { min-height:46px; padding-inline:12px 8px; }
+[data-player-layout="dossier"] .mm-playerHandle { padding-left:2px; gap:8px; }
+[data-player-layout="dossier"] .mm-playerHeading { display:flex; align-items:center; gap:12px; overflow:hidden; }
+[data-player-layout="dossier"] .mm-playerHeading h2 { flex:none; font-size:15px; }
+[data-player-layout="dossier"] .mm-playerHeading .pv-titleDivider { width:1px; height:13px; background:var(--pv-line); }
+[data-player-layout="dossier"] .mm-playerHeading > span { font-size:11px; color:var(--pv-sub); }
+.mm-playerWindow[data-player-layout="dossier"] .mm-playerColumns { gap:16px; padding:0 16px 3px; }
+.pv-file { display:flex; align-items:center; flex-wrap:wrap; gap:8px 14px; margin-top:10px; min-width:0; }
+.pv-hero { display:flex; align-items:center; gap:8px; min-width:0; min-height:36px; }
+.pv-hero b { font-size:16px; line-height:1.35; overflow-wrap:anywhere; }
+.mm-playerWindow .pv-hero .face { width:38px; height:38px; box-shadow:0 0 0 1px #ffffff4d; }
+.pv-label,.pv-heroKicker,.pv-gameLabel,.pv-scoreline label { display:block; font-size:9px; letter-spacing:1px; line-height:1.4; color:var(--pv-sub); }
+.pv-fileIdentity { flex:1 1 195px; min-width:0; padding-left:13px; border-left:1px solid var(--pv-line); }
+.pv-fileIdentity strong { font-size:13px; font-weight:650; line-height:1.3; overflow-wrap:anywhere; }
+.pv-fileMeta { display:flex; flex-wrap:wrap; gap:2px 0; margin-top:3px; font-size:11px; color:var(--pv-sub); font-variant-numeric:tabular-nums; }
+.pv-fileMeta span + span::before { content:"·"; margin:0 7px; }
+.pv-path,.pv-skin { margin:3px 0 0; color:var(--pv-sub); font-size:10px; overflow-wrap:anywhere; }
+.mm-playerWindow .pv-file .selectedActions { flex:0 1 auto; display:flex; align-items:center; flex-wrap:wrap; margin:0; gap:4px; }
+.mm-playerWindow .pv-file .selectedActions .button {
+  width:auto; flex:none; height:28px; min-width:28px; padding-inline:6px;
+  white-space:nowrap; font-size:11px; border:1px solid var(--mm-accent,var(--accent))!important;
+}
+.mm-playerWindow .pv-file .selectedActions .button.icon { padding-inline:4px; }
+.mm-playerWindow .mm-playerColumns .pv-dossier {
+  padding:0; display:flex; flex-direction:column; gap:0; overflow:auto; min-width:0; min-height:0; max-height:none; margin:0; background:transparent;
+}
+.pv-cover { position:relative; isolation:isolate; overflow:hidden; flex:none; block-size:clamp(136px,15.1cqw,208px); background:#122025; color:white; }
+.pv-coverArt { position:absolute; inset:0; z-index:-1; }
+.pv-coverArt img { display:block; width:100%; height:100%; object-fit:cover; object-position:50% 30%; }
+.pv-coverArt img[data-format="icon"] { object-fit:contain; padding:8%; }
+.pv-cover::after { position:absolute; content:""; inset:0; z-index:-1; pointer-events:none; background:linear-gradient(180deg,#06101850,transparent 40%); }
+[data-recording-game="val"] .pv-cover { background:linear-gradient(117deg,#23333b,#305760 69%,#7fabb0); }
+/* VAL agent cutouts have room around the silhouette, unlike a landscape splash
+   or a fallback face icon. Only crop a non-icon portrait/square source. */
+[data-recording-game="val"] .pv-coverArt img[data-format="pose"] { position:absolute; left:55%; top:-17%; width:206%; height:auto; max-width:none; transform:translateX(-50%); }
+.pv-coverEmpty { position:absolute; inset:0; display:grid; place-items:center; color:#ffffffb3; font-size:12px; }
+.pv-gameLabel { position:absolute; top:12px; left:12px; display:flex; align-items:center; gap:6px; color:white; text-shadow:0 1px 4px #1119; }
+.pv-gameLabel i { width:11px; height:2px; background:currentColor; }
+.pv-scoreline { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:0; padding:12px 0 11px; border-bottom:1px solid var(--pv-line); }
+.pv-scoreline div:last-child { text-align:right; }
+.pv-scoreline b { display:block; margin-top:4px; font-size:17px; font-weight:600; line-height:1.3; font-variant-numeric:tabular-nums; }
+.pv-scoreline b small { font-weight:500; font-size:14px; margin-left:6px; color:var(--ink); }
+.pv-won { color:#9be4cc; } .pv-lost { color:#ff9b9e; }
+.pv-facts { display:grid; gap:7px 12px; grid-template-columns:auto minmax(0,1fr); padding:12px 0; margin:0; line-height:1.3; font-size:12px; }
+.pv-facts dt { color:var(--pv-sub); }
+.pv-facts dd { margin:0; text-align:right; overflow-wrap:anywhere; }
+.mm-playerWindow .pv-dossier .mm-playerHighlights { display:flex; flex-direction:column; flex:1 1 125px; min-height:96px; margin:0; padding:9px 0 0; border-top:1px solid var(--pv-line)!important; }
+.pv-dossier .mm-playerHighlights .titleLine { align-items:center; margin:0 0 7px; }
+.pv-dossier .mm-playerHighlights h3 { font-size:13px; }
+.pv-dossier .mm-playerHighlights em { font-size:10px; color:var(--pv-sub); font-style:normal; margin-left:4px; }
+.mm-playerWindow .pv-dossier .mm-playerHighlights .events { flex:1 1 auto; min-height:31px; max-height:none; overflow:auto; }
+.pv-dossier .events button.at { box-shadow:inset 2px 0 var(--ink)!important; }
+.pv-eventHint { display:flex; align-items:center; flex:none; gap:6px; min-height:20px; padding-top:3px; border-top:1px solid var(--pv-line); color:var(--pv-sub); font-size:10px; }
+@container player (min-width:741px) {
+  .mm-playerWindow[data-player-layout="dossier"] .mm-playerColumns { grid-template-columns:minmax(0,1fr) 254px; }
+}
+@container player (min-width:1300px) {
+  .mm-playerWindow[data-player-layout="dossier"] .mm-playerColumns { grid-template-columns:minmax(0,1fr) 282px; }
+}
+@container player (max-width:740px) {
+  .mm-playerWindow[data-player-layout="dossier"] .mm-playerColumns { padding:0 12px 5px; gap:10px; }
+  .pv-file { gap:7px 12px; }
+  .pv-cover { height:130px; }
+  [data-recording-game="val"] .pv-coverArt img[data-format="pose"] { width:min(108%,520px); left:63%; top:-30%; }
+  .mm-playerWindow .pv-dossier .mm-playerHighlights { flex:none; min-height:0; }
+  .mm-playerWindow .pv-dossier .mm-playerHighlights .events { max-height:180px; }
+  .pv-eventHint { margin-top:4px; }
+}
+@container player (max-width:420px) {
+  .pv-file { display:grid; grid-template-columns:minmax(0,1fr); }
+  .pv-fileIdentity { border:0; padding:0; }
+}

@@ -1,6 +1,7 @@
 //! Cache only predefined public artwork keys, independently of recordings and accounts.
 pub mod queue;
 mod tencent;
+mod skin_labels;
 mod val_portrait_png;
 
 use crate::artwork_status::{failure_reason, Details, Fault, Phase, Reason, Reporter, Source};
@@ -505,6 +506,11 @@ impl<K, T> Default for SharedMetadata<K, T> {
 }
 
 impl<K: Copy + Eq + Hash, T> SharedMetadata<K, T> {
+    // Offline lookups never wait on or start a network request.
+    fn ready(&self, key: K) -> Option<Arc<T>> {
+        self.entries.lock().ok()?.get(&key)?.get()?.as_ref().ok()?.clone()
+    }
+
     fn load(&self, key: K, fetch: impl FnOnce() -> Result<Option<T>>) -> Result<Option<Arc<T>>> {
         let slot = self.entries.lock().expect("metadata index").entry(key).or_default().clone();
         // The index lock is gone before doing I/O; only callers for this metadata key wait.
@@ -622,6 +628,7 @@ pub struct ArtworkCache {
     versions: SharedMetadata<(), String>,
     skins: SharedMetadata<i64, SkinIndex>,
     tencent_skins: SharedMetadata<i64, tencent::SkinIndex>,
+    zh_labels: SharedMetadata<i64, HashMap<i64, String>>,
 }
 
 impl ArtworkCache {
@@ -643,6 +650,7 @@ impl ArtworkCache {
             versions: SharedMetadata::default(),
             skins: SharedMetadata::default(),
             tencent_skins: SharedMetadata::default(),
+            zh_labels: SharedMetadata::default(),
         }
     }
 

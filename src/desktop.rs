@@ -508,10 +508,11 @@ fn main() {
     // Keep both artwork stages outside the shared media/IPC blocking pool.
     let artwork_statuses = Arc::new(StatusLedger::default());
     let lol_art = ArtworkQueue::new(artwork.clone(), "lol", artwork_statuses.clone());
-    let val_art = ArtworkQueue::new(artwork, "val", artwork_statuses.clone());
+    let val_art = ArtworkQueue::new(artwork.clone(), "val", artwork_statuses.clone());
     let builder = tauri::Builder::default()
         .manage(state)
         .manage(artwork_statuses)
+        .manage(artwork)
         .register_asynchronous_uri_scheme_protocol("moment", move |_ctx, req, resp| {
             if let Some(key) = req
                 .uri()
@@ -562,6 +563,7 @@ fn main() {
     let builder = builder.invoke_handler(tauri::generate_handler![
         action,
         artwork_status,
+        preview_skin_label,
         artwork_reload,
         appearance_config
     ]);
@@ -569,6 +571,7 @@ fn main() {
     let builder = builder.invoke_handler(tauri::generate_handler![
         action,
         artwork_status,
+        preview_skin_label,
         artwork_reload,
         finish_test,
         appearance_config
@@ -576,6 +579,12 @@ fn main() {
     builder
         .run(tauri::generate_context!())
         .expect("无法启动 MyMoment");
+}
+#[tauri::command]
+async fn preview_skin_label(cache: tauri::State<'_, Arc<artwork::ArtworkCache>>, skin_id: i64, local_only: bool) -> Result<Option<String>, String> {
+    let cache = cache.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || cache.preview_skin_label(skin_id, local_only || cfg!(feature = "smoke")))
+        .await.map_err(|_| "皮肤名称暂时不可用".to_owned())
 }
 #[tauri::command]
 fn artwork_reload(state: tauri::State<'_, Arc<StatusLedger>>, request: RequestKey) -> bool {
