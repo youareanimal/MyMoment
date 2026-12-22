@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { GripVertical, MoveDiagonal2, X } from "lucide-react";
 import { windowSizeAt, savedPlayerSize, savePlayerSize, type Size } from "./player-window-size";
 import "./floating-player.css";
@@ -7,8 +7,8 @@ type Point = { x: number; y: number };
 type PlayerArtwork = { poster?: string; fallback?: string; finalFallback?: string; skin?: string; hero?: string };
 
 // Kept outside .stage: showing a player never participates in the recording list layout.
-export function FloatingPlayerWindow({ clip, caption, artwork, close, blocked, concealed, children }: {
-  clip: number; caption: string; artwork?: PlayerArtwork; close: () => void; blocked: boolean; concealed: boolean; children: ReactNode;
+export function FloatingPlayerWindow({ clip, caption, artwork, maskStyle, close, blocked, concealed, children }: {
+  clip: number; caption: string; artwork?: PlayerArtwork; maskStyle: CSSProperties; close: () => void; blocked: boolean; concealed: boolean; children: ReactNode;
 }) {
   const [failedArt, setFailedArt] = useState<{ clip: number; sources: string[] }>();
   const art = [artwork?.poster, artwork?.fallback, artwork?.finalFallback].find(src =>
@@ -125,7 +125,7 @@ export function FloatingPlayerWindow({ clip, caption, artwork, close, blocked, c
   };
 
   return (
-    <section ref={windowEl} className="inspector mm-playerWindow" data-mm-player-window=""
+    <section ref={windowEl} style={maskStyle} className="inspector mm-playerWindow" data-mm-player-window=""
       tabIndex={-1} role="dialog" aria-labelledby="mm-player-heading" aria-modal="false"
       inert={blocked} hidden={concealed}>
       <div className="mm-playerBackdrop" aria-hidden="true">

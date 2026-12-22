@@ -2373,7 +2373,7 @@ function App() {
         </div>
       </div>
       {current && (
-        <FloatingPlayerWindow clip={current.id} artwork={playerArtwork} caption={current.kind || "对局片段"}
+        <FloatingPlayerWindow clip={current.id} maskStyle={appearance.maskStyleFor(current.game)} artwork={playerArtwork} caption={current.kind || "对局片段"}
           close={closePlayer} blocked={!!dialog || filtersOpen} concealed={filtersOpen}>
           <Player key={current.id + "-" + current.mtime} v={current}
             blocked={!!dialog || filtersOpen} close={closePlayer} manage={() => open("manage")}

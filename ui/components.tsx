@@ -472,8 +472,29 @@ export function Player({
   useEffect(() => {
     if (blocked) ref.current?.pause();
   }, [blocked]);
+  const toggle = useCallback(() => {
+    const x = ref.current;
+    if (!x || blocked) return;
+    if (x.paused) {
+      void x.play().catch((e: DOMException) => {
+        if (e.name !== "AbortError")
+          setPlayerMessage("未能开始播放，请重试或检查视频编码。");
+      });
+    } else x.pause();
+  }, [blocked]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // This is a non-modal preview: never steal Space from the library, text
+      // fields, sliders, menus, or buttons (which already handle it natively).
+      if (e.key === " " && !blocked && !e.defaultPrevented && !e.isComposing &&
+          !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && ref.current &&
+          e.target instanceof Element && box.current?.closest(".mm-playerWindow")?.contains(e.target) &&
+          !(e.target instanceof HTMLElement && e.target.isContentEditable) &&
+          !e.target.closest("button,a[href],input,textarea,select,summary,[role=button],[role=slider],[role^=menu],[role=textbox]")) {
+        e.preventDefault();
+        if (!e.repeat) toggle();
+        return;
+      }
       if (
         e.key === "Escape" &&
         !blocked &&
@@ -484,17 +505,7 @@ export function Player({
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [blocked, close]);
-  const toggle = () => {
-    const x = ref.current;
-    if (!x || blocked) return;
-    if (x.paused) {
-      void x.play().catch((e: DOMException) => {
-        if (e.name !== "AbortError")
-          setPlayerMessage("未能开始播放，请重试或检查视频编码。");
-      });
-    } else x.pause();
-  };
+  }, [blocked, close, toggle]);
   const seek = (t: number) => {
     const el = ref.current;
     if (el && duration && Number.isFinite(t)) {
@@ -517,6 +528,7 @@ export function Player({
       <div className="mm-playerMedia">
       <div
         className="viewer"
+        tabIndex={-1}
         ref={box}
         onKeyDown={(e) => {
           if (e.key === "Escape" && document.fullscreenElement) {
@@ -569,13 +581,14 @@ export function Player({
                 value={pos}
                 disabled={!duration}
                 style={{
-                  background:
+                  backgroundImage:
                     "linear-gradient(90deg,var(--accent) " +
                     (duration ? (pos / duration) * 100 : 0) +
                     "%,#42474e 0)",
                 }}
                 onChange={(e) => seek(+e.target.value)}
               />
+              <div className="mm-playerCueTrack">
               {validMarks.map((m) => (
                 <button
                   key={m.type + m.ms}
@@ -585,6 +598,7 @@ export function Player({
                   onClick={() => seek(m.ms - 1500)}
                 />
               ))}
+              </div>
             </div>
             <div className="flex items-center gap-2">
               <Button variant="icon" onClick={toggle} title="播放或暂停">
