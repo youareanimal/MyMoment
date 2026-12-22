@@ -36,3 +36,15 @@ test("menu focus wraps and supports Home/End without claiming unrelated keys", (
   assert.equal(menuFocusIndex("Escape", 1, 3), undefined);
   assert.equal(menuFocusIndex("ArrowDown", 1, 0), undefined);
 });
+
+
+test("sidebar preference is opt-out and affects only the scoped library navigation rows", async () => {
+  const {readFile}=await import("node:fs/promises");
+  const css=await readFile(new URL("../ui/sidebar-rail.css",import.meta.url),"utf8");
+  const rail=await readFile(new URL("../ui/sidebar-rail.tsx",import.meta.url),"utf8");
+  const main=await readFile(new URL("../ui/main.tsx",import.meta.url),"utf8");
+  assert.match(rail,/localStorage.getItem\(navLogoKey\) !== "0"/);
+  assert.match(css,/\[data-sidebar-nav-logo="hidden"\] \.navScroll button.nav > svg\s*\{ display:none/);
+  assert.doesNotMatch(css,/data-sidebar-nav-logo[^{}]+(?:asideFoot|gameTabs|brandVault)/);
+  assert.match(main,/p !== "settings" \? "sidebar-navigation"/);
+});
