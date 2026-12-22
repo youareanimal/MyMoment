@@ -208,7 +208,25 @@ pub fn identity(p: &Path) -> Result<String> {
     }
 }
 #[derive(Default, Serialize, Debug)]
+pub struct IndexSummary {
+    /// Counts index source files, not matches, clips or recording files.
+    pub checked: usize,
+    pub updated: usize,
+    pub unchanged: usize,
+    pub partial: usize,
+    pub rejected: usize,
+    pub unavailable: bool,
+    pub reasons: Vec<&'static str>,
+}
+impl IndexSummary {
+    fn note(&mut self, reason: &'static str) {
+        if !self.reasons.contains(&reason) { self.reasons.push(reason); }
+    }
+}
+#[derive(Default, Serialize, Debug)]
 pub struct Report {
+    pub lol_index: IndexSummary,
+    pub val_index: IndexSummary,
     pub total: i64,
     pub lol: i64,
     pub val: i64,
@@ -232,27 +250,36 @@ pub struct Report {
     pub warnings: Vec<String>,
 }
 pub fn scan(db: &mut Connection, env: &Environment) -> Result<Report> {
+    scan_progress(db,env,|_|())
+}
+/// UI phases only; scanner logic and disk writes are identical for CLI and desktop.
+pub fn scan_progress(db:&mut Connection, env:&Environment, phase: impl Fn(u8)) -> Result<Report> {
     let mut report = Report::default();
+    phase(1);
     let acl = env.roaming.join("ACLOS/WonderfulDb");
     let mut known = if safe_directory(&acl) {
         aclos::refresh(db, &acl, &mut report)?
     } else {
+        report.val_index.unavailable = true; report.val_index.note("未找到索引目录");
         report
             .warnings
             .push("ACLOS 录像库不可用，保留先前的关联信息".into());
         BTreeMap::new()
     };
+    phase(2);
     icreate::refresh(
         db,
         &env.roaming.join("icreate-pc-lol/wonderfulDb"),
         &mut known,
         &mut report,
     )?;
+    phase(3);
     let roots = discover::sources(db, known, env)?;
     let linked: HashMap<String, bool> = db
         .prepare("SELECT key,processing FROM official")?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
+    phase(4);
     let mut items = discover::collect(&roots, &linked, &mut report);
     relocate::merge(db, &mut items, &linked, &mut report)?;
     icreate::historical(db, &items, &linked, &mut report)?;
@@ -392,6 +419,7 @@ pub fn scan(db: &mut Connection, env: &Environment) -> Result<Report> {
         [],
     )?;
     tx.commit()?;
+    phase(5);
     db.query_row("SELECT count(*),total(game='lol'),total(game='val'),total(o.key IS NOT NULL AND issue=''),total(o.key IS NULL AND issue=''),total(issue<>''),coalesce(sum(v.size),0),total(o.poster<>'') FROM videos v LEFT JOIN official o ON v.key=o.key AND v.size=o.size WHERE online AND NOT hidden",[],|r|{
     report.total=r.get(0)?;report.lol=r.get::<_,f64>(1)? as i64;report.val=r.get::<_,f64>(2)? as i64;report.linked=r.get::<_,f64>(3)? as i64;report.file_only=r.get::<_,f64>(4)? as i64;report.abnormal=r.get::<_,f64>(5)? as i64;report.bytes=r.get(6)?;report.posters=r.get::<_,f64>(7)? as i64;Ok(())
  })?;

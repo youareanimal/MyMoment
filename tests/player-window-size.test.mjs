@@ -13,3 +13,12 @@ test("host bounds win over minima, including small and off-centre windows", () =
   assert.deepEqual(windowSizeAt(viewport,{x:1000,y:700},viewport),{width:188,height:88});
   assert.deepEqual(windowSizeAt(viewport,{x:0,y:0},{width:4,height:5}),{width:1,height:1});
 });
+
+test("saved explicit size rejects malformed settings and is not replaced by temporary viewport clamping",async()=>{
+ const {readSize,windowSizeAt}=await import("../ui/player-window-size.ts");
+ for(const x of ["{}",'{"width":0,"height":500}','{"width":"900","height":500}',"{" ])assert.equal(readSize(x),undefined);
+ const want=readSize('{"width":900,"height":515}');
+ assert.deepEqual(want,{width:900,height:515});
+ assert.ok(windowSizeAt(want,{x:0,y:0},{width:500,height:400}).width<900);
+ assert.deepEqual(windowSizeAt(want,{x:0,y:0},{width:1400,height:900}),want);
+});

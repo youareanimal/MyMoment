@@ -18,7 +18,7 @@ import {
 
 const cssKeys = [
   "--mm-accent", "--mm-accent-rgb", "--mm-bg", "--mm-base-rgb", "--mm-text",
-  "--mm-side", "--mm-top", "--mm-space", "--mm-photo-light",
+  "--mm-side", "--mm-top", "--mm-space", "--mm-menu-scrim", "--mm-photo-light",
   "--mm-font", "--mm-spacing", "--mm-panel-frost", "--mm-match-spotlight-width", "--mm-match-spotlight-alpha",
   "--mm-lol-tab-rgb", "--mm-val-tab-rgb", "--mm-game-tab-glow-width", "--mm-game-tab-glow-alpha",
   "--mm-tab-bottom-width", "--mm-tab-bottom-height", "--mm-tab-bottom-alpha",
@@ -39,7 +39,7 @@ function applyLook(game: AppearanceGame, profiles: AppearanceConfig["profiles"],
   const pressBoosts = gameTabPressBoosts(layout);
   const vars = [
     c.accent, rgb(c.accent), c.base, rgb(c.base), c.ink,
-    String(c.sidebarScrim / 100), String(c.headerScrim / 100), String(c.workspaceScrim / 100),
+    String(c.sidebarScrim / 100), String(c.headerScrim / 100), String(c.workspaceScrim / 100), String(c.menuScrim / 100),
     String(c.brightness / 100), String(layout.font / 100), String(layout.spacing / 100),
     panelBlur ? "blur(" + panelBlur + "px)" : "none", matchSpotlight + "%", String(matchSpotlightOpacity / 100),
     rgb(profiles.lol.accent), rgb(profiles.val.accent), tabRange + "%", String(tabRange ? tabOpacity / 100 : 0),
@@ -300,7 +300,7 @@ function AppearanceSlider({ id, name, range, value, clear, unit = "%", zeroLabel
   </div>;
 }
 const regionSliders = [
-  ["sidebarScrim", "左侧栏遮罩"], ["headerScrim", "顶部栏遮罩"], ["workspaceScrim", "工作区遮罩"],
+  ["sidebarScrim", "左侧栏遮罩"], ["headerScrim", "顶部栏遮罩"], ["workspaceScrim", "工作区遮罩"], ["menuScrim","菜单遮罩"],
 ] as const;
 const colorFields = [["accent", "强调色"], ["ink", "主文字"]] as const;
 const bottomGlowLabels = {

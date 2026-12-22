@@ -1,0 +1,24 @@
+.mmArtInspection {position:absolute;inset:0;z-index:6;pointer-events:none;}
+.mmArtRing {position:absolute;inset:50% auto auto 50%;translate:-50% -50%;width:26px;height:26px;color:#c6dafa;filter:drop-shadow(0 1px 2px #000);}
+.mmArtRing:not([data-known]) {animation:mmArtRotate 1.15s linear infinite;}
+@keyframes mmArtRotate {to{rotate:360deg;}}
+@media(prefers-reduced-motion:reduce){.mmArtRing:not([data-known]){animation:none;}}
+.mmArtTrigger {position:absolute;top:5px;left:5px;width:19px;height:19px;opacity:0;pointer-events:none;background:#182436;color:#fff;border:1px solid #94bbeb;}
+.mmArtTrigger:focus-visible {opacity:1;}
+.mmArtPanel {pointer-events:auto;max-width:min(280px,calc(100vw - 16px));}
+.mmArtPanel > button {justify-self:start;border:1px solid #8094b2;padding:3px 8px;background:#131b2a88;}
+.mmArtPanel > button[aria-disabled=true] {opacity:.6;}
+body:has(.mmContextMenu) .mmArtPanel {visibility:hidden;pointer-events:none;}
+.face:has(>.mmArtInspection),.mmGameIconSlot,.mmMapBadgeSlot {position:relative;}
+.mmGameIconSlot {width:20px;height:20px;display:inline-grid;place-items:center;flex:0 0 20px;}
+.mmGameIconSlot>img {width:100%;height:100%;object-fit:contain;}
+.mmGameIconSlot .mmArtRing,.mmMapBadgeSlot .mmArtRing {width:17px;height:17px;}
+.mmMapBadgeSlot {display:inline-grid;flex:none;}
+@container match-art (width < 204px) {.shell .stripe .matchHeroBackdrop .mmPosterInspect {display:none;}}
+.shell .stripe .matchHeroBackdrop[data-no-poster=true] .mmPosterInspect {display:none;}
+html[data-poster-hidden~="mapArt"] .mmMapInspect {display:none;}
+html[data-poster-hidden~="poster"] .mmPosterInspect,
+html[data-poster-hide-art-games~="lol"] .accountMatch[data-game=lol] .mmPosterInspect,
+html[data-poster-hide-art-games~="val"] .accountMatch[data-game=val] .mmPosterInspect {display:none;}
+
+.shell .stripe .matchResultWithMap>.mmMapBadgeSlot{grid-column:1;grid-row:1 / 3;place-self:center;width:var(--badge-cap);height:var(--badge-cap);}

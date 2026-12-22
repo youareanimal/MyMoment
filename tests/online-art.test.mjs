@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { artKey, artworkUrl, lolMapId, lolPortraitCode, uniqueArtAliases } from "../ui/online-art.ts";
 import { verifiedValMapKey } from "../ui/val-map-art.ts";
-import { artworkCandidates, artworkHint, artworkPresentation, artworkRequest, artworkRequestId, parseArtworkStatus } from "../ui/artwork-status.ts";
+import { artworkCandidates, artworkHint, artworkPresentation, artworkRequest, artworkRequestId, parseArtworkStatus, transferDetails } from "../ui/artwork-status.ts";
 const metadata = (name) => JSON.parse(readFileSync(new URL("../ui/" + name, import.meta.url)));
 
 test("only exact native request identity is used; status messages never echo raw errors", () => {
@@ -243,4 +243,24 @@ test("LoL map badges route through the native cache and VAL keeps online fallbac
     assert.ok(path.startsWith("/game-art/val/posters/"), path);
     assert.ok(readFileSync(new URL("../public" + path, import.meta.url)).length > 1000, path);
   }
+});
+
+test("artwork transfer details never invent percentages or expose provider error text", () => {
+  const key = artworkRequest("http://moment.localhost/art/lol-centered-skin-777035?v=6&reload=1");
+  const progress = parseArtworkStatus({...key,phase:"download",revision:1,source:"tencent",downloadedBytes:128,totalBytes:512});
+  assert.equal(transferDetails(progress).percent,25);
+  const fallback = parseArtworkStatus({...key,phase:"failed",revision:2,source:"community_dragon",reason:"timeout",
+    previousSource:"tencent",previousReason:"not_found",downloadedBytes:128});
+  assert.deepEqual(transferDetails(fallback).lines,["当前来源：Community Dragon","腾讯 CDN：素材服务器没有这张图","Community Dragon：连接或下载超时"]);
+  const uncertain=parseArtworkStatus({...key,phase:"download",revision:3,source:"https://private",downloadedBytes:128,totalBytes:-1});
+  assert.equal(transferDetails(uncertain).percent,undefined);
+  assert.deepEqual(transferDetails(uncertain).lines,["已接收 128 B · 总大小未知"]);
+});
+
+
+test("a decoded-but-not-presented transfer does not replace the provenance of the old image", () => {
+  const request=artworkRequest("http://moment.localhost/art/lol-centered-skin-777035?v=6&reload=1");
+  const status=parseArtworkStatus({...request,phase:"ready",revision:1,source:"community_dragon"});
+  assert.equal(transferDetails(status,true).lines[0],"已使用：Community Dragon");
+  assert.equal(transferDetails(status,false).lines[0],"本次尝试来源：Community Dragon");
 });

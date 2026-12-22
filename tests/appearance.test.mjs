@@ -161,3 +161,13 @@ test("hero text rails are set by the profile, not the row's artwork", () => {
     "switching between skin, champion, and portrait art must not move the hero text rail",
   );
 });
+
+test("menu surface can be completely clear without changing other masks or text",async()=>{
+  const {defaultConfig,serializeAppearance,parseAppearance}=await import("../ui/appearance-model.ts");
+  for(const level of [0,40,100]){
+    const out=defaultConfig();out.profiles.lol.menuScrim=level;out.panelBlur=11;
+    const loaded=parseAppearance(serializeAppearance(out),"lol","lol");
+    assert.equal(loaded.profiles.lol.menuScrim,level);assert.equal(loaded.profiles.val.menuScrim,0);
+    assert.equal(loaded.panelBlur,11);
+  }
+});

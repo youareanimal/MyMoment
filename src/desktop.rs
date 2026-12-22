@@ -17,7 +17,7 @@ use std::{
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU8, Ordering},
         Arc, Mutex,
     },
     time::Duration,
@@ -32,6 +32,7 @@ struct Runtime {
     gate: Mutex<()>,
     watcher: Mutex<Option<RecommendedWatcher>>,
     dirty: Arc<AtomicBool>,
+    scan_phase: AtomicU8,
     thumbs: Mutex<()>,
     update: Mutex<Option<upgrade::UpdateInfo>>,
     update_progress: Mutex<upgrade::Progress>,
@@ -91,7 +92,10 @@ impl Runtime {
         Ok(failed)
     }
     fn rescan(&self, db: &mut Connection) -> Result<Value> {
-        let mut r = scan(db, &Environment::system()?)?;
+        struct Clear<'a>(&'a AtomicU8);
+        impl Drop for Clear<'_>{fn drop(&mut self){self.0.store(0, Ordering::Release)}}
+        let _reset=Clear(&self.scan_phase);
+        let mut r = scan_progress(db, &Environment::system()?,|phase|self.scan_phase.store(phase,Ordering::Release))?;
         if r.pending > 0 {
             self.dirty.store(true, Ordering::Release)
         }
@@ -160,6 +164,7 @@ fn invoke(rt: &Runtime, p: Payload) -> Result<Value> {
             result?;
             return Ok(json!({"message": format!("v{} 已下载并校验，即将重启安装。", info.latest)}));
         }
+        "scan_status" => return Ok(json!(rt.scan_phase.load(Ordering::Acquire))),
         "dirty" => return Ok(json!(rt.dirty.swap(false, Ordering::AcqRel))),
         "events" => return markers(&rt.reader()?, id),
         "show" => {
@@ -492,6 +497,7 @@ fn main() {
         gate: Mutex::new(()),
         watcher: Mutex::new(None),
         dirty: Arc::new(AtomicBool::new(false)),
+        scan_phase: AtomicU8::new(0),
         thumbs: Mutex::new(()),
         update: Mutex::new(None),
         update_progress: Mutex::new(upgrade::Progress::default()),
@@ -522,8 +528,11 @@ fn main() {
                     .is_some_and(|query| query.split('&').any(|pair| pair == "local=1"));
                 let queue = if artwork::is_val_key(key) { &val_art } else { &lol_art };
                 let request = (!head).then(|| RequestKey::from_uri(key, req.uri().query())).flatten();
-                queue.submit_tracked(key, !head && !local_only && !cfg!(feature = "smoke"), request,
-                    move |result| resp.respond(art_response(result, head)));
+                let online = !head && !local_only && !cfg!(feature = "smoke");
+                let reload = req.uri().query().is_some_and(|query| query.split('&').any(|pair| pair == "reload=1"));
+                let reply = move |result| resp.respond(art_response(result, head));
+                if reload { queue.submit_reload(key, online, request, reply); }
+                else { queue.submit_tracked(key, online, request, reply); }
                 return;
             }
             let rt = media_state.clone();
@@ -553,18 +562,24 @@ fn main() {
     let builder = builder.invoke_handler(tauri::generate_handler![
         action,
         artwork_status,
+        artwork_reload,
         appearance_config
     ]);
     #[cfg(feature = "smoke")]
     let builder = builder.invoke_handler(tauri::generate_handler![
         action,
         artwork_status,
+        artwork_reload,
         finish_test,
         appearance_config
     ]);
     builder
         .run(tauri::generate_context!())
         .expect("无法启动 MyMoment");
+}
+#[tauri::command]
+fn artwork_reload(state: tauri::State<'_, Arc<StatusLedger>>, request: RequestKey) -> bool {
+    !cfg!(feature = "smoke") && artwork::is_accepted(&request.key) && state.permit_reload(&request)
 }
 #[tauri::command]
 fn artwork_status(state: tauri::State<'_, Arc<StatusLedger>>, requests: Vec<RequestKey>) -> Vec<Snapshot> {
