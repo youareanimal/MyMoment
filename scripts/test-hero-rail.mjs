@@ -1,0 +1,65 @@
+// Real Chromium regression: run `node scripts/test-hero-rail.mjs`. Windows uses
+// installed Edge; set BROWSER_BIN to a Chromium executable on other systems.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { createServer } from 'vite';
+const items=Array.from({length:144},(_,i)=>['lol','val'].map((game,g)=>({id:i+1+1000*g,game,
+  account:'synthetic',alias:'模拟账号',match:String(401234000000+i),hero:g?'捷风':'九尾妖狐 阿狸',
+  heroEn:g?'Jett':'Ahri',kind:'模拟',path:`D:/Demo/${game}/${i}.mp4`,size:1,mtime:1796958000000-i*60000,
+  online:true,linked:true,star:false,hidden:false,issue:'',collection:'',tags:[],mode:'竞技',
+  map:g?'亚海悬城':'召唤师峡谷',won:true,kills:18,deaths:12,assists:4}))).flat();
+const fixture={name:'synthetic-hero-rail-library',enforce:'pre',configureServer(s){s.middlewares.use((q,r,n)=>{
+  if(q.url?.startsWith('/__preview/library')){r.setHeader('Content-Type','application/json');r.end(JSON.stringify({items,sources:[],moves:[],collections:[],prefs:{}}));}
+  else if(q.url?.startsWith('/__preview/')||q.url?.startsWith('/game-art/')){r.statusCode=404;r.end();}else n();});}};
+const server=await createServer({plugins:[fixture],logLevel:'error',server:{host:'127.0.0.1',port:0}});
+const dir=await mkdtemp(join(tmpdir(),'mymoment-rail-'));let browser,ws;
+try {
+  await server.listen();const origin=`http://127.0.0.1:${server.httpServer.address().port}`;
+  const exe=process.env.BROWSER_BIN||(process.platform==='win32'?join(process.env['ProgramFiles(x86)']||process.env.ProgramFiles,'Microsoft','Edge','Application','msedge.exe'):'chromium');
+  browser=spawn(exe,['--headless=new','--disable-gpu','--no-first-run','--disable-background-networking','--disable-extensions','--remote-debugging-port=0',`--user-data-dir=${dir}`,...(process.env.CI_CHROME_NO_SANDBOX==='1'?['--no-sandbox']:[]),'about:blank'],{stdio:'ignore'});
+  let error;browser.once('error',e=>error=e);let port;
+  for(let i=0;i<150&&!port;i++){if(error)throw error;try{port=(await readFile(join(dir,'DevToolsActivePort'),'utf8')).split('\n')[0].trim();}catch{await delay(100);}}
+  assert.ok(port,'Chromium did not start; check BROWSER_BIN');
+  const pages=await(await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+  ws=new WebSocket(pages.find(t=>t.type==='page').webSocketDebuggerUrl);
+  await new Promise((ok,fail)=>{ws.addEventListener('open',ok,{once:true});ws.addEventListener('error',fail,{once:true});});
+  const pending=new Map();let next=0;
+  ws.addEventListener('message',e=>{const m=JSON.parse(e.data),p=pending.get(m.id);if(p){pending.delete(m.id);p(m);}});
+  const send=(method,params={})=>new Promise((ok,fail)=>{const id=++next;const t=setTimeout(()=>{pending.delete(id);fail(Error('Timed out: '+method));},30000);pending.set(id,m=>{clearTimeout(t);m.error?fail(Error(m.error.message)):ok(m.result);});ws.send(JSON.stringify({id,method,params}));});
+  const evaluate=async expression=>{const r=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error(r.exceptionDetails.exception?.description||r.exceptionDetails.text);return r.result.value;};
+  await send('Page.enable');await send('Network.enable');await send('Network.setBlockedURLs',{urls:['https://*','http://moment.localhost/*']});
+  const viewport=width=>send('Emulation.setDeviceMetricsOverride',{width,height:850,deviceScaleFactor:1,mobile:false});
+  // Let the real library render, not an approximation of the banner's CSS.
+  for(const game of ['lol','val']){
+    await viewport(1530);
+    const {identifier}=await send('Page.addScriptToEvaluateOnNewDocument',{source:`localStorage.setItem('mymoment.startup-game', '${game}')`});
+    await send('Page.navigate',{url:origin+'/?preview'});
+    let ready=false;for(let i=0;i<120&&!ready;i++){await delay(100);ready=await evaluate(`document.querySelectorAll('.accountMatch[data-game="${game}"]').length>100`);}
+    assert.ok(ready,'synthetic library did not open');await send('Page.removeScriptToEvaluateOnNewDocument',{identifier});
+    for(const width of [1530,1040,1530]){
+      await viewport(width);await delay(140);
+      const {samples,maxDrift}=await evaluate(`(${survey})()`);assert.ok(samples>=5,game+' did not cross enough populated banners');
+      assert.ok(maxDrift<1, game+' '+width+'px viewport: first-paint text moved '+maxDrift+'px');
+      console.log(game,width+'px',samples+' recorded jumps, max drift '+maxDrift.toFixed(2)+'px');
+    }
+  }
+}finally{
+  ws?.close();if(browser&&browser.exitCode===null&&!browser.killed){browser.kill();await Promise.race([new Promise(r=>browser.once('exit',r)),delay(1500)]);}
+  await server.close();await rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:200});
+}
+async function survey(){
+  const main=document.querySelector('.stage > main'),r=main.getBoundingClientRect(),tick=()=>new Promise(requestAnimationFrame);
+  let maxDrift=0,samples=0;
+  for(const y of [0,2800,6900,450,4400,1300,6300,2250,7600]){
+    await tick();main.scrollTop=y;
+    const hit=[.4,.52,.65].map(f=>document.elementFromPoint(r.left+r.width*.45,r.top+r.height*f)?.closest('.accountMatch')?.querySelector('.stripe')).find(Boolean);
+    if(!hit)continue;const vals=()=>Array.from(hit.querySelectorAll('.heroInfo > strong,.heroInfo > span'),e=>e.getBoundingClientRect().left);
+    const first=vals();if(first.length!==2)continue;
+    for(let frame=0;frame<4;frame++){await tick();const c=vals();for(let i=0;i<2;i++)maxDrift=Math.max(maxDrift,Math.abs(c[i]-first[i]));}
+    samples++;
+  }return {samples,maxDrift};
+}

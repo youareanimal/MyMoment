@@ -1,5 +1,7 @@
 import {isMoved, placementOffset, textParts, type TextPlacement, type TextPart} from "./poster-prefs";
 
+import {firstPaintHeroX} from "./hero-rail";
+
 type Offset={x:number,y:number};
 const stripeSelector=".accountMatch > .stripe";
 let pending:TextPlacement|undefined;
@@ -33,10 +35,17 @@ export function mountTextPositions(root:HTMLElement){
   const offsets=new Map<HTMLElement,Offset>();
   const rows=new Set<HTMLElement>();
   const onscreen=new Set<HTMLElement>();
+  let accounts:HTMLElement[]=[];
   const intersection=new IntersectionObserver(entries=>{
     for(const entry of entries){
       const stripe=entry.target as HTMLElement;
-      if(entry.isIntersecting&&rows.has(stripe))onscreen.add(stripe);else onscreen.delete(stripe);
+      if(entry.isIntersecting&&rows.has(stripe))onscreen.add(stripe);
+      else {
+        onscreen.delete(stripe);
+        // Do not keep an old viewport's pixel measurement on a skipped row.
+        const hero=stripe.querySelector<HTMLElement>('[data-poster-copy="hero"]');
+        if(hero&&offsets.has(hero))clear(hero);
+      }
     }
     queue();
   },{rootMargin:"160px 0px"});
@@ -57,6 +66,17 @@ export function mountTextPositions(root:HTMLElement){
   });
   const rootWatch=new MutationObserver(queue);
   const resize=new ResizeObserver(queue);
+  // Only layout geometry is shared. Saved profiles and any per-label collision
+  // handling stay in their original coordinate system. Do not query offscreen text.
+  const seeded=new Set<HTMLElement>();
+  function dropSeed(){
+    for(const group of seeded){
+      group.style.removeProperty("--mmp-hero-first-x");
+      group.style.removeProperty("--mmp-hero-first-y");
+      delete group.dataset.heroRailReady;
+    }
+    seeded.clear();
+  }
   function clear(el:HTMLElement){
     el.removeAttribute("data-poster-copy-moved");
     el.style.removeProperty("--mmp-copy-x");
@@ -90,6 +110,7 @@ export function mountTextPositions(root:HTMLElement){
     const positions=pending;
     if(needsRows){
       needsRows=false;
+      accounts=Array.from(root.querySelectorAll<HTMLElement>(".accountSection"));
       const current=new Set(root.querySelectorAll<HTMLElement>(stripeSelector));
       for(const r of rows)if(!current.has(r)){
         intersection.unobserve(r);rows.delete(r);onscreen.delete(r);
@@ -120,6 +141,9 @@ export function mountTextPositions(root:HTMLElement){
       el.setAttribute("data-poster-copy-moved","");
       offsets.set(el,{x:0,y:0});
     }
+    if(!isMoved(positions.hero))dropSeed();
+    for(const group of seeded)if(!group.isConnected)seeded.delete(group);
+    const plans=new Map<HTMLElement,{x:string;y:number}>();
     const next=picked.map(({box,el,arrow})=>{
       const base=offsets.get(el)!,p=positions[nameOf(el)]!;
       const now=el.getBoundingClientRect();
@@ -132,16 +156,44 @@ export function mountTextPositions(root:HTMLElement){
       const measure=heroRail?sharedHeroTextWidth(el):now.width;
       let x=auto?0:placementOffset(anchor,measure,6,right,p.x);
       if(heroRail)x=Math.min(x,placementOffset(anchor,now.width,6,right,100));
-      if(!auto&&nameOf(el)==="hero"&&x>0&&!isMoved(positions.result)){
-        const result=el.parentElement?.querySelector<HTMLElement>('[data-poster-copy="result"]');
+      const result=!auto&&nameOf(el)==="hero"&&!isMoved(positions.result)?
+        el.parentElement?.querySelector<HTMLElement>('[data-poster-copy="result"]'):undefined;
+      let ink:number|undefined;
+      const resultInk=()=>ink??=(result?firstPaintedTextX(result):Infinity);
+      // Publish a first-paint rail to all siblings (including rows Chromium
+      // currently skips via content-visibility). Pick one measured wide row of
+      // each account, not one measurement per offscreen recording or scroll event.
+      if(!auto&&nameOf(el)==="hero"){
+        const group=el.closest<HTMLElement>(".accountSection");
+        if(group&&!plans.has(group))plans.set(group,{
+          x:firstPaintHeroX(anchor,right,p.x,heroRail?measure:undefined,
+            p.x>0&&Number.isFinite(resultInk())?resultInk()-box.left:undefined),
+          y:placementOffset(now.top-box.top-base.y,now.height,4,box.height-4,p.y),
+        });
+      }
+      if(result&&x>0){
         const edge=now.right-base.x;
         // On a wide row, retain the authored hero position wherever it still
         // leaves room for the result. Centered columns often have empty margins.
-        if(result&&edge+x+8>result.getBoundingClientRect().left)
-          x=Math.max(0,Math.min(x,firstPaintedTextX(result)-edge-8));
+        if(edge+x+8>result.getBoundingClientRect().left)
+          x=Math.max(0,Math.min(x,resultInk()-edge-8));
       }
       return {el,base,x,y:placementOffset(now.top-box.top-base.y,now.height,4,box.height-4,p.y)};
     });
+    // Other accounts of the same game use these same columns. Seed them too,
+    // without touching any skipped row's layout, including when their first
+    // banner was reached directly by dragging the scrollbar thumb.
+    const byGame=new Map([...plans].map(([group,plan])=>[group.dataset.game,plan]));
+    for(const group of accounts){
+      const peer=byGame.get(group.dataset.game);
+      if(peer&&!plans.has(group))plans.set(group,peer);
+    }
+    for(const [group,{x,y}] of plans){
+      const style=group.style, yValue=`${y}px`;
+      if(style.getPropertyValue("--mmp-hero-first-x")!==x)style.setProperty("--mmp-hero-first-x",x);
+      if(style.getPropertyValue("--mmp-hero-first-y")!==yValue)style.setProperty("--mmp-hero-first-y",yValue);
+      if(!seeded.has(group)){group.dataset.heroRailReady="";seeded.add(group);}
+    }
     for(const {el,base,x,y} of next){
       const tx=Math.round(x*64)/64,ty=Math.round(y*64)/64;
       if(tx===base.x&&ty===base.y)continue;
@@ -153,9 +205,10 @@ export function mountTextPositions(root:HTMLElement){
     if(!monitoring)return;
     monitoring=false;cancelAnimationFrame(frame);frame=0;
     watch.disconnect();rootWatch.disconnect();resize.disconnect();
-    intersection.disconnect();rows.clear();onscreen.clear();
+    intersection.disconnect();rows.clear();onscreen.clear();accounts=[];
     window.removeEventListener("resize",queue);
     for(const el of offsets.keys())clear(el);
+    dropSeed();
   }
   function reconcile(){
     if(!textParts.some(k=>isMoved(pending?.[k]))){stop();return;}

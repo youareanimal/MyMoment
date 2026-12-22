@@ -476,6 +476,22 @@ html[data-poster-shared-text-rails] .shell .stage > main:has(.accountMatch) {
     text-align: start;
   }
 }
+/* The default wide rail used to move left by a whole poster until the observer
+   first visited each row. A newly revealed row must paint in its saved rail;
+   measured rows retain the existing exact collision and drag corrections. */
+@container (width >= 1050px) {
+  .accountSection[data-hero-rail-ready] .stripe .statline > .heroInfo:not([data-poster-copy-moved]) {
+    justify-self:start; width:max-content; max-width:100%;
+    translate:var(--mmp-hero-first-x,0px) var(--mmp-hero-first-y,0px);
+    transition-property:none;
+  }
+}
+@container (width < 1050px) {
+  /* The responsive slot always owns X, even before old wide measurements expire. */
+  .shell .stripe .statline > .heroInfo[data-poster-copy-moved] {
+    translate:0px var(--mmp-copy-y,0px);
+  }
+}
 /* Text-only map captions keep the same centered Y=0 baseline in both games. */
 
 
