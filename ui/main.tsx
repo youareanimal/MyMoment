@@ -67,6 +67,7 @@ import {
   accountGroup,
   groupVideos,
   matchDetails,
+  clock,
   matchScoreTitle,
   matchGroup,
   matchIdentity,
@@ -88,6 +89,7 @@ import {
 } from "./components";
 import { artworkFailed, localOnlyArtwork, matchArtwork, matchBannerArtwork, setLocalOnlyArtwork, useArtworkEpoch } from "./game-art";
 import { valModeIcon } from "./val-mode-icon";
+import { valTrainingDisplay, isValDraftMatch, isValRangeMatch, rangeTargetPortrait, valAgentFields } from "./val-training-display";
 import { ArtworkInspection, useArtReload } from "./artwork-inspection";
 import { artworkCandidates } from "./artwork-status";
 import { RecordingSettings } from "./recording-settings";
@@ -394,15 +396,19 @@ function MatchSection({
     .map(([kind, count]) => kind + " " + count)
     .join(" · ");
   const identity = matchIdentity(items[0]);
-  const details = identity ? matchDetails(items) : undefined;
+  const draft = isValDraftMatch(items);
+  const range = isValRangeMatch(items);
+  const details = identity || draft || range ? matchDetails(items) : undefined;
   const time = details?.time === undefined ? undefined : new Date(details.time);
   const game = items[0].game;
-  const { backdrop, splash:fullArt, splashFallback, portrait } = matchBannerArtwork(
+  const training = game === "val" ? valTrainingDisplay(items) : undefined;
+  const { backdrop, splash:fullArt, splashFallback, portrait:agentPortrait } = matchBannerArtwork(
     game,
-    details?.hero,
+    training ? undefined : details?.hero,
     details?.map,
-    details?.heroEn,
+    training ? undefined : details?.heroEn,
   );
+  const portrait = training ? (range ? rangeTargetPortrait : artworkUrl(training.key, artworkEpoch, localOnlyArtwork())) : agentPortrait;
   const code=game==='lol' ? canonicalChampionCode(details?.hero,details?.heroEn) : undefined;
   const previewSplash = typeof window !== "undefined" && "__mymomentPreview" in window
     ? items[0].previewSplash
@@ -415,7 +421,7 @@ function MatchSection({
   const skinArt = centered?.skinId !== undefined ? centerSrc(centered) : undefined;
   const baseCentered = centered?.skinId !== undefined ? centeredHero(items,code,true) : centered;
   const candidates = artworkCandidates(game, {skin: skinArt, base: baseCentered ? centerSrc(baseCentered) : undefined,
-    full: fullArt, preview: previewSplash, alternate: splashFallback, portrait});
+    full: fullArt, preview: training ? undefined : previewSplash, alternate: splashFallback, portrait: training ? undefined : portrait});
   const preferredPoster = candidates[0]?.src;
   const replacement = postLoader.result && candidates.some(({src}) => src === postLoader.result?.input)
     ? postLoader.result : undefined;
@@ -436,7 +442,7 @@ function MatchSection({
   const resultBadgeSrc = artworkUrl(inlineMapBadge ?? modeIcon?.key, artworkEpoch, localOnlyArtwork());
   const modeLabel = modeIcon?.label ?? details?.mode;
   const championTitle = game === "lol" ? nationalChampionTitle(details?.hero ?? details?.heroLabel, details?.heroEn) : undefined;
-  const heading = championTitle || details?.heroLabel || details?.hero || (identity ? (game === "lol" ? "已关联 · 缺少英雄资料" : "已关联对局") : "未关联对局");
+  const heading = training?.label || championTitle || details?.heroLabel || details?.hero || (identity ? (game === "lol" ? "已关联 · 缺少英雄资料" : "已关联对局") : "未关联对局");
   const headingHint =
     identity && !identity.synthetic
       ? "对局 #" + identity.id.toUpperCase()
@@ -444,7 +450,7 @@ function MatchSection({
   const mapSrc=mapLoader.result && mapLoader.result.input===backdrop?mapLoader.result.url:backdrop;
   const badgeSrc=badgeLoader.result && badgeLoader.result.input===resultBadgeSrc?badgeLoader.result.url:resultBadgeSrc;
 
-  const outcome =
+  const outcome = range ? (details?.trainingMs == null ? "时长未记录" : clock(details.trainingMs)) :
     details?.won === undefined ? "胜负未确认" : details.won ? "胜利" : "失败";
   const resultLines = (<>
     <strong
@@ -456,8 +462,8 @@ function MatchSection({
             : "negative"
       }
     >
-      {identity ? outcome : "独立录像"}
-      {details?.score && (
+      {identity || draft || range ? outcome : "独立录像"}
+      {!range && details?.score && (
         <small className="score" title={(isFixtureMatch(items)?"示例比分 · ":"")+matchScoreTitle(game)}>
           {details.score}
         </small>
@@ -534,16 +540,16 @@ function MatchSection({
             className="mmPosterInspect" selector=".matchHeroArt > img" banner />
           <div className="matchHeroAvatar">
             {/* At narrow widths show the official square champion avatar, not a crop of skin art. */}
-            <Face key={portrait ?? game} game={game} src={portrait} inspect banner
+            <Face key={portrait ?? game} game={game} src={portrait} inspect={!range} banner
               alternate={preferredPoster&&!splash&&failedArtwork.has(preferredPoster)
                 ? {source:preferredPoster,fallback:candidates[1]&&candidates[1].src!==portrait&&failedArtwork.has(candidates[1].src)?candidates[1].src:undefined,loader:postLoader}:undefined} />
           </div>
         </div>
         <div className="statline">
           <div className="heroInfo" data-poster-copy="hero">
-            <strong title={heading}>{heading}</strong>
+            <strong title={training?.description ?? heading}>{heading}</strong>
             <span className={details?.kda ? "matchKda" : undefined}>
-              {details?.kda || (identity ? "战绩未记录" : "未确认所属对局")}
+              {range ? null : details?.kda || (identity ? "战绩未记录" : "未确认所属对局")}
             </span>
           </div>
           <div className="resultText" data-poster-copy="result">
@@ -1635,7 +1641,12 @@ function App() {
     const code = current.game === "lol" ? canonicalChampionCode(current.hero, current.heroEn) : undefined;
     const skin = matchLoLSkin(items, code);
     const equipped = matchLoLSkin([current], code);
-    const artwork = matchArtwork(current.game, current.hero, current.map, current.heroEn);
+    const training = current.game === "val" ? valTrainingDisplay(items) : undefined;
+    const details = matchDetails(items);
+    const localAgent = current.game === "val" ? valAgentFields(current) : undefined;
+    const valAgent = localAgent && (localAgent.hero || localAgent.heroEn
+      ? localAgent : {hero: details.hero, heroEn: details.heroEn});
+    const artwork = matchArtwork(current.game, training ? undefined : valAgent ? valAgent.hero : current.hero, current.map, training ? undefined : valAgent ? valAgent.heroEn : current.heroEn);
     const centered = current.game === "lol" ? centeredHero(items, code) : undefined;
     const skinPath = centered?.skinId !== undefined
       ? centerPath(centered, artworkEpoch, localOnlyArtwork())
@@ -1650,8 +1661,12 @@ function App() {
       fallback,
       finalFallback: artwork.portrait,
       skin: skin?.name,
+      draftResult: isValDraftMatch(items) ? matchDetails(items) : undefined,
+      rangeResult: isValRangeMatch(items) ? {ms: details.trainingMs} : undefined,
+      valAgent,
       equippedId: equipped?.id,
       equippedName: equipped?.name ?? (equipped && skin?.id === equipped.id ? skin.name : undefined),
+      training: training ? {...training, portrait:isValRangeMatch(items) ? rangeTargetPortrait : artworkUrl(training.key, artworkEpoch, localOnlyArtwork())} : undefined,
       hero: current.hero,
     };
   }, [current, scope, artworkEpoch]);
@@ -2386,7 +2401,7 @@ function App() {
       {current && (
         <FloatingPlayerWindow dossier={appearance.layout.playerLayout === "dossier"} clip={current.id} maskStyle={appearance.maskStyleFor(current.game)} artwork={playerArtwork} caption={current.kind || "对局片段"}
           close={closePlayer} blocked={!!dialog || filtersOpen} concealed={filtersOpen}>
-          {(poster) => <Player dossier={appearance.layout.playerLayout === "dossier"} poster={poster} skinId={playerArtwork?.equippedId} skinName={playerArtwork?.equippedName} key={current.id + "-" + current.mtime} v={current}
+          {(poster) => <Player dossier={appearance.layout.playerLayout === "dossier"} poster={poster} training={playerArtwork?.training} draftResult={playerArtwork?.draftResult} rangeResult={playerArtwork?.rangeResult} valAgent={playerArtwork?.valAgent} skinId={playerArtwork?.equippedId} skinName={playerArtwork?.equippedName} key={current.id + "-" + current.mtime} v={current}
             blocked={!!dialog || filtersOpen} close={closePlayer} manage={() => open("manage")}
             recycle={!busy && canRecycle(current) ? () => recycle(current) : undefined}
             run={run} />}

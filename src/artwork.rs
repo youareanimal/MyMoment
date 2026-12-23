@@ -170,13 +170,24 @@ static VAL_MODE_ICONS: LazyLock<HashMap<String, ValModeIcon>> = LazyLock::new(||
 fn val_mode_icon(key: &str) -> Option<&'static ValModeIcon> {
     VAL_MODE_ICONS.get(key.strip_prefix("val-mode-")?)
 }
+// The draft data does not establish a faction. This is the mode's representative
+// portrait, never evidence that the player was blue or on the O team.
+const VAL_DRAFT_ROBOT: &str = "val-robot-abilitydraft";
+const VAL_DRAFT_ROBOT_PATH: &str = "gamemodes/abilitydraftarena/factions/textures/tx_ui_abilitydraft_portrait_blue-o.png";
+fn client_square(key: &str) -> Option<(String, u32)> {
+    if key == VAL_DRAFT_ROBOT {
+        return Some((format!("{VAL_CDRAGON_HOST}/latest/shootergame/content/{VAL_DRAFT_ROBOT_PATH}"), 128));
+    }
+    val_mode_icon(key).map(|icon| (icon.url(), icon.size))
+}
+fn valid_client_square(bytes: &[u8], size: u32) -> bool {
+    valid_game_icon(bytes, size) && bytes.ends_with(b"\0\0\0\0IEND\xae\x42\x60\x82")
+}
 impl ValModeIcon {
     fn url(&self) -> String {
         format!("{VAL_CDRAGON_HOST}/latest/shootergame/content/ui/{}", self.path)
     }
-    fn valid(&self, bytes: &[u8]) -> bool {
-        valid_game_icon(bytes, self.size) && bytes.ends_with(b"\0\0\0\0IEND\xae\x42\x60\x82")
-    }
+
 }
 
 fn val_map_image(key: &str) -> Option<&'static ValMapImage> {
@@ -316,7 +327,7 @@ fn accepted(key: &str) -> bool {
             || val_agent_slug(key).is_some()
             || val_map_slug(key).is_some()
             || val_map_image(key).is_some()
-            || val_mode_icon(key).is_some()
+            || key == VAL_DRAFT_ROBOT || val_mode_icon(key).is_some()
             || game_icon(key).is_some()
             || tencent_val_avatar(key).is_some()
             || skin_id(key).is_some())
@@ -686,8 +697,8 @@ impl ArtworkCache {
     }
 
     fn cached_artwork(&self, key: &str, folder: &Path, path: &Path) -> Option<Vec<u8>> {
-        if let Some(icon) = val_mode_icon(key) {
-            return read_cached(folder, path).filter(|bytes| icon.valid(bytes));
+        if let Some((_, size)) = client_square(key) {
+            return read_cached(folder, path).filter(|bytes| valid_client_square(bytes, size));
         }
         if let Some((_, size)) = game_icon(key) {
             return read_cached(folder, path).filter(|bytes| valid_game_icon(bytes, size));
@@ -803,9 +814,9 @@ impl ArtworkCache {
     }
 
     fn download(&self, key: &str, report: &Reporter<'_>) -> Result<Option<DecodedImage>> {
-        if let Some(icon) = val_mode_icon(key) {
-            return self.fetch_image_checked(&icon.url(), report, |_, bytes| {
-                ensure!(icon.valid(bytes), InvalidPayload("invalid VAL mode icon"));
+        if let Some((url, size)) = client_square(key) {
+            return self.fetch_image_checked(&url, report, |_, bytes| {
+                ensure!(valid_client_square(bytes, size), InvalidPayload("invalid VAL square artwork"));
                 Ok(())
             });
         }
@@ -1305,7 +1316,13 @@ mod tests {
         assert!(val_mode_icon("val-mode-shootingrange").unwrap().path.ends_with("/ui_icon_modes_bot.png"));
         let draft = val_mode_icon("val-mode-abilitydraftarena").unwrap();
         assert!(draft.path.ends_with("/tx_ui_icon_gamemode_abilitydraft.png"));
-        assert!(!draft.valid(JPEG));
+        assert!(!valid_client_square(JPEG, draft.size));
+        let robot = client_square(VAL_DRAFT_ROBOT).unwrap();
+        assert_eq!(robot.1, 128);
+        assert!(robot.0.ends_with("/shootergame/content/gamemodes/abilitydraftarena/factions/textures/tx_ui_abilitydraft_portrait_blue-o.png"));
+        assert!(is_accepted(VAL_DRAFT_ROBOT) && is_val_key(VAL_DRAFT_ROBOT));
+        assert!(!is_accepted("val-robot-abilitydraft-blue-x"));
+        assert!(client_square("val-robot-../range").is_none());
         for key in ["val-mode-../xxx", "val-mode-unknown", "val-mode-RangeV2", "val-mode-AbilityDraftAgent"] {
             assert!(!is_accepted(key));
         }

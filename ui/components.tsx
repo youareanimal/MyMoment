@@ -1,3 +1,4 @@
+import { valRangeResult } from "./val-training-display";
 import { usePlayerSkinLabel } from "./player-skin-label";
 import { ArtworkInspection, useArtReload } from "./artwork-inspection";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -227,6 +228,7 @@ export function Card({
   toggle: () => void;
   star: () => void;
 }) {
+  const rangeResult = valRangeResult(v);
   const [bad, setBad] = useState(false);
   const frameRef = useRef<HTMLDivElement>(null);
   const [coverVisible, setCoverVisible] = useState(false);
@@ -334,11 +336,13 @@ export function Card({
             <Play fill="currentColor" />
           </span>
         )}
-        {!grouped && v.won != null && (
+        {!grouped && (rangeResult ? (
+          <span className="result">{rangeResult.ms == null ? "时长未记录" : clock(rangeResult.ms)}</span>
+        ) : v.won != null && (
           <span className={"result " + (v.won ? "win" : "loss")}>
             {v.won ? "胜利" : "失败"}
           </span>
-        )}
+        ))}
         <span className="duration">
           {v.duration ? clock(v.duration) : status(v)}
         </span>
@@ -386,7 +390,7 @@ function readPlaybackVolume(): number {
 }
 
 export function Player({
-  v, dossier, poster, skinId, skinName,
+  v, dossier, poster, training, draftResult, rangeResult, valAgent, skinId, skinName,
   run,
   close,
   manage,
@@ -396,6 +400,10 @@ export function Player({
   v: Video;
   dossier: boolean;
   poster: ReactNode;
+  training?: {label:string; description:string; portrait?:string};
+  draftResult?: {won?: boolean; kda?: string};
+  rangeResult?: {ms?: number};
+  valAgent?: {hero?: string; heroEn?: string};
   skinId?: number;
   skinName?: string;
   blocked: boolean;
@@ -425,8 +433,12 @@ export function Player({
     (m) => duration > 0 && m.ms >= 0 && m.ms <= duration && m.type in markNames,
   );
   const skin = usePlayerSkinLabel(skinId, skinName, localOnlyArtwork());
-  const playerHero = skin || heroLabel(v) || (v.game === "val" ? "未记录特工" : "未记录英雄");
-  const score = matchScore(v);
+  const playerHero = training?.label || skin || heroLabel(valAgent ? {...v,...valAgent} : v) || (v.game === "val" ? "未记录特工" : "未记录英雄");
+  const score = draftResult || rangeResult ? undefined : matchScore(v);
+  const won = rangeResult ? undefined : draftResult ? draftResult.won : v.won;
+  const rangeTime = rangeResult?.ms == null ? "时长未记录" : clock(rangeResult.ms);
+  const kda = rangeResult ? undefined : draftResult ? draftResult.kda : v.kills == null ? undefined
+    : [v.kills, v.deaths, v.assists].map(n => n ?? "—").join(" / ");
   const silent = muted || volume === 0;
   const volumePercent = silent ? 0 : Math.round(volume * 100);
   const muteLabel = silent ? "取消静音" : "静音";
@@ -530,7 +542,7 @@ export function Player({
         setPlayerMessage("未能进入全屏，仍可在窗口内播放。"),
       );
   };
-  const portrait = matchArtwork(v.game, v.hero, undefined, v.heroEn).portrait;
+  const portrait = training ? training.portrait : matchArtwork(v.game, valAgent ? valAgent.hero : v.hero, undefined, valAgent ? valAgent.heroEn : v.heroEn).portrait;
   return (
     <div className="mm-playerColumns">
       <div className="mm-playerMedia">
@@ -686,7 +698,7 @@ export function Player({
         {dossier ? (
         <footer className="pv-file">
           <div className="pv-hero"><div className="insPortrait"><Face game={v.game} src={portrait}/></div>
-            <div><span className="pv-heroKicker">{v.game === "lol" ? (skin ? "本场皮肤" : "本场英雄") : "本场特工"}</span><b>{playerHero}</b></div>
+            <div><span className="pv-heroKicker">{training ? "模式代表" : v.game === "lol" ? (skin ? "本场皮肤" : "本场英雄") : "本场特工"}</span><b title={training?.description}>{playerHero}</b></div>
           </div>
           <div className="pv-fileIdentity"><span className="pv-label">录像文件</span><strong>{v.path.split(/[\\/]/).at(-1) || title(v)}</strong>
 
@@ -773,8 +785,8 @@ export function Player({
 
         </div>
         <div className="pv-scoreline">
-          <div><label>对局结果</label><b className={v.won == null ? "" : v.won ? "pv-won" : "pv-lost"}>{v.won==null?"未知":v.won?"胜利":"失败"}{score && <small title={matchScoreTitle(v.game)}>{score}</small>}</b></div>
-          <div><label>K / D / A</label><b>{v.kills==null?"—":[v.kills,v.deaths??"—",v.assists??"—"].join(" / ")}</b></div>
+          <div><label>{rangeResult ? "训练总时长" : "对局结果"}</label><b className={won == null ? "" : won ? "pv-won" : "pv-lost"}>{rangeResult ? rangeTime : won==null?"未知":won?"胜利":"失败"}{score && <small title={matchScoreTitle(v.game)}>{score}</small>}</b></div>
+          {!rangeResult && <div><label>K / D / A</label><b>{kda ?? "—"}</b></div>}
         </div>
         <dl className="pv-facts">
           <dt>账号</dt><dd>{account(v)}</dd>
@@ -792,21 +804,17 @@ export function Player({
               <Face game={v.game} src={portrait} />
             </div>
             <div className="metaTitle">
-              <b>{playerHero}</b>
+              <b title={training?.description}>{playerHero}</b>
               <span>
-                {v.kills == null
-                  ? "未记录战绩"
-                  : [v.kills, v.deaths, v.assists]
-                      .map((x) => x ?? "—")
-                      .join(" / ")}
+                {rangeResult ? null : kda ?? "未记录战绩"}
               </span>
             </div>
             <span
               className={
-                v.won == null ? "unknown" : v.won ? "positive" : "negative"
+                won == null ? "unknown" : won ? "positive" : "negative"
               }
             >
-              {v.won == null ? "胜负未确认" : v.won ? "胜利" : "失败"}
+              {rangeResult ? rangeTime : won == null ? "胜负未确认" : won ? "胜利" : "失败"}
               {score && <>{" "}<small className="score" title={matchScoreTitle(v.game)}>{score}</small></>}
             </span>
           </div>
