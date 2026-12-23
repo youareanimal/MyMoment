@@ -288,3 +288,20 @@ test("poster layout settings span the appearance grid in two columns",()=>{
   assert.match(panel,/className="posterTuneColumn"/);
   assert.equal((panel.match(/className="posterTuneColumn"/g)??[]).length,2);
 });
+
+test("stronger right-click hover uses an independent tint and recalculates contrast",async()=>{
+  const {contextHoverInk}=await import("../ui/mask-color.ts");
+  const rgb=c=>[1,3,5].map(i=>parseInt(c.slice(i,i+2),16));
+  const lum=c=>c.reduce((sum,v,i)=>{let x=v/255;return sum+[.2126,.7152,.0722][i]*(x<=.04045?x/12.92:((x+.055)/1.055)**2.4)},0);
+  for(const [mask,opacity,backdrop,accent,ink] of [
+    ["#07131d",0,"#07131d","#c2a46b","#f3e7d0"],
+    ["#f8f8f8",100,"#07131d","#c2a46b","#f3e7d0"],
+    ["#777777",100,"#f0f0f0","#cd3c3c","#ffffff"],
+    ["#161920",0,"#f0f0f0","#ffffff","#ffffff"],
+  ]){
+    const a=1-(1-opacity/100)**2*.57;
+    const background=rgb(mask).map((v,i)=>Math.round((v*a+rgb(backdrop)[i]*(1-a))*.72+rgb(accent)[i]*.28));
+    const b=lum(background),f=lum(rgb(contextHoverInk(mask,opacity,backdrop,accent,ink)));
+    assert.ok((Math.max(b,f)+.05)/(Math.min(b,f)+.05)>=4.5);
+  }
+});

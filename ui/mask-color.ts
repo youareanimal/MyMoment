@@ -80,6 +80,16 @@ export function contextMaskInk(mask: string, opacity: number, backdrop: string, 
   return menuMaskInk(mask, 100 * (1 - (1-alpha)**2 * (hover ? .57 : 1)), backdrop, preferred);
 }
 
+/** The hovered row adds an accent highlight over the existing mask. Match
+ * the CSS compositing so the new brighter hover still has readable text. */
+export function contextHoverInk(mask:string, opacity:number, backdrop:string, accent:string, preferred:string) {
+  const alpha=Math.max(0,Math.min(1,opacity/100));
+  const effective=1-(1-alpha)**2*.57;
+  const under=rgb(backdrop), layer=rgb(mask), tint=rgb(accent);
+  const composite=layer.map((v,i)=>(v*effective+under[i]*(1-effective))*.72+tint[i]*.28);
+  return menuMaskInk(hex(composite),100,backdrop,preferred);
+}
+
 /** Accent colors are sampled independently of mask tones. Saturated pixels
  * vote for the wallpaper's strongest hue, even on a mostly dark wallpaper. */
 export function wallpaperAccent(data: ArrayLike<number>, base: string): string | undefined {

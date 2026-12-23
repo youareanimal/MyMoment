@@ -3,6 +3,8 @@
 mod explorer;
 #[cfg(windows)]
 mod native_context_menu;
+#[cfg(windows)]
+mod repair_ui;
 mod clip_covers;
 
 use anyhow::{ensure, Context, Result};
@@ -38,6 +40,12 @@ struct Runtime {
     update: Mutex<Option<upgrade::UpdateInfo>>,
     update_progress: Mutex<upgrade::Progress>,
     restarting: AtomicBool,
+    #[cfg(windows)]
+    duplicate_plan: Mutex<Option<duplicate_cleanup::Plan>>,
+    #[cfg(windows)]
+    repair_progress: Mutex<repair_ui::Progress>,
+    #[cfg(windows)]
+    repair_cancel: AtomicBool,
 }
 impl Runtime {
     fn reader(&self) -> Result<Connection> {
@@ -119,6 +127,17 @@ fn invoke(rt: &Runtime, p: Payload) -> Result<Value> {
     let op = p.op.as_str();
     match op {
         "library" => return list_library(&rt.reader()?),
+        #[cfg(windows)]
+        "repairEngineStatus" => return Ok(json!(moov_repair::engine_status(&rt.home,&rt.reader()?))),
+        #[cfg(windows)]
+        "repairProgress" => return Ok(json!(*rt.repair_progress.lock().map_err(|_| anyhow::anyhow!("修复状态不可用"))?)),
+        #[cfg(windows)]
+        "repairCancel" => {
+            if rt.repair_progress.lock().map_err(|_|anyhow::anyhow!("修复状态不可用"))?.stage!="idle" {
+                rt.repair_cancel.store(true,Ordering::Release);
+            }
+            return Ok(json!(true));
+        },
         "recordSettings" => return settings::overview(&Environment::system()?, &rt.reader()?),
         "updateStatus" => return Ok(json!({
             "current": upgrade::BUILD_VERSION,
@@ -184,7 +203,94 @@ fn invoke(rt: &Runtime, p: Payload) -> Result<Value> {
     let mut db = open(&rt.home)?;
     match op {
         "scan" => return rt.rescan(&mut db),
+        #[cfg(windows)]
+        "repairPreview" | "repairOutputDir" => {
+            ensure!(p.ids.len()==1,"请选择一个修复结果");
+            let selected=repair_ui::selections(&p.ids,&p.value)?;
+            let path=moov_repair::result_path(&db,id,&selected[0].token)?;
+            if op=="repairPreview" { explorer::play(&path)?; } else { explorer::reveal(&path)?; }
+            return Ok(Value::Null);
+        },
+        #[cfg(windows)]
+        "repairMoov" | "repairMoovBatch" => {
+            let mut result=repair_ui::run(rt,&db,&p.ids,op=="repairMoovBatch")?;
+            if result["items"].as_array().is_some_and(|items|items.iter().any(|i|i["status"]=="success")){
+                if let Ok(report)=rt.rescan(&mut db){result["report"]=report;}else{result["scanWarning"]=json!("修复副本已保存，请手动同步录像库");}
+            }
+            return Ok(result);
+        },
+        #[cfg(windows)]
+        "repairReplace" => {
+            let selected=repair_ui::selections(&p.ids,&p.value)?;
+            let mut result=repair_ui::replace_selected(&db,&selected)?;
+            if result["items"].as_array().is_some_and(|items|items.iter().any(|i|i["replaced"]==true)){
+                if let Ok(report)=rt.rescan(&mut db){result["report"]=report;}else{result["scanWarning"]=json!("替换完成，请手动同步录像库");}
+            }
+            return Ok(result);
+        },
+        #[cfg(windows)]
+        "repairImport" => {
+            let selected=repair_ui::selections(&p.ids,&p.value)?;
+            if rfd::MessageDialog::new().set_title("加入修复副本")
+                .set_description("仅收录所选已验证修复录像，不会新增整个目录的扫描，也不替换或删除原件。")
+                .set_buttons(rfd::MessageButtons::YesNo).show()!=rfd::MessageDialogResult::Yes{return Ok(Value::Null);}
+            let mut items=vec![];
+            for item in &selected {
+                let id=item.id;
+                match moov_repair::import_recovered(&db,id,&item.token){
+                    Ok(path)=>items.push(json!({"id":id,"name":path.file_name().unwrap_or_default().to_string_lossy(),"status":"success","detail":"已登记精确修复副本，保留原件","imported":true})),
+                    Err(e)=>items.push(json!({"id":id,"name":format!("录像 #{id}"),"status":"failed","detail":format!("{e:#}")})),
+                }
+            }
+            let n=items.iter().filter(|i|i["imported"]==true).count();
+            let message=format!("加入录像库：{n}/{} 条",items.len());
+            let mut result=json!({"message":message,"items":items});
+            if n>0 { if let Ok(report)=rt.rescan(&mut db){result["report"]=report;}else{result["scanWarning"]=json!("已登记修复副本，请手动同步录像库");} }
+            return Ok(result);
+        },
+        #[cfg(windows)]
+        "repairEngineConfigure" => {
+            let Some(folder)=rfd::FileDialog::new().set_title("选择已安装 untrunc.exe 及其 DLL 所在目录").pick_folder() else {
+                return Ok(Value::Null);
+            };
+            let compatible=moov_repair::configure_engine(&db,&folder)?;
+            return Ok(json!({"message":if compatible {"已校验已有的修复引擎，无需重复下载"}else{"发现已有引擎，但版本或文件未通过兼容校验。不会执行此引擎，可在修复时下载可信版本。"}}));
+        }
+        #[cfg(windows)]
+        "repairEngineRemove" => {
+            if rfd::MessageDialog::new().set_title("卸载录像修复引擎？")
+                .set_description("仅删除本应用下载的 untrunc 引擎缓存。不会删除任何录像或修复结果；下次使用可重新下载。")
+                .set_buttons(rfd::MessageButtons::YesNo).show() != rfd::MessageDialogResult::Yes {
+                return Ok(Value::Null);
+            }
+            moov_repair::remove_engine(&rt.home)?;
+            return Ok(json!({"message":"修复引擎已卸载，录像保留"}));
+        }
         "duplicates" => return find_duplicates(&mut db),
+        #[cfg(windows)]
+        "duplicatePlan" => {
+            let mut slot=rt.duplicate_plan.lock().map_err(|_|anyhow::anyhow!("任务已中断"))?;
+            *slot=None;
+            let plan=duplicate_cleanup::plan(&db)?;
+            let response=serde_json::to_value(&plan)?;
+            if plan.files>0{*slot=Some(plan);}
+            return Ok(response);
+        }
+        #[cfg(windows)]
+        "duplicateCancel" => {
+            *rt.duplicate_plan.lock().map_err(|_|anyhow::anyhow!("任务已中断"))?=None;
+            return Ok(Value::Null);
+        }
+        #[cfg(windows)]
+        "duplicateExecute" => {
+            let plan=rt.duplicate_plan.lock().map_err(|_|anyhow::anyhow!("任务已中断"))?.take().context("请先生成并审核清理计划")?;
+            let description=format!("仅处理刚刚审阅的 {} 条重复录像，每组保留至少一份。文件变化时跳过。只移到 Windows 回收站，不永久删除。是否继续？",plan.files);
+            if rfd::MessageDialog::new().set_title("确认自动清理重复录像").set_description(description)
+                .set_level(rfd::MessageLevel::Warning).set_buttons(rfd::MessageButtons::YesNo).show()!=rfd::MessageDialogResult::Yes{return Ok(Value::Null);}
+            let items=duplicate_cleanup::execute(&db,plan,explorer::recycle_only);
+            rt.dirty.store(true,Ordering::Release);
+            return Ok(json!({"items":items}));
+        }
         "relocate" | "undoMove" => {
             ensure!(p.ids.len() == 1, "一次只处理一个目录");
             let plan = if op == "relocate" {
@@ -263,27 +369,15 @@ fn invoke(rt: &Runtime, p: Payload) -> Result<Value> {
             db.execute("DELETE FROM sources WHERE path=?1 AND manual=1", [&p.value])?;
             return rt.rescan(&mut db);
         }
+        #[cfg(windows)]
         "trash" => {
-            ensure!(p.ids.len() == 1, "一次只能处理一个原文件");
-            let path = verified(&db, id)?;
-            ensure!(
-                !relocate::targets(&db)?.iter().any(|t| path.starts_with(t)),
-                "请先在存储管理中撤销迁移，再删除原件"
-            );
-            ensure!(
-                path.parent().is_some_and(output_directory),
-                "为保护游戏和客户端目录，此处仅允许移除索引"
-            );
-            let yes=rfd::MessageDialog::new().set_title("确认移除原始视频？")
-         .set_level(rfd::MessageLevel::Warning).set_buttons(rfd::MessageButtons::YesNo)
-         .set_description(format!("原文件将移到 Windows 回收站，官方录像列表可能失效。仅想隐藏录像请点“否”。\n\n{}",path.display())).show();
-            if yes != rfd::MessageDialogResult::Yes {
-                return Ok(Value::Null);
-            }
-            let again = verified(&db, id)?;
-            ensure!(again == path, "路径已变化");
-            trash::delete(&again)?;
-            db.execute("UPDATE videos SET online=0, hidden=1 WHERE id=?1", [id])?;
+            let items=duplicate_cleanup::manual_plan(&db,&p.ids)?;
+            let description=format!("将以下 {} 条原始录像移到 Windows 回收站。官方录像列表可能失效；取消时不会删除。\n\n{}",items.len(),items.iter().map(|v|v.path.display().to_string()).collect::<Vec<_>>().join("\n"));
+            if rfd::MessageDialog::new().set_title("确认移除原始视频？").set_level(rfd::MessageLevel::Warning)
+                .set_description(description).set_buttons(rfd::MessageButtons::YesNo).show()!=rfd::MessageDialogResult::Yes{return Ok(Value::Null);}
+            let outcomes=duplicate_cleanup::manual_execute(&db,items,explorer::recycle_only);
+            rt.dirty.store(true,Ordering::Release);
+            return Ok(json!({"items":outcomes}));
         }
         _ => edit(&mut db, &p.ids, op, &p.value)?,
     }
@@ -477,6 +571,12 @@ fn main() {
         update: Mutex::new(None),
         update_progress: Mutex::new(upgrade::Progress::default()),
         restarting: AtomicBool::new(false),
+        #[cfg(windows)]
+        duplicate_plan: Mutex::new(None),
+        #[cfg(windows)]
+        repair_progress: Mutex::new(repair_ui::Progress::default()),
+        #[cfg(windows)]
+        repair_cancel: AtomicBool::new(false),
     });
     let media_state = state.clone();
     let artwork = Arc::new(artwork::ArtworkCache::new(&home));

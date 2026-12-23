@@ -218,19 +218,29 @@
 .pv-eventAxis::before { inset-block:0 calc(50% + 4px); } .pv-eventAxis::after { inset-block:calc(50% + 4px) 0; }
 .mm-playerWindow .mm-playerHighlights .events button:first-child .pv-eventAxis::before,.mm-playerWindow .mm-playerHighlights .events button:last-child .pv-eventAxis::after { content:none; }
 
-/* A dedicated, stationary backdrop behind the match dossier keeps the actual
-   video unfiltered. The ambient echo and the main image share the browser cache.
-   The gradient belongs to the artwork (not a fixed color mask over the window). */
+/* Classic: a single full-window illustration, with its natural-size centered
+   subject anchored to the right. The same image fills uncovered space as a
+   blurred ambient echo. Artwork stays below the decoded, unfiltered video. */
 .pv-detailsColumn {display:contents;}
 .mm-playerWindow .pv-classicBackdrop {position:relative;isolation:isolate;display:flex;min-width:0;min-height:0;}
 .mm-playerWindow .pv-classicBackdrop > .inspectBody {
   position:relative;display:flex;flex-direction:column;
   flex:1;min-width:0;min-height:0;margin:0;padding:2px 4px 8px;overflow:auto;scrollbar-width:thin;overflow-wrap:anywhere;
 }
-.pv-classicImage {position:absolute;z-index:-1;inset:0;pointer-events:none;overflow:hidden;}
-.pv-classicImage img {width:100%;height:100%;object-fit:cover;object-position:center top;opacity:var(--mmp-hero-bg-alpha,.40);}
-.pv-classicImage::after {content:"";position:absolute;inset:0;background:linear-gradient(175deg,transparent,rgb(2 8 13 / .32) 47%,rgb(2 8 13 / .6));background-color:rgb(var(--mm-mask-rgb) / var(--mm-mask-opacity,0));}
-.mm-playerWindow .mm-playerBackdrop img.pv-ambientImage {inset:-8%;width:116%;height:116%;filter:blur(26px);opacity:calc(var(--mmp-hero-bg-alpha,.40) * .34);mask-image:none;}
+.mm-playerWindow .mm-playerBackdrop img.pv-ambientImage {
+  inset:-8%;width:116%;height:116%;max-width:none;object-fit:cover;
+  object-position:50% 40%;filter:blur(26px);
+  opacity:calc(var(--mmp-hero-bg-alpha,.40) * .72);mask-image:none;
+}
+.mm-playerWindow .mm-playerBackdrop img.pv-focusedImage {
+  top:0;right:auto;left:calc(100% - clamp(136px, 12%, 176px));width:auto;height:100%;max-width:none;
+  transform:translateX(-50%);object-fit:contain;object-position:center;
+  filter:none;opacity:var(--mmp-hero-bg-alpha,.40);
+  mask-image:linear-gradient(90deg,transparent,#000 16%,#000 88%,transparent);
+}
+@container player (max-width:740px) {
+  .mm-playerWindow .mm-playerBackdrop img.pv-focusedImage {left:70%;}
+}
 @container player (min-width:741px) {
   .mm-playerWindow .pv-classicBackdrop {min-width:245px;max-width:20rem;}
 }

@@ -39,3 +39,19 @@ CREATE TABLE IF NOT EXISTS val_evidence_view(
 CREATE TABLE IF NOT EXISTS val_history(
  key TEXT PRIMARY KEY NOT NULL,account TEXT NOT NULL,mid TEXT NOT NULL,source TEXT NOT NULL,
  size INTEGER NOT NULL,stamp INTEGER NOT NULL,identity TEXT NOT NULL,meta TEXT NOT NULL,award TEXT NOT NULL);
+
+-- Verified repair outputs do not replace or alter their source recording.
+CREATE TABLE IF NOT EXISTS moov_repair_history(
+  source_key TEXT NOT NULL,size INTEGER NOT NULL,stamp INTEGER NOT NULL,identity TEXT NOT NULL,
+  output TEXT NOT NULL,output_size INTEGER NOT NULL,output_stamp INTEGER NOT NULL,
+  output_identity TEXT NOT NULL,PRIMARY KEY(source_key,size,stamp,identity)
+);
+
+-- Exact fingerprint of a repaired output. Imported flags describe only this
+-- particular successfully validated file, never an entire arbitrary directory.
+CREATE TABLE IF NOT EXISTS moov_repair_artifacts(
+  key TEXT NOT NULL,path TEXT NOT NULL,game TEXT NOT NULL,account TEXT NOT NULL,
+  mid TEXT NOT NULL,kind TEXT NOT NULL,size INTEGER NOT NULL,stamp INTEGER NOT NULL,
+  identity TEXT NOT NULL,meta TEXT NOT NULL,official INTEGER NOT NULL,
+  imported INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(key,size,stamp,identity)
+);

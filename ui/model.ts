@@ -15,6 +15,8 @@ export type Video = {
   w: number;
   h: number;
   issue: string;
+  // Missing match metadata is informational and never a media playback error.
+  metadataIssue?: string;
   online: boolean;
   hidden: boolean;
   star: boolean;
@@ -31,6 +33,7 @@ export type Video = {
   end?: string;
   hero?: string;
   historical?: boolean;
+  repairProvenance?: string;
   valorantSources?: Record<string, "log" | "index" | "history" | "archivedLog">;
   heroEn?: string;
   // Provider-supplied equipped LoL skin, not inferred from the champion.
@@ -144,6 +147,7 @@ export const status = (v: Video) =>
       ? "异常文件"
       : v.linked
         ? "官方关联"
+        : v.repairProvenance ? v.repairProvenance
         : v.valorantSources?.match === "log" ? "生成日志关联"
         : v.valorantSources?.match === "archivedLog" ? "历史生成日志关联"
         : v.valorantSources?.match === "history" ? "历史索引关联"
@@ -307,7 +311,7 @@ export function matchIdentity(v: Video) {
   if (!id || !knownText(v.account)) return;
   const synthetic = id.startsWith("local-");
   // An official index can associate recordings even if no original match ID exists.
-  if (synthetic && !v.linked) return;
+  if (synthetic && !v.linked && v.repairProvenance!=="修复录像 · 原始官方索引") return;
   // VAL folder UUID casing may differ from the generation task / official index.
   const groupId = v.game === "val" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id) ? id.toLowerCase() : id;
   return { id, synthetic, key: JSON.stringify([v.game, v.account, groupId]) };

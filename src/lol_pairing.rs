@@ -22,6 +22,14 @@ fn mid(s: &str) -> bool {
 fn name(p: &Path) -> &str {
     p.file_name().and_then(|s| s.to_str()).unwrap_or("")
 }
+// Auto-cleanup is more conservative than association: a native whole-record
+// path can carry recoverable evidence even when logs are currently missing.
+pub(crate) fn possible_native_whole(p:&Path)->bool {
+    p.extension().is_some_and(|e|e.eq_ignore_ascii_case("mp4"))
+        && p.parent().is_some_and(|parent| name(parent).eq_ignore_ascii_case("record")
+            && parent.parent().is_some_and(|root|uuid(name(root))))
+        && p.file_stem().and_then(|n|n.to_str()).is_some_and(|stem|stem.to_ascii_lowercase().starts_with("record"))
+}
 fn record_start(p: &Path) -> Option<i64> {
     if !name(p.parent()?).eq_ignore_ascii_case("record") {
         return None;

@@ -395,6 +395,10 @@ export function Player({
   close,
   manage,
   recycle,
+  repair,
+  repairBusy,
+  repairLabel,
+  cancelRepair,
   blocked,
 }: {
   v: Video;
@@ -411,6 +415,10 @@ export function Player({
   close: () => void;
   manage: () => void;
   recycle?: () => void;
+  repair?: () => void;
+  repairBusy?: boolean;
+  repairLabel?: string;
+  cancelRepair?: () => void;
 }) {
   const ref = useRef<HTMLVideoElement>(null),
     box = useRef<HTMLDivElement>(null);
@@ -587,6 +595,9 @@ export function Player({
           <div className="videoIssue">
             <TriangleAlert />
             {error || v.issue || "磁盘未连接或原文件已移动"}
+            {repair && <><small>可使用正常录像作为参考，尝试重建 MP4 索引；仅另存副本。</small>
+              <Button variant="solid" disabled={repairBusy} onClick={repair}>{repairBusy?(repairLabel||"请等待当前任务"):"尝试修复录像"}</Button>{cancelRepair&&<Button onClick={cancelRepair}>取消修复</Button>}</>}
+
           </div>
         )}
         {playable && (
@@ -773,7 +784,6 @@ export function Player({
         )}
       </div>
       <div className={dossier ? "pv-detailsColumn" : "pv-detailsColumn pv-classicBackdrop"}>
-        {!dossier && poster && <div className="pv-classicImage" aria-hidden="true">{poster}</div>}
       <div className={dossier ? "inspectBody pv-dossier" : "inspectBody"}
         role={dossier ? "complementary" : undefined} aria-label={dossier ? "对局资料" : undefined}
         data-recording-game={dossier ? v.game : undefined}>
@@ -792,6 +802,7 @@ export function Player({
           <dt>账号</dt><dd>{account(v)}</dd>
           <dt>地图</dt><dd>{v.map || "未识别"}</dd>
           <dt>模式</dt><dd>{v.mode || "未记录"}</dd>
+          {v.metadataIssue && <><dt>资料提示</dt><dd>{v.metadataIssue}（不影响播放）</dd></>}
         </dl>
         </> : (
         <div className="eventList">
@@ -826,6 +837,7 @@ export function Player({
             <dd>{v.map || "未识别"}</dd>
             <dt>模式</dt>
             <dd>{v.mode || "未记录"}</dd>
+            {v.metadataIssue && <><dt>资料提示</dt><dd>{v.metadataIssue}（不影响播放）</dd></>}
           </dl>
         </div>
         )}

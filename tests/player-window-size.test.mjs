@@ -22,3 +22,16 @@ test("saved explicit size rejects malformed settings and is not replaced by temp
  assert.ok(windowSizeAt(want,{x:0,y:0},{width:500,height:400}).width<900);
  assert.deepEqual(windowSizeAt(want,{x:0,y:0},{width:1400,height:900}),want);
 });
+
+test("classic uses a single full-window background with crisp focus and blurred fill",async()=>{
+  const {readFile}=await import("node:fs/promises");
+  const css=await readFile(new URL("../ui/floating-player.css",import.meta.url),"utf8");
+  const viewer=await readFile(new URL("../ui/floating-player.tsx",import.meta.url),"utf8");
+  const components=await readFile(new URL("../ui/components.tsx",import.meta.url),"utf8");
+  assert.match(viewer,/!dossier && art && <>/);
+  assert.match(viewer,/className="pv-ambientImage"/);
+  assert.match(viewer,/className="pv-focusedImage"/);
+  assert.match(css,/pv-focusedImage[\s\S]*?left:calc\(100% - clamp/);
+  assert.match(css,/pv-ambientImage[\s\S]*?filter:blur\(26px\)/);
+  assert.doesNotMatch(components,/className="pv-classicImage"/);
+});
