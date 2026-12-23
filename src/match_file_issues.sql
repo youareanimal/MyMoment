@@ -3,7 +3,8 @@ WITH metadata AS (
   SELECT v.id, v.game, coalesce(json_extract(m.meta,'$.hero'),'') AS hero,
          coalesce(json_extract(m.meta,'$.mode'),'') AS mode,
          coalesce(json_extract(m.meta,'$.map'),'') AS map,
-         ((coalesce(v.account,'')='' OR v.account=o.account COLLATE NOCASE)
+         ((coalesce(v.account,'')='' OR (CASE WHEN v.game='lol' AND lower(substr(v.account,1,4))='lol:' THEN substr(v.account,5) ELSE v.account END)=(CASE WHEN v.game='lol' AND lower(substr(o.account,1,4))='lol:'
+             THEN substr(o.account,5) ELSE o.account END) COLLATE NOCASE)
           AND (coalesce(v.mid,'')='' OR v.mid=o.mid COLLATE NOCASE)) AS consistent
   FROM videos v JOIN official o ON o.key=v.key AND o.size=v.size
   JOIN matches m ON m.account=o.account AND m.mid=o.mid

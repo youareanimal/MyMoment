@@ -67,19 +67,19 @@ fn protected_path(db:&Connection,p:&Path)->Result<bool>{
 fn item(db:&Connection,id:i64)->Result<Item>{
     let path=verified(db,id)?;
     ensure!(fixed_local(&path),"非本机固定磁盘");
-    let (size,stamp,identity,linked,valuable,media):(i64,i64,String,bool,bool,bool)=db.query_row(
+    let (size,stamp,identity,linked,valuable,media,lol):(i64,i64,String,bool,bool,bool,bool)=db.query_row(
         "SELECT v.size,v.stamp,v.identity,
          (COALESCE(v.mid,'')<>'' OR EXISTS(SELECT 1 FROM official o WHERE o.key=v.key) OR EXISTS(SELECT 1 FROM val_evidence_view e WHERE e.video=v.id)),
          (v.favorite OR COALESCE(v.collection,'')<>'' OR EXISTS(SELECT 1 FROM video_tags t WHERE t.video=v.id)
           OR EXISTS(SELECT 1 FROM moov_repair_artifacts a WHERE a.key=v.key)
           OR EXISTS(SELECT 1 FROM moov_repair_history h WHERE h.source_key=v.key) OR EXISTS(SELECT 1 FROM val_history h WHERE h.key=v.key)),
-         (v.duration>0 AND v.width>0 AND v.height>0 AND COALESCE(v.issue,'')='')
-         FROM videos v WHERE v.id=?1",[id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?)))?;
+         (v.duration>0 AND v.width>0 AND v.height>0 AND COALESCE(v.issue,'')=''),v.game='lol'
+         FROM videos v WHERE v.id=?1",[id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?)))?;
     ensure!(size>0 && !identity.is_empty(),"录像为空或身份未知");
     let now=SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos() as i64;
     ensure!(stamp>0&&now.saturating_sub(stamp)>=180_000_000_000,"录像可能仍在写入");
     let reason=if protected_path(db,&path)? {"受保护、迁移或归档位置"}
-        else if linked {"保留对局关联资料"}
+        else if linked || (lol && crate::lol_pairing::possible_native_whole(&path)) {"保留对局关联资料"}
         else if valuable {"保留收藏、标签或修复资料"}
         else if !media {"非正常录像，保守保留"}
         else {""};
@@ -269,6 +269,28 @@ mod tests{
         let outcomes=execute(&db,p,|_|anyhow::bail!("cancelled"));
         assert_eq!(outcomes[0].status,"skipped");
         for path in [a,b,c,d]{assert!(path.exists());}
+    }
+    #[test]
+    fn native_lol_full_record_outweighs_earlier_unlinked_copy_even_without_current_logs() {
+        let (dir,db)=fixture();
+        let duplicate=row(&db,dir.path(),1,b"same recording",false,"");
+        let account="11111111-2222-3333-4444-555555555555";
+        let native=dir.path().join("lolhighlight").join(account).join("record");
+        fs::create_dir_all(&native).unwrap();
+        let temp=row(&db,&native,2,b"same recording",false,"");
+        let original=native.join("record20200215-122011.mp4");
+        fs::rename(&temp,&original).unwrap();
+        db.execute("UPDATE videos SET path=?1,key=?2,account=?3 WHERE id=2",
+            params![original.to_string_lossy(),file_key(&original),account]).unwrap();
+        // Native association is read-time only; do not require a persisted mid,
+        // a current log, or an official link to protect the actual recording.
+        let p=plan(&db).unwrap();
+        assert_eq!(p.files,1);
+        assert_eq!(p.groups[0].keep.path,original);
+        assert_eq!(p.groups[0].remove[0].path,duplicate);
+        assert!(!p.groups[0].keep.reason.is_empty());
+        assert_eq!(execute(&db,p,|path|{assert_eq!(path,duplicate.as_path());anyhow::bail!("simulation only")})[0].status,"skipped");
+        assert!(duplicate.exists()&&original.exists());
     }
     #[test]
     fn changes_after_approval_are_skipped_even_with_same_fingerprint_stamp(){

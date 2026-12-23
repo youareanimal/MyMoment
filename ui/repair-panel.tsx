@@ -2,8 +2,8 @@ import { useEffect, useState } from "react";
 import { Button } from "./components";
 import { call, size } from "./model";
 
-export type RepairItem = { id:number; name:string; status:"success"|"failed"|"skipped"; detail:string; replaced?:boolean; imported?:boolean };
-export type RepairReport = { message:string; items:RepairItem[] };
+import { canUseRepairResult, type RepairItem, type RepairReport } from "./repair-result-model";
+export type { RepairItem, RepairReport } from "./repair-result-model";
 export type RepairProgress = {
   stage:string; received:number; total:number; current:number; count:number;
   name:string; completed:RepairItem[];
@@ -24,16 +24,16 @@ export function RepairResults({ report, selected, toggle, preview, busy=false }:
   report:RepairReport; selected?:Set<number>; toggle?:(id:number)=>void;
   preview?:(id:number)=>void; busy?:boolean;
 }) {
-  const labels={success:"已导出",failed:"失败",skipped:"跳过"} as const;
+  const labels={success:"已导出",exported:"已导出，未登记",failed:"失败",skipped:"跳过"} as const;
   return <div className="repairResults" style={{maxHeight:"50vh",overflowY:"auto"}}>
     <p>{report.message}</p>
     {report.items.map(item=><div key={item.id} className="settingRow" style={{alignItems:"start"}}>
-      {toggle&&item.status==="success"&&!item.replaced&&<input type="checkbox" aria-label={"选择 "+item.name}
+      {toggle&&canUseRepairResult(item)&&<input type="checkbox" aria-label={"选择 "+item.name}
         checked={selected?.has(item.id)??false} disabled={busy} onChange={()=>toggle(item.id)}/>}
       <strong>{item.replaced?"已替换":item.imported?"已收录":labels[item.status]}</strong><div className="flex-1" style={{overflowWrap:"anywhere"}}>
         <b>{item.name}</b><p>{item.detail}</p>
       </div>
-      {preview&&item.status==="success"&&<Button disabled={busy} onClick={()=>preview(item.id)}>预览结果</Button>}
+      {preview&&canUseRepairResult(item)&&<Button disabled={busy} onClick={()=>preview(item.id)}>预览结果</Button>}
     </div>)}
   </div>;
 }

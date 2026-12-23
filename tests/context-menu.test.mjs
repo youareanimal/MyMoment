@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { canRepairRecording, canPlayRecording, menuFocusIndex, menuPosition, recordingActions } from "../ui/context-menu-model.ts";
+import { repairableRecordingIds, canRepairRecording, canPlayRecording, menuFocusIndex, menuPosition, recordingActions } from "../ui/context-menu-model.ts";
+
+import { canUseRepairResult, repairResultSelection } from "../ui/repair-result-model.ts";
 
 const recording = { online: true, hidden: false, issue: "", star: false };
 
@@ -104,4 +106,24 @@ test("batch deletion is available for online abnormal recordings; offline only r
   assert.match(main,/run\("trash", selection\)/);
   assert.match(main,/page === "offline" \? \([\s\S]*?移除离线记录/);
   assert.match(main,/自动删除重复录像/);
+});
+
+test("batch repair sends only eligible unique IDs, including more than 500 valid recordings",()=>{
+  const unavailable=Array.from({length:500},(_,id)=>({...recording,id,issue:"invalid"}));
+  const damaged={...recording,id:500,issue:"缺少 moov"};
+  assert.deepEqual(repairableRecordingIds([...unavailable,damaged,damaged,
+    {...damaged,id:501,online:false},{...damaged,id:502,hidden:true}]),[500]);
+  const many=Array.from({length:1001},(_,id)=>({...damaged,id}));
+  assert.deepEqual(repairableRecordingIds(many),many.map(x=>x.id));
+});
+test("only a registered, currently displayed repair result has a selectable identity",()=>{
+  const base={id:1,name:"damaged.mp4",detail:"a.mp4",status:"success",resultToken:"a".repeat(64)};
+  const unregistered={...base,id:2,status:"exported",detail:"b.mp4",resultToken:undefined};
+  const missingToken={...base,id:3,resultToken:undefined};
+  const replaced={...base,id:4,replaced:true};
+  const failed={...base,id:5,status:"failed"};
+  assert.equal(canUseRepairResult(unregistered),false);
+  assert.equal(canUseRepairResult(missingToken),false);
+  assert.equal(canUseRepairResult(replaced),false);
+  assert.deepEqual(repairResultSelection([base,unregistered,missingToken,replaced,failed],new Set([1,2,3,4,5])),[{id:1,token:base.resultToken}]);
 });

@@ -57,9 +57,9 @@ fn restore_if_needed(source:&Path,rollback:&Path,failed:&Path,original:&[u8;32],
     Ok(())
 }
 
-pub fn replace_original(db:&Connection,id:i64,backup_dir:&Path,decode:&dyn Fn(&Path)->Result<()>)->Result<PathBuf>{
+pub fn replace_original(db:&Connection,id:i64,token:&str,backup_dir:&Path,decode:&dyn Fn(&Path)->Result<()>)->Result<PathBuf>{
     let original=source(db,id)?;
-    let recovered=already_repaired(db,id).context("当前原始录像的已验证修复副本不存在")?;
+    let recovered=result_path(db,id,token)?;
     ensure!(original.parent().is_some_and(crate::output_directory),"原录像位于客户端或受保护目录，不能原位替换，请保留另存副本");
     ensure!(crate::output_directory(backup_dir),"备份目录不安全");
     ensure!(crate::identity(&original)?!=crate::identity(&recovered)?,"修复副本不得与损坏原件是同一个文件");
@@ -89,7 +89,7 @@ pub fn replace_original(db:&Connection,id:i64,backup_dir:&Path,decode:&dyn Fn(&P
     ensure!(hash(&replacement)?==new_hash,"替换临时副本校验失败");
     decode(&replacement)?;
     ensure!(source(db,id)?==original && hash(&original)?==old_hash
-        && already_repaired(db,id).as_ref()==Some(&recovered),"录像在替换前发生变化，已取消");
+        && result_path(db,id,token)?==recovered,"录像在替换前发生变化，已取消");
     // Verify the rollback copy from the filesystem BEFORE publishing index data.
     let result=(||->Result<()>{
         replace(&original,&replacement,&rollback)?;

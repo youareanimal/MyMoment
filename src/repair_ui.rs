@@ -3,7 +3,7 @@ use super::{Runtime, clip_covers};
 use anyhow::{ensure, Result};
 use moment::{moov_repair as repair, output_directory};
 use rusqlite::Connection;
-use serde::Serialize;
+use serde::{Deserialize,Serialize};
 use serde_json::{json, Value};
 use std::{path::{Path,PathBuf},sync::atomic::Ordering};
 
@@ -24,11 +24,33 @@ impl Default for Progress {
     }
 }
 #[derive(Clone, Serialize)]
+#[serde(rename_all="camelCase")]
 struct ItemResult {
     id: i64,
     name: String,
     status: &'static str,
     detail: String,
+    #[serde(skip_serializing_if="Option::is_none")]
+    result_token: Option<String>,
+}
+const BATCH_SIZE:usize=500;
+fn dispatch_batches<T>(items:&[T],cancel:impl Fn()->bool,mut visit:impl FnMut(usize,&T,bool)){
+    for (batch_no,group) in items.chunks(BATCH_SIZE).enumerate(){
+        for (offset,item) in group.iter().enumerate(){
+            visit(batch_no*BATCH_SIZE+offset,item,cancel());
+        }
+    }
+}
+#[derive(Deserialize)]
+pub(super) struct Selection {pub id:i64,pub token:String}
+pub(super) fn selections(ids:&[i64],value:&str)->Result<Vec<Selection>>{
+    let items:Vec<Selection>=serde_json::from_str(value)?;
+    ensure!(!ids.is_empty()&&items.len()==ids.len(),"请选择本次已登记的修复结果");
+    let mut seen=std::collections::HashSet::new();
+    ensure!(items.iter().zip(ids).all(|(item,id)|item.id==*id&&seen.insert(*id)
+        &&item.token.len()==64&&item.token.bytes().all(|b|b.is_ascii_hexdigit())),
+        "修复结果凭据无效，请重新确认");
+    Ok(items)
 }
 fn leaf(path: &Path)->String {
     path.file_name().unwrap_or_default().to_string_lossy().into_owned()
@@ -49,22 +71,22 @@ fn pick_reference(source:&Path, suggested:Option<&Path>)->Option<PathBuf> {
 }
 
 pub(super) fn run(rt:&Runtime,db:&Connection,ids:&[i64],batch:bool)->Result<Value> {
-    ensure!(!ids.is_empty() && ids.len()<=500 && (batch || ids.len()==1),"每次最多处理 500 条录像");
+    ensure!(!ids.is_empty() && (batch || ids.len()==1),"请选择待修复录像");
     let mut plan=Vec::<(i64,PathBuf,PathBuf)>::new();
     let mut results=Vec::<ItemResult>::new();
     let mut seen=std::collections::HashSet::new();
-    for &id in ids {
+    for &id in ids.chunks(BATCH_SIZE).flatten() {
         if !seen.insert(id) { continue; }
         let name=db.query_row::<String,_,_>("SELECT path FROM videos WHERE id=?1",[id],|r|r.get(0))
             .map(|p|leaf(Path::new(&p))).unwrap_or_else(|_|format!("录像 #{id}"));
         let damaged=match repair::source(db,id) {
             Ok(path)=>path,
-            Err(e) if batch=>{results.push(ItemResult{id,name,status:"skipped",detail:e.to_string()});continue;}
+            Err(e) if batch=>{results.push(ItemResult{id,name,result_token:None,status:"skipped",detail:e.to_string()});continue;}
             Err(e)=>return Err(e),
         };
         if let Some(output)=repair::already_repaired(db,id) {
             if batch {
-                results.push(ItemResult{id,name,status:"skipped",detail:format!("已修复且输出重新校验通过：{}",output.display())});
+                results.push(ItemResult{id,name,result_token:None,status:"skipped",detail:format!("已修复且输出重新校验通过：{}",output.display())});
                 continue;
             }
             if !yes("已有修复副本",&format!("已修复且输出仍有效：{}\n仍要尝试再次修复、另存为新文件吗？",output.display())) {
@@ -74,7 +96,7 @@ pub(super) fn run(rt:&Runtime,db:&Connection,ids:&[i64],batch:bool)->Result<Valu
         let reference=if batch {
             match repair::recommend_batch(db,id,&damaged)? {
                 Some(path)=>path,
-                None=>{results.push(ItemResult{id,name,status:"skipped",detail:"没有找到同账号、同录像类型、相近时间且容器标识一致的正常参考".into()}); continue; }
+                None=>{results.push(ItemResult{id,name,result_token:None,status:"skipped",detail:"没有找到同账号、同录像类型、相近时间且容器标识一致的正常参考".into()}); continue; }
             }
         } else {
             match pick_reference(&damaged,repair::recommend(db,id,&damaged)?.as_deref()) {
@@ -82,7 +104,7 @@ pub(super) fn run(rt:&Runtime,db:&Connection,ids:&[i64],batch:bool)->Result<Valu
             }
         };
         if let Err(e)=repair::validate_reference(&damaged,&reference) {
-            if batch{results.push(ItemResult{id,name,status:"skipped",detail:e.to_string()});continue;}
+            if batch{results.push(ItemResult{id,name,result_token:None,status:"skipped",detail:e.to_string()});continue;}
             return Err(e);
         }
         plan.push((id,damaged,reference));
@@ -102,7 +124,7 @@ pub(super) fn run(rt:&Runtime,db:&Connection,ids:&[i64],batch:bool)->Result<Valu
         "\n首次使用将从官方 GitHub 下载约 12.5 MiB 的 untrunc（GPL-2.0），校验已固定的 SHA-256，再在应用目录临时解压；缓存后可离线修复。录像不会上传。\n上游：https://github.com/anthwlock/untrunc"
     } else {"\n已找到校验一致的官方修复引擎，本次可离线修复、无需重复下载。录像不会上传。"};
     let references=plan.iter().take(12).map(|(_,s,r)|format!("{} ← {}",leaf(s),leaf(r))).collect::<Vec<_>>().join("\n");
-    let summary=format!("将依次尝试修复 {} 条录像，{} 条不符合条件已跳过。\n保存位置：{}\n\n参考录像（仅推荐，无法保证编解码参数一致）：\n{}{}\n\n只读取原件，使用临时副本，输出新文件且不会覆盖旧文件。修复可能失败、部分恢复或有音画偏差；即使通过结构和单帧解码，也不能保证整段完整。{}",
+    let summary=format!("将依次尝试修复 {} 条录像，每批最多 500 条，取消将停止所有剩余批次。{} 条不符合条件已跳过。\n保存位置：{}\n\n参考录像（仅推荐，无法保证编解码参数一致）：\n{}{}\n\n只读取原件，使用临时副本，输出新文件且不会覆盖旧文件。修复可能失败、部分恢复或有音画偏差；即使通过结构和单帧解码，也不能保证整段完整。{}",
         plan.len(),results.len(),destination.display(),references,if plan.len()>12 {"\n其余将按相同规则处理"}else{""},setup);
     if !yes("确认录像修复（保留原件）",&summary) { return Ok(Value::Null); }
     struct Reset<'a>(&'a Runtime);
@@ -123,49 +145,84 @@ pub(super) fn run(rt:&Runtime,db:&Connection,ids:&[i64],batch:bool)->Result<Valu
     let engine=match repair::prepare_engine(&rt.home,db,install,&|p|update(p,0,"untrunc",&results),&cancel) {
         Ok(e)=>e,
         Err(e) if batch=>{
-            for (id,damaged,_) in plan {results.push(ItemResult{id,name:leaf(&damaged),status:if cancel() {"skipped"}else{"failed"},detail:format!("引擎准备失败或已取消；{e:#}")});}
+            for (id,damaged,_) in plan {results.push(ItemResult{id,name:leaf(&damaged),result_token:None,status:if cancel() {"skipped"}else{"failed"},detail:format!("引擎准备失败或已取消；{e:#}")});}
             return Ok(json!({"message":"修复引擎准备失败，未改动原文件","items":results}));
         }
         Err(e)=>return Err(e),
     };
-    for (i,(id, damaged, reference)) in plan.iter().enumerate() {
-        let name=leaf(damaged);
-        if cancel(){results.push(ItemResult{id:*id,name,status:"skipped",detail:"用户已取消批量修复".into()});continue;}
-        let progress=|p|update(p,i+1,&name,&results);
-        let result=repair::repair(db,*id,reference,&destination,&engine,&progress,&clip_covers::verify_recovered_frame,&cancel);
-        match result {
-            Ok(path)=>{
-                let recorded=repair::record_repaired(db,*id,&path).is_ok();
-                results.push(ItemResult{id:*id,name,status:"success",detail:format!("新文件：{}（结构和单帧解码通过，尚需检查完整播放）{}",path.display(),
-                    if recorded {""}else{"；未能保存重复检测记录，下次可能重新尝试"})});
-            },
-            Err(e)=>results.push(ItemResult{id:*id,name,status:if cancel(){"skipped"}else{"failed"},detail:format!("{e:#}")}),
-        }
-    }
+    dispatch_batches(&plan,&cancel,|index,(id,damaged,reference),cancelled|{
+            let name=leaf(damaged);
+            if cancelled{results.push(ItemResult{id:*id,name,result_token:None,status:"skipped",detail:"用户已取消批量修复".into()});return;}
+            let progress=|p|update(p,index+1,&name,&results);
+            let result=repair::repair(db,*id,reference,&destination,&engine,&progress,&clip_covers::verify_recovered_frame,&cancel);
+            match result {
+                Ok(path)=>{
+                    let (status,result_token,notice)=match repair::record_repaired(db,*id,&path) {
+                        Ok(token)=>("success",Some(token),String::new()),
+                        Err(error)=>("exported",None,format!("；未能登记本次修复结果，不能在软件内预览、收录或替换。请按以上路径查看新文件。{error:#}")),
+                    };
+                    results.push(ItemResult{id:*id,name,status,result_token,detail:format!("新文件：{}（结构和单帧解码通过，尚需检查完整播放）{}",path.display(),notice)});
+                },
+                Err(e)=>results.push(ItemResult{id:*id,name,result_token:None,status:if cancel(){"skipped"}else{"failed"},detail:format!("{e:#}")}),
+            }
+    });
     let good=results.iter().filter(|item|item.status=="success").count();
+    let unregistered=results.iter().filter(|item|item.status=="exported").count();
     let failed=results.iter().filter(|item|item.status=="failed").count();
     let skipped=results.iter().filter(|item|item.status=="skipped").count();
-    Ok(json!({"message":format!("修复结束：成功导出 {good}，失败 {failed}，跳过 {skipped}；原文件保留"),"items":results}))
+    Ok(json!({"message":format!("修复结束：成功登记 {good}，仅导出未登记 {unregistered}，失败 {failed}，跳过 {skipped}；原文件保留"),"items":results}))
 }
 
 
-pub(super) fn replace_selected(db:&Connection,ids:&[i64])->Result<Value> {
-    ensure!(!ids.is_empty()&&ids.len()<=500,"请选择已验证成功的修复录像");
+pub(super) fn replace_selected(db:&Connection,selected:&[Selection])->Result<Value> {
+    ensure!(!selected.is_empty(),"请选择已验证成功的修复录像");
     let Some(backup_dir)=rfd::FileDialog::new().set_title("选择独立的坏原件备份目录").pick_folder() else{return Ok(Value::Null)};
     ensure!(output_directory(&backup_dir),"备份目录不安全");
-    let summary=format!("即将尝试替换选中的 {} 条原始录像。仅替换当前仍能验证为相同缺 moov 文件、且已有可重新验证的成功修复副本。每个坏原件先按非覆盖方式备份并校验 SHA-256：\n{}\n替换失败会尽力恢复；不会覆盖不明文件。原游戏客户端可能因录像大小改变无法继续认领，MyMoment 只保留明确的修复来源，不伪造官方索引。\n请确认继续。",ids.len(),backup_dir.display());
+    let summary=format!("即将尝试替换选中的 {} 条原始录像。仅替换当前仍能验证为相同缺 moov 文件、且已有可重新验证的成功修复副本。每个坏原件先按非覆盖方式备份并校验 SHA-256：\n{}\n替换失败会尽力恢复；不会覆盖不明文件。原游戏客户端可能因录像大小改变无法继续认领，MyMoment 只保留明确的修复来源，不伪造官方索引。\n请确认继续。",selected.len(),backup_dir.display());
     if !yes("确认替换原始录像（有风险，请先预览）",&summary){return Ok(Value::Null);}
     let mut items=vec![];
     let mut seen=std::collections::HashSet::new();
-    for &id in ids {
+    for item in selected.chunks(BATCH_SIZE).flatten() {
+        let id=item.id;
         if !seen.insert(id){continue;}
         let name=db.query_row::<String,_,_>("SELECT path FROM videos WHERE id=?1",[id],|r|r.get(0))
             .map(|p|leaf(Path::new(&p))).unwrap_or_else(|_|format!("录像 #{id}"));
-        match repair::replace_original(db,id,&backup_dir,&clip_covers::verify_recovered_frame){
+        match repair::replace_original(db,id,&item.token,&backup_dir,&clip_covers::verify_recovered_frame){
             Ok(backup)=>items.push(json!({"id":id,"name":name,"status":"success","detail":format!("原路径已验证替换；坏原件独立备份：{}",backup.display()),"replaced":true})),
             Err(e)=>items.push(json!({"id":id,"name":name,"status":"failed","detail":format!("{e:#}")})),
         }
     }
     let n=items.iter().filter(|item|item["replaced"]==true).count();
     Ok(json!({"message":format!("替换结束：{n}/{} 条通过验证，其他未确认替换，详见结果",items.len()),"items":items}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn payload_requires_exact_result_identity_and_supports_large_verified_batches(){
+        let token="a".repeat(64);
+        assert!(selections(&[1],"").is_err());
+        assert!(selections(&[1],r#"[{"id":1,"token":""}]"#).is_err());
+        let ids:Vec<i64>=(1..=1001).collect();
+        let value=json!(ids.iter().map(|id|json!({"id":id,"token":token})).collect::<Vec<_>>()).to_string();
+        assert_eq!(selections(&ids,&value).unwrap().len(),1001);
+        let mut wrong=ids.clone();wrong[0]=9999;
+        assert!(selections(&wrong,&value).is_err());
+        assert!(selections(&[1,1],&json!([{"id":1,"token":token},{"id":1,"token":token}]).to_string()).is_err());
+    }
+    #[test]
+    fn cancellation_stops_every_remaining_chunk_in_serial_dispatch(){
+        let ids:Vec<usize>=(0..1001).collect();
+        let cancelled=std::cell::Cell::new(false);
+        let mut completed=vec![];
+        let mut skipped=vec![];
+        dispatch_batches(&ids,||cancelled.get(),|index,id,skip|{
+            assert_eq!(index,*id);
+            if skip {skipped.push(*id);}
+            else {completed.push(*id);if index==499{cancelled.set(true);}}
+        });
+        assert_eq!(completed,(0..500).collect::<Vec<_>>());
+        assert_eq!(skipped,(500..1001).collect::<Vec<_>>());
+    }
 }

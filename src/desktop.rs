@@ -187,13 +187,6 @@ fn invoke(rt: &Runtime, p: Payload) -> Result<Value> {
         "scan_status" => return Ok(json!(rt.scan_phase.load(Ordering::Acquire))),
         "dirty" => return Ok(json!(rt.dirty.swap(false, Ordering::AcqRel))),
         "events" => return markers(&rt.reader()?, id),
-        #[cfg(windows)]
-        "repairPreview" | "repairOutputDir" => {
-            ensure!(p.ids.len()==1,"请选择一个修复结果");
-            let path=moov_repair::result_path(&rt.reader()?,id)?;
-            if op=="repairPreview" { explorer::play(&path)?; } else { explorer::reveal(&path)?; }
-            return Ok(Value::Null);
-        },
         "show" => {
             #[cfg(windows)]
             {
@@ -211,6 +204,14 @@ fn invoke(rt: &Runtime, p: Payload) -> Result<Value> {
     match op {
         "scan" => return rt.rescan(&mut db),
         #[cfg(windows)]
+        "repairPreview" | "repairOutputDir" => {
+            ensure!(p.ids.len()==1,"请选择一个修复结果");
+            let selected=repair_ui::selections(&p.ids,&p.value)?;
+            let path=moov_repair::result_path(&db,id,&selected[0].token)?;
+            if op=="repairPreview" { explorer::play(&path)?; } else { explorer::reveal(&path)?; }
+            return Ok(Value::Null);
+        },
+        #[cfg(windows)]
         "repairMoov" | "repairMoovBatch" => {
             let mut result=repair_ui::run(rt,&db,&p.ids,op=="repairMoovBatch")?;
             if result["items"].as_array().is_some_and(|items|items.iter().any(|i|i["status"]=="success")){
@@ -220,7 +221,8 @@ fn invoke(rt: &Runtime, p: Payload) -> Result<Value> {
         },
         #[cfg(windows)]
         "repairReplace" => {
-            let mut result=repair_ui::replace_selected(&db,&p.ids)?;
+            let selected=repair_ui::selections(&p.ids,&p.value)?;
+            let mut result=repair_ui::replace_selected(&db,&selected)?;
             if result["items"].as_array().is_some_and(|items|items.iter().any(|i|i["replaced"]==true)){
                 if let Ok(report)=rt.rescan(&mut db){result["report"]=report;}else{result["scanWarning"]=json!("替换完成，请手动同步录像库");}
             }
@@ -228,13 +230,14 @@ fn invoke(rt: &Runtime, p: Payload) -> Result<Value> {
         },
         #[cfg(windows)]
         "repairImport" => {
-            ensure!(!p.ids.is_empty()&&p.ids.len()<=500,"请选择要加入的修复副本");
+            let selected=repair_ui::selections(&p.ids,&p.value)?;
             if rfd::MessageDialog::new().set_title("加入修复副本")
                 .set_description("仅收录所选已验证修复录像，不会新增整个目录的扫描，也不替换或删除原件。")
                 .set_buttons(rfd::MessageButtons::YesNo).show()!=rfd::MessageDialogResult::Yes{return Ok(Value::Null);}
             let mut items=vec![];
-            for &id in &p.ids {
-                match moov_repair::import_recovered(&db,id){
+            for item in &selected {
+                let id=item.id;
+                match moov_repair::import_recovered(&db,id,&item.token){
                     Ok(path)=>items.push(json!({"id":id,"name":path.file_name().unwrap_or_default().to_string_lossy(),"status":"success","detail":"已登记精确修复副本，保留原件","imported":true})),
                     Err(e)=>items.push(json!({"id":id,"name":format!("录像 #{id}"),"status":"failed","detail":format!("{e:#}")})),
                 }

@@ -77,43 +77,65 @@ pub fn source(db: &Connection, id: i64) -> Result<PathBuf> {
     Ok(source)
 }
 
-// An unchanged, previously decoded output is revalidated before batch skips.
-pub fn already_repaired(db: &Connection, id:i64) -> Option<PathBuf> {
-    let (path,size,stamp,identity):(String,i64,i64,String)=db.query_row(
-        "SELECT h.output,h.output_size,h.output_stamp,h.output_identity
+// Bind each UI result to the exact committed source/output fingerprints.
+// A caller receives a token only when history and provenance have committed.
+#[derive(Serialize)]
+struct RecordedResult {
+    source_key:String, source_size:i64, source_stamp:i64, source_identity:String,
+    output:String, output_size:i64, output_stamp:i64, output_identity:String,
+}
+impl RecordedResult {
+    fn token(&self)->Result<String> {
+        Ok(hex::encode(Sha256::digest(serde_json::to_vec(self)?)))
+    }
+    fn validated_path(&self)->Result<PathBuf> {
+        let output=PathBuf::from(&self.output);
+        mp4(&output)?;
+        let metadata=output.metadata()?;
+        ensure!(metadata.len() as i64==self.output_size
+            && crate::stamp(&metadata)==self.output_stamp
+            && crate::identity(&output)?==self.output_identity,
+            "修复副本已发生变化");
+        crate::media::probe(&output)?;
+        Ok(output)
+    }
+}
+fn recorded(db:&Connection,id:i64)->Result<RecordedResult> {
+    Ok(db.query_row(
+        "SELECT h.source_key,h.size,h.stamp,h.identity,h.output,h.output_size,h.output_stamp,h.output_identity
         FROM moov_repair_history h JOIN videos v ON h.source_key=v.key AND h.size=v.size AND h.stamp=v.stamp AND h.identity=v.identity
-        WHERE v.id=?1",[id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))
-    ).ok()?;
-    let output=PathBuf::from(path);
-    mp4(&output).ok()?;
-    let metadata=output.metadata().ok()?;
-    if metadata.len() as i64 != size || crate::stamp(&metadata)!=stamp
-        || crate::identity(&output).ok()?!=identity || crate::media::probe(&output).is_err() {return None;}
-    Some(output)
+        WHERE v.id=?1",[id],|r|Ok(RecordedResult{source_key:r.get(0)?,source_size:r.get(1)?,
+            source_stamp:r.get(2)?,source_identity:r.get(3)?,output:r.get(4)?,output_size:r.get(5)?,
+            output_stamp:r.get(6)?,output_identity:r.get(7)?})
+    )?)
 }
-pub fn result_path(db:&Connection,id:i64)->Result<PathBuf>{
-    if let Some(path)=already_repaired(db,id){return Ok(path);}
-    let present:i64=db.query_row(
-        "SELECT count(*) FROM moov_repair_artifacts a JOIN videos v ON a.key=v.key AND a.size=v.size AND a.stamp=v.stamp AND a.identity=v.identity WHERE v.id=?1",
-        [id],|r|r.get(0))?;
-    ensure!(present>0,"已验证的修复结果不存在");
-    let path=crate::verified(db,id)?;
-    mp4(&path)?;
-    crate::media::probe(&path)?;
-    Ok(path)
+// Previous repair detection only. Never use the latest row by id for an action
+// originating from a specific result screen.
+pub fn already_repaired(db:&Connection,id:i64)->Option<PathBuf>{
+    recorded(db,id).ok()?.validated_path().ok()
 }
-pub fn record_repaired(db: &Connection, id:i64, output:&Path)->Result<()> {
+pub fn result_path(db:&Connection,id:i64,token:&str)->Result<PathBuf>{
+    source(db,id)?;
+    let record=recorded(db,id).context("所选修复结果没有有效登记")?;
+    ensure!(!token.is_empty() && record.token()?==token,"所选修复结果已变化，请重新确认本次结果");
+    record.validated_path()
+}
+pub fn record_repaired(db:&Connection,id:i64,output:&Path)->Result<String>{
     source(db,id)?;
     mp4(output)?;
     crate::media::probe(output)?;
     let metadata=output.metadata()?;
     let tx=db.unchecked_transaction()?;
-    tx.execute("INSERT OR REPLACE INTO moov_repair_history(source_key,size,stamp,identity,output,output_size,output_stamp,output_identity)
+    let changed=tx.execute("INSERT OR REPLACE INTO moov_repair_history(source_key,size,stamp,identity,output,output_size,output_stamp,output_identity)
         SELECT key,size,stamp,identity,?2,?3,?4,?5 FROM videos WHERE id=?1",
         rusqlite::params![id,output.to_string_lossy(),metadata.len() as i64,crate::stamp(&metadata),crate::identity(output)?])?;
+    ensure!(changed==1,"原始录像已变化");
     provenance::record_export(&tx,id,output)?;
+    let record=recorded(&tx,id)?;
+    ensure!(record.validated_path()?==output,"本次修复结果登记不一致");
+    let token=record.token()?;
     tx.commit()?;
-    Ok(())
+    Ok(token)
 }
 
 fn compatible(source: &Path, reference: &Path) -> Result<crate::media::Info> {
@@ -576,6 +598,51 @@ mod tests {
         assert_eq!(db.query_row::<String,_,_>("SELECT issue FROM videos WHERE id=1",[],|r|r.get(0)).unwrap(),"缺少 moov");
     }
     #[test]
+    fn result_token_cannot_reuse_an_earlier_export_after_registration_failure_or_new_export() {
+        let root=tempfile::tempdir().unwrap();
+        let damaged=root.path().join("damage.mp4");
+        let a=root.path().join("a.mp4");
+        let b=root.path().join("b.mp4");
+        fs::write(&damaged,fixture(true)).unwrap();
+        fs::write(&a,fixture(false)).unwrap();
+        fs::write(&b,fixture(false)).unwrap();
+        let db=Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        insert(&db,1,&damaged,"缺少 moov");
+        let token_a=record_repaired(&db,1,&a).unwrap();
+        assert_eq!(result_path(&db,1,&token_a).unwrap(),a);
+        // Fail the second export's transaction after writing the history row.
+        db.execute_batch("CREATE TRIGGER fail_artifact BEFORE INSERT ON moov_repair_artifacts
+            BEGIN SELECT RAISE(ABORT,'synthetic registration failure'); END;").unwrap();
+        assert!(record_repaired(&db,1,&b).is_err());
+        assert_eq!(already_repaired(&db,1),Some(a.clone()));
+        assert!(result_path(&db,1,"").is_err());
+        assert!(import_recovered(&db,1,"").is_err());
+        assert!(b.exists());
+        #[cfg(windows)] {
+            let backup=root.path().join("backup");
+            fs::create_dir(&backup).unwrap();
+            assert!(replace_original(&db,1,"",&backup,&|_|Ok(())).is_err());
+            assert_eq!(backup.read_dir().unwrap().count(),0);
+        }
+        db.execute_batch("DROP TRIGGER fail_artifact;").unwrap();
+        let token_b=record_repaired(&db,1,&b).unwrap();
+        assert_ne!(token_a,token_b);
+        assert!(result_path(&db,1,&token_a).is_err());
+        assert!(import_recovered(&db,1,&token_a).is_err());
+        #[cfg(windows)] {
+            let backup=root.path().join("backup");
+            assert!(replace_original(&db,1,&token_a,&backup,&|_|Ok(())).is_err());
+            assert_eq!(backup.read_dir().unwrap().count(),0);
+        }
+        assert_eq!(result_path(&db,1,&token_b).unwrap(),b);
+        assert_eq!(import_recovered(&db,1,&token_b).unwrap(),b);
+        assert_eq!(fs::read(&damaged).unwrap(),fixture(true));
+        fs::write(&b,b"changed").unwrap();
+        assert!(result_path(&db,1,&token_b).is_err());
+        assert!(import_recovered(&db,1,&token_b).is_err());
+    }
+    #[test]
     fn invalid_output_or_decode_failure_never_exports() {
         let root=tempfile::tempdir().unwrap();let dest=root.path().join("exports");fs::create_dir(&dest).unwrap();
         let damaged=root.path().join("damage.mp4");let reference=root.path().join("ref.mp4");
@@ -607,10 +674,10 @@ mod tests {
             rusqlite::params![key,damaged.metadata().unwrap().len() as i64]).unwrap();
         db.execute("INSERT INTO matches(account,mid,meta) VALUES('lol:test','123456789012',?1)",
             [r#"{"hero":"Ahri","mode":"排位","size":123,"issue":"fake"}"#]).unwrap();
-        record_repaired(&db,1,&repaired).unwrap();
+        let token=record_repaired(&db,1,&repaired).unwrap();
         let mut items=std::collections::BTreeMap::new();collect_imports(&db,&mut items).unwrap();
         assert!(items.is_empty(),"export outside a scanned directory must not silently expand scanning");
-        assert_eq!(import_recovered(&db,1).unwrap(),repaired);
+        assert_eq!(import_recovered(&db,1,&token).unwrap(),repaired);
         collect_imports(&db,&mut items).unwrap();
         assert_eq!(items.len(),1);assert!(items.contains_key(&crate::file_key(&repaired)));
         let (official,meta):(bool,String)=db.query_row("SELECT official,meta FROM moov_repair_artifacts WHERE key=?1",[crate::file_key(&repaired)],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
@@ -634,15 +701,15 @@ mod tests {
         db.execute("UPDATE videos SET favorite=1,collection='收藏' WHERE id=1",[]).unwrap();
         db.execute("INSERT INTO tags VALUES('标签')",[]).unwrap();
         db.execute("INSERT INTO video_tags VALUES(1,'标签')",[]).unwrap();
-        record_repaired(&db,1,&repaired).unwrap();
-        let backup=replace_original(&db,1,&backup_dir,&|p|crate::media::probe(p).map(|_|())).unwrap();
+        let token=record_repaired(&db,1,&repaired).unwrap();
+        let backup=replace_original(&db,1,&token,&backup_dir,&|p|crate::media::probe(p).map(|_|())).unwrap();
         assert_eq!(fs::read(&backup).unwrap(),fixture(true));
         assert_eq!(fs::read(&damaged).unwrap(),fixture(false));
         assert_eq!(fs::read(&repaired).unwrap(),fixture(false));
         let (id,star,collection,issue):(i64,bool,String,String)=db.query_row("SELECT id,favorite,collection,issue FROM videos WHERE id=1",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).unwrap();
         assert_eq!((id,star,collection.as_str(),issue.as_str()),(1,true,"收藏",""));
         assert_eq!(db.query_row::<String,_,_>("SELECT tag FROM video_tags WHERE video=1",[],|r|r.get(0)).unwrap(),"标签");
-        assert_eq!(result_path(&db,1).unwrap(),damaged);
+        assert!(result_path(&db,1,&token).is_err(),"replaced original is available from the library, not a stale result token");
     }
 
     #[cfg(windows)]
@@ -652,8 +719,8 @@ mod tests {
         let damaged=root.path().join("damage.mp4");let repaired=root.path().join("repaired.mp4");
         fs::write(&damaged,fixture(true)).unwrap();fs::write(&repaired,fixture(false)).unwrap();
         let db=Connection::open_in_memory().unwrap();db.execute_batch(include_str!("schema.sql")).unwrap();
-        insert(&db,1,&damaged,"缺少 moov");record_repaired(&db,1,&repaired).unwrap();
-        assert!(replace_original(&db,1,&backup_dir,&|p|if p==damaged {bail!("synthetic post-replace decode failure")}else{Ok(())}).is_err());
+        insert(&db,1,&damaged,"缺少 moov");let token=record_repaired(&db,1,&repaired).unwrap();
+        assert!(replace_original(&db,1,&token,&backup_dir,&|p|if p==damaged {bail!("synthetic post-replace decode failure")}else{Ok(())}).is_err());
         assert_eq!(fs::read(&damaged).unwrap(),fixture(true));
         assert_eq!(fs::read(&repaired).unwrap(),fixture(false));
         let backup=backup_dir.read_dir().unwrap().next().unwrap().unwrap().path();

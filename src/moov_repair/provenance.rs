@@ -52,9 +52,8 @@ pub(super) fn record_export(db:&Connection,id:i64,path:&Path)->Result<()> {
     let import=imported_in_existing_root(db,&origin.game,path)?;
     register_artifact(db,&origin,&crate::file_key(path),path,import)
 }
-pub fn import_recovered(db:&Connection,id:i64)->Result<PathBuf>{
-    source(db,id)?;
-    let output=already_repaired(db,id).context("未找到当前原始录像对应的有效修复副本")?;
+pub fn import_recovered(db:&Connection,id:i64,token:&str)->Result<PathBuf>{
+    let output=result_path(db,id,token)?;
     let origin=origin(db,id)?;
     register_artifact(db,&origin,&crate::file_key(&output),&output,true)?;
     Ok(output)

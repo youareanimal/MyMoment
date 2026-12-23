@@ -5,7 +5,7 @@ import {SyncControl} from "./sync-status";
 import {finishSync,failureLabel,type SyncAttempt} from "./sync-status-model";
 import { createRoot } from "react-dom/client";
 import { AppContextMenu, type ContextAction } from "./context-menu";
-import { canRepairRecording, canPlayRecording, recordingActions, type RecordingAction } from "./context-menu-model";
+import { repairableRecordingIds, canRepairRecording, canPlayRecording, recordingActions, type RecordingAction } from "./context-menu-model";
 import { RecordingUsage } from "./recording-usage";
 import { SidebarRail, SidebarCollapseToggle, sidebarNavLogoMode, setSidebarNavLogoMode } from "./sidebar-rail";
 import { FloatingPlayerWindow } from "./floating-player";
@@ -96,6 +96,7 @@ import { ArtworkInspection, useArtReload } from "./artwork-inspection";
 import { artworkCandidates } from "./artwork-status";
 import { RecordingSettings } from "./recording-settings";
 import { UpdatePanel, useUpdates } from "./update-panel";
+import { canUseRepairResult, repairResultSelection } from "./repair-result-model";
 import { RepairEnginePanel, RepairProgressPanel, RepairResults, repairProgressLabel, type RepairReport, type RepairProgress } from "./repair-panel";
 import "./style.css";
 import "./crimson.css";
@@ -2310,7 +2311,7 @@ function App() {
                       <div className="hint">
                         <p>这些文件可能尚未录制完成或缺少媒体索引。缺少 moov 的 MP4 可尝试修复；原文件不会被覆盖或删除。</p>
                         {!webPreview && <Button variant="solid" disabled={!!busy || !scope.some(canRepairRecording)}
-                          onClick={()=>void run("repairMoovBatch",scope.map(v=>v.id))}>批量修复</Button>}
+                          onClick={()=>void run("repairMoovBatch",repairableRecordingIds(scope))}>批量修复</Button>}
                         {repairProgress&&<RepairProgressPanel progress={repairProgress} cancel={()=>void call("repairCancel").catch(e=>setToast(String(e)))}/>}
                       </div>
                     )}
@@ -2497,14 +2498,24 @@ function App() {
       {repairReport && <Modal name="录像修复结果" close={()=>{if(!busy)setRepairReport(undefined)}} wide>
         <RepairResults report={repairReport} selected={repairSelection} busy={!!busy}
           toggle={id=>setRepairSelection(previous=>{const next=new Set(previous);if(next.has(id))next.delete(id);else next.add(id);return next;})}
-          preview={id=>void call("repairPreview",[id]).catch(e=>setToast(String(e)))}/>
+          preview={id=>{
+            const selected=repairResultSelection(repairReport.items,new Set([id]));
+            if(selected.length)void call("repairPreview",[id],JSON.stringify(selected)).catch(e=>setToast(String(e)));
+          }}/>
         <p>默认保留原件。可先预览修复副本，再选择是否加入录像库或替换原文件。</p>
         <div className="actions">
-          <Button disabled={!!busy||!repairReport.items.some(item=>item.status==="success")} onClick={()=>{
-            const first=repairReport.items.find(item=>item.status==="success");if(first)void call("repairOutputDir",[first.id]).catch(e=>setToast(String(e)));
+          <Button disabled={!!busy||!repairReport.items.some(canUseRepairResult)} onClick={()=>{
+            const first=repairReport.items.find(canUseRepairResult);
+            if(first)void call("repairOutputDir",[first.id],JSON.stringify(repairResultSelection(repairReport.items,new Set([first.id])))).catch(e=>setToast(String(e)));
           }}>打开输出目录</Button>
-          <Button disabled={!!busy||!repairSelection.size} onClick={()=>void run("repairImport",Array.from(repairSelection))}>加入录像库</Button>
-          <Button variant="danger" disabled={!!busy||!repairSelection.size} onClick={()=>void run("repairReplace",Array.from(repairSelection))}>替换选中的原文件 ({repairSelection.size})</Button>
+          <Button disabled={!!busy||!repairSelection.size} onClick={()=>{
+            const selected=repairResultSelection(repairReport.items,repairSelection);
+            if(selected.length)void run("repairImport",selected.map(item=>item.id),JSON.stringify(selected));
+          }}>加入录像库</Button>
+          <Button variant="danger" disabled={!!busy||!repairSelection.size} onClick={()=>{
+            const selected=repairResultSelection(repairReport.items,repairSelection);
+            if(selected.length)void run("repairReplace",selected.map(item=>item.id),JSON.stringify(selected));
+          }}>替换选中的原文件 ({repairSelection.size})</Button>
           <Button disabled={!!busy} onClick={()=>setRepairReport(undefined)}>完成</Button>
         </div>
       </Modal>}
@@ -2755,6 +2766,3 @@ function App() {
   );
 }
 createRoot(document.getElementById("root")!).render(<App />);
-
-
-

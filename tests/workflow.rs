@@ -367,6 +367,31 @@ fn special_mode_cannot_override_conflicting_native_account_or_match_folder() {
 }
 
 #[test]
+fn custom_games_normalize_lol_namespace_but_not_real_conflicts_or_val_accounts() {
+    let t=setup();
+    let account="11111111-2222-3333-4444-555555555555";
+    let mid="123456789012";
+    let other="123456789013";
+    let meta=json!({"mode":"自定义游戏","hero":"Ahri"}).to_string();
+    for (i,game,video_account,official_account,official_mid,expected) in [
+        (1,"lol",account,format!("lol:{account}"),mid,""),
+        (2,"lol",account,"lol:99999999-2222-3333-4444-555555555555".into(),mid,"对局资料冲突"),
+        (3,"lol",account,format!("lol:{account}"),other,"对局资料冲突"),
+        (4,"val","12345","12345".into(),mid,""),
+        (5,"val","12345","lol:12345".into(),mid,"对局资料冲突"),
+    ] {
+        let key=format!("custom-{i}");
+        t.db.execute("INSERT INTO videos(id,key,path,game,account,mid,size,issue) VALUES(?1,?2,?2,?3,?4,?5,128,'')",
+            rusqlite::params![i,key,game,video_account,mid]).unwrap();
+        t.db.execute("INSERT OR REPLACE INTO matches(account,mid,meta) VALUES(?1,?2,?3)",
+            rusqlite::params![official_account,official_mid,meta]).unwrap();
+        t.db.execute("INSERT INTO official(key,account,mid,size) VALUES(?1,?2,?3,128)",
+            rusqlite::params![key,official_account,official_mid]).unwrap();
+        t.db.execute_batch(include_str!("../src/match_file_issues.sql")).unwrap();
+        assert_eq!(t.db.query_row::<String,_,_>("SELECT issue FROM videos WHERE id=?1",[i],|r|r.get(0)).unwrap(),expected);
+    }
+}
+#[test]
 fn disallow_export_into_client_and_manage_collections() {
     let mut t = setup();
     let folder = t.env.roaming.join("ACLOS");
