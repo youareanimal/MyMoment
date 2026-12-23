@@ -1,3 +1,4 @@
+import { isValDraftMatch, isValRangeMatch, rangeDuration, valTrainingDisplay, valAgentFields, valRangeResult } from "../ui/val-training-display.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -323,4 +324,58 @@ test("VAL uses exact mode identities (including raw archival strings); map/agent
   for (const key of ["val-mode-unknown", "val-mode-../foo", "val-mode-__proto__"]) {
     assert.equal(isValModeIconKey(key), false); assert.equal(artworkUrl(key, 0, false), undefined);
   }
+});
+
+test("draft score semantics are independent of a named agent and explicit queue overrides map hints", () => {
+  const row=(mode,map,game="val")=>({mode,map,game,hero:"Jett"});
+  for (const label of ["AbilityDraftArena","异变轮战","异变轮战模式","5d267b43-4c13-c1d7-8462-a29aa7a6bb32"])
+    assert.equal(isValDraftMatch([row(label),row(undefined)]),true);
+  assert.equal(isValDraftMatch([row(undefined,"/Game/Maps/AbilityDraft/AbilityDraft")]),true);
+  for (const rows of [[],[row(undefined,"Ascent")],[row(undefined,"AbilityDraft"),row("竞技模式")],
+    [row("能力竞技","AbilityDraft")],[row("AbilityDraftArena","AbilityDraft","lol")],[row("靶场","AbilityDraft")],
+    [row("异变轮战"),row("竞技模式")],[row("AbilityDraftAgent")]]) assert.equal(isValDraftMatch(rows),false);
+});
+
+test("special-mode representatives need affirmative mode evidence and no real agent in any clip", () => {
+  const val=(mode,hero,heroEn)=>({game:"val",mode,hero,heroEn});
+  const draft=valTrainingDisplay([val("106cc7b7-444a-14e5-4ac6-5eadb9864b67"," AbilityDraftAgent "),val("",undefined)]);
+  assert.deepEqual([draft.label,draft.key],["Hybrid Robo Agents","val-robot-abilitydraft"]);
+  assert.equal(valTrainingDisplay([val("异变轮战模式","未知")]),draft);
+  const range=valTrainingDisplay([val("shootingrange"),val("靶场","N/A")]);
+  assert.deepEqual([range.label,range.key],["战技测试","val-mode-shootingrange"]);
+  for(const rows of [[],[{game:"lol",mode:"靶场"}],[val("competitive")],[val("RangeV2")],
+    [val("AbilityDraftAgent")],[val("",undefined),{...val(""),map:"靶场"}],
+    [val("shootingrange","霓虹")],[val("abilitydraftarena","AbilityDraftAgent","Jett")],
+    [val("shootingrange"),val("shootingrange","捷风"),val("shootingrange","霓虹")],
+    [val("shootingrange"),val("competitive")],[val("abilitydraftarena"),val("shootingrange")]]) {
+    assert.equal(valTrainingDisplay(rows),undefined);
+  }
+  const input=Object.freeze(val("abilitydraftarena"));
+  assert.equal(valTrainingDisplay([input]),draft);
+  assert.equal(input.hero,undefined); // Presentation must not populate recordings, searches, or KDA.
+  assert.equal(artworkUrl(draft.key,2,true),"http://moment.localhost/art/val-robot-abilitydraft?v=2&local=1");
+  assert.equal(artworkUrl(range.key,2,false),"http://moment.localhost/art/val-mode-shootingrange?v=2");
+  assert.equal(artworkUrl("val-robot-abilitydraft-red-x",2,false),undefined);
+});
+
+test("range session duration uses the recorded interval only, never clip lengths or outcome placeholders",()=>{
+ const base={game:"val",mode:"shootingrange",start:"2026-12-01 10:00:00.000",end:"2026-12-01 10:06:06.000"};
+ assert.equal(isValRangeMatch([base]),true);
+ assert.equal(isValRangeMatch([base,{game:"val"}]),true);
+ assert.equal(isValRangeMatch([base,{game:"val",mode:"competitive"}]),false);
+ assert.equal(isValRangeMatch([{game:"lol",mode:"shootingrange"}]),false);
+ assert.equal(rangeDuration(base),366000);
+ assert.equal(rangeDuration({...base,end:""}),undefined);
+ assert.equal(rangeDuration({...base,end:"2026-12-01 09:59:59.000"}),undefined);
+ assert.equal(rangeDuration({...base,start:"2026-02-30 10:00:00.000"}),undefined);
+ assert.equal(rangeDuration({start:"2026-12-01 23:59:59.000",end:"2026-12-02 00:00:01.000"}),2000);
+});
+
+test("unknown robot sentinel never overrides a real agent, and standalone range outcomes use session duration", () => {
+  assert.deepEqual(valAgentFields({hero:"AbilityDraftAgent",heroEn:"Jett"}),{hero:undefined,heroEn:"Jett"});
+  assert.deepEqual(valAgentFields({hero:"捷风",heroEn:" AbilityDraftAgent "}),{hero:"捷风",heroEn:undefined});
+  const v={game:"val",mode:"靶场",won:false,start:"2026-12-01 10:00:00.000",end:"2026-12-01 10:06:06.000"};
+  assert.deepEqual(valRangeResult(v),{ms:366000});
+  assert.deepEqual(valRangeResult({...v,end:undefined}),{ms:undefined});
+  assert.equal(valRangeResult({...v,mode:"competitive"}),undefined);
 });

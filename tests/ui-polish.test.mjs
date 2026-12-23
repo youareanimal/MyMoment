@@ -379,3 +379,32 @@ test("offscreen match groups and clip grids keep skipping outside responsive res
  assert.match(css,/#root\[data-mm-refresh-rails\] \.accountMatch\s*\{[^}]*content-visibility:\s*visible/);
  assert.match(css,/\.matchClipRegion:not\(\[hidden\]\):not\(\[data-moving\]\)\s*\{[^}]*content-visibility:\s*auto/);
 });
+
+test("VAL draft banner keeps verified wins, losses and zero KDA but never presents raw rounds or placement",()=>{
+ const blank={game:"val",account:"demo",match:"synthetic",hero:"AbilityDraftAgent",
+   mode:undefined,forScore:0,againstScore:16,kills:0,deaths:0,assists:0};
+ for(const won of [true,false,undefined]){
+   const v=Object.freeze({...blank,mode:"AbilityDraftArena",won});
+   const result=matchDetails([v,blank]);
+   assert.equal(result.won,won); assert.equal(result.kda,"0 / 0 / 0");
+   assert.equal(matchScore(v),undefined); assert.equal(result.score,undefined);
+   assert.equal(v.againstScore,16); assert.equal(result.placement,undefined);
+ }
+ const v={...blank,mode:"异变轮战",won:true};
+ assert.equal(matchDetails([v,{...v,won:false}]).won,undefined);
+ assert.equal(matchDetails([{...v,deaths:undefined}]).kda,"0 / — / 0");
+ for(const row of [{...v,mode:"competitive",map:"AbilityDraft"},{...v,game:"lol"}])
+   assert.equal(matchScore(row),"0 : 16");
+});
+
+test("shootingrange uses the verified session interval and suppresses placeholder stats",()=>{
+ const a={game:"val",mode:"shootingrange",start:"2026-10-25 00:17:35.183",end:"2026-10-25 00:23:41.017",
+  won:false,kills:0,deaths:0,assists:0,forScore:0,againstScore:0,duration:5123};
+ const d=matchDetails([a,{...a,duration:3333}]);
+ assert.equal(d.trainingMs,365834); assert.equal(d.won,undefined); assert.equal(d.kda,undefined); assert.equal(d.score,undefined);
+ assert.equal(matchDetails([{...a,end:""}]).trainingMs,undefined);
+ assert.equal(matchDetails([{...a,start:"2026-02-30 00:00:00.000"}]).trainingMs,undefined);
+ assert.equal(matchDetails([a,{...a,end:"2026-10-25 00:24:00.000"}]).trainingMs,undefined);
+ assert.equal(matchDetails([{...a,mode:"competitive"}]).trainingMs,undefined);
+ assert.equal(testFilter(a,{...prefs,win:"false"},""),false);
+});

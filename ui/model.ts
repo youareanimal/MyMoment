@@ -1,3 +1,4 @@
+import { isValDraftMatch, isValRangeMatch, rangeDuration, valAgentFields } from "./val-training-display";
 import { nationalChampionName, championSearchTerms } from "./champion-names";
 import { invoke } from "@tauri-apps/api/core";
 export type Game = "lol" | "val";
@@ -26,6 +27,8 @@ export type Video = {
   displayName?: string;
   verifiedRiotId?: string;
   time?: number;
+  start?: string;
+  end?: string;
   hero?: string;
   historical?: boolean;
   valorantSources?: Record<string, "log" | "index" | "history" | "archivedLog">;
@@ -159,6 +162,10 @@ export function valorantSourceText(v: Video) {
 }
 export function heroLabel(v: Pick<Video,"game"|"hero"|"heroEn">) {
   const raw = knownText(v.hero), code = knownText(v.heroEn);
+  if (v.game === "val") {
+    const agent = valAgentFields(v);
+    return agent.hero ?? agent.heroEn;
+  }
   return v.game === "lol" ? nationalChampionName(raw, code) : raw ?? code;
 }
 export const title = (v: Video) => {
@@ -209,7 +216,7 @@ export function testFilter(v: Video, f: Filters, search: string) {
   if (
     facetKeys.some((key) => f[key] && facetValue(v, key) !==
       (key === "hero" && v.game === "lol" ? nationalChampionName(f[key]) : f[key])) ||
-    (f.win && String(v.won) !== f.win)
+    (f.win && (isValRangeMatch([v]) || String(v.won) !== f.win))
   )
     return false;
   if (
@@ -324,7 +331,7 @@ function matchStat(value: unknown) {
 
 /** Match total (our team first), never the player's own kills or a partial pair. */
 export function matchScore(v: Video) {
-  if (v.game !== "lol" && v.game !== "val") return;
+  if ((v.game !== "lol" && v.game !== "val") || isValDraftMatch([v]) || isValRangeMatch([v])) return;
   const ours = matchStat(v.forScore);
   const theirs = matchStat(v.againstScore);
   if (ours !== undefined && theirs !== undefined) return ours + " : " + theirs;
@@ -347,16 +354,19 @@ export function matchDetails(items: readonly Video[]) {
   const kda = (["kills", "deaths", "assists"] as const).map((key) =>
     common((v) => matchStat(v[key])),
   );
+  const range = isValRangeMatch(items);
   return {
+    trainingMs: range ? common(rangeDuration) : undefined,
     time: common((v) => matchTime(v.time)),
     map: common((v) => knownText(v.map)),
     mode: common((v) => knownText(v.mode)),
-    hero: common((v) => knownText(v.hero) ?? knownText(v.heroEn)),
-    heroEn: common((v) => knownText(v.heroEn)),
+    hero: common((v) => v.game === "val" ? valAgentFields(v).hero ?? valAgentFields(v).heroEn : knownText(v.hero) ?? knownText(v.heroEn)),
+    heroEn: common((v) => v.game === "val" ? valAgentFields(v).heroEn : knownText(v.heroEn)),
     heroLabel: common(heroLabel),
-    won: common((v) => (typeof v.won === "boolean" ? v.won : undefined)),
-    score: common(matchScore),
-    kda: kda.some((n) => n !== undefined)
+    won: range ? undefined : common((v) => (typeof v.won === "boolean" ? v.won : undefined)),
+    // A sibling with no mode must not reintroduce this match's raw round counters.
+    score: range || isValDraftMatch(items) ? undefined : common(matchScore),
+    kda: !range && kda.some((n) => n !== undefined)
       ? kda.map((n) => (n === undefined ? "—" : String(n))).join(" / ")
       : undefined,
   };
