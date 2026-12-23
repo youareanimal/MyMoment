@@ -14,6 +14,9 @@ use {
     url::Url,
 };
 
+#[cfg(any(windows, test))]
+mod system_proxy;
+
 const LATEST: &str = "https://api.github.com/repos/youareanimal/MyMoment/releases/latest";
 const RELEASES: &str = "https://api.github.com/repos/youareanimal/MyMoment/releases?per_page=100";
 pub const RELEASES_PAGE: &str = "https://github.com/youareanimal/MyMoment/releases";
@@ -184,15 +187,32 @@ fn select(releases: impl IntoIterator<Item = Release>) -> Result<UpdateInfo> {
         .context("GitHub Releases 中没有可识别的 Windows x64 便携包")
 }
 
-fn agent(timeout: Duration) -> ureq::Agent {
+fn agent_builder(timeout: Duration) -> ureq::AgentBuilder {
     ureq::AgentBuilder::new()
         .redirects(0)
-        .try_proxy_from_env(true)
         .timeout_connect(Duration::from_secs(8))
         .timeout_read(Duration::from_secs(45))
         .timeout(timeout)
         .user_agent(concat!("MyMoment/", env!("CARGO_PKG_VERSION")))
-        .build()
+}
+
+#[cfg(any(windows, test))]
+fn agent_for_route(timeout: Duration, route: system_proxy::Route) -> Result<ureq::Agent> {
+    let builder = agent_builder(timeout);
+    Ok(match route {
+        system_proxy::Route::Environment => builder.try_proxy_from_env(true),
+        system_proxy::Route::Direct => builder.try_proxy_from_env(false),
+        system_proxy::Route::Proxy(address) => builder.proxy(
+            ureq::Proxy::new(address).map_err(|_| anyhow::anyhow!("Windows 系统代理地址无效"))?,
+        ),
+    }.build())
+}
+
+fn agent(timeout: Duration, _url: &str) -> Result<ureq::Agent> {
+    #[cfg(windows)]
+    { agent_for_route(timeout, system_proxy::current_route(_url)?) }
+    #[cfg(not(windows))]
+    { Ok(agent_builder(timeout).try_proxy_from_env(true).build()) }
 }
 
 fn api<T: serde::de::DeserializeOwned>(client: &ureq::Agent, url: &str) -> Result<Option<T>> {
@@ -234,7 +254,8 @@ fn discover(client: &ureq::Agent, latest_url: &str, release_list_url: &str, incl
     }
 }
 pub fn check(include_preview: bool) -> Result<UpdateInfo> {
-    let mut update = discover(&agent(Duration::from_secs(25)), LATEST, RELEASES, include_preview)?;
+    let endpoint = if include_preview { RELEASES } else { LATEST };
+    let mut update = discover(&agent(Duration::from_secs(25), endpoint)?, LATEST, RELEASES, include_preview)?;
     if update.available && update.install_error.is_none() {
         update.install_error = crate::portable_update::support_error();
     }
@@ -262,10 +283,10 @@ fn release_redirect(url: &str) -> Option<Url> {
 
 #[cfg(any(windows, test))]
 pub(crate) fn download_verified(info: &UpdateInfo, zip: &Path, progress: &dyn Fn(Progress)) -> Result<()> {
-    download_with_client(&agent(Duration::from_secs(600)), info, zip, progress)
+    download_with_client(|url| agent(Duration::from_secs(600), url), info, zip, progress)
 }
 #[cfg(any(windows, test))]
-fn download_with_client(client: &ureq::Agent, info: &UpdateInfo, zip: &Path, progress: &dyn Fn(Progress)) -> Result<()> {
+fn download_with_client(client_for_url: impl Fn(&str) -> Result<ureq::Agent>, info: &UpdateInfo, zip: &Path, progress: &dyn Fn(Progress)) -> Result<()> {
     ensure!(
         info.available && info.install_error.is_none(),
         "当前发布不可安装"
@@ -274,6 +295,8 @@ fn download_with_client(client: &ureq::Agent, info: &UpdateInfo, zip: &Path, pro
     progress(Progress::new("connecting", 0, info.size));
     let mut url = info.download_url.clone();
     for _ in 0..4 {
+        // Re-evaluate the system proxy and bypass rules for each validated redirect.
+        let client = client_for_url(&url)?;
         let r = match client.get(&url).set("Accept-Encoding", "identity").call() {
             Ok(response) => response,
             Err(ureq::Error::Status(code, _)) => bail!("便携包下载失败（HTTP {code}）"),
