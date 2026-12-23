@@ -124,6 +124,31 @@ pub(crate) fn transient_offline_ids(db: &Connection) -> Result<std::collections:
     Ok(ignored)
 }
 
+// Keep metadata-only diagnostics in the index for conservative evidence recovery,
+// but do not make a valid media file unplayable just because the game mode,
+// hero, or map is unavailable. Account/match conflicts remain quarantined.
+pub(crate) const NON_MEDIA_ISSUE_SQL: &str = "v.duration>0 AND v.width>0 AND v.height>0 AND v.issue IN ('靶场','自定义游戏','无法识别名字','对局信息不完整')";
+
+fn project_media_issue(item: &mut Value) {
+    if ["duration", "w", "h"].iter().any(|key| item[*key].as_i64().unwrap_or(0) <= 0) {
+        return;
+    }
+    match item["issue"].as_str() {
+        Some("自定义游戏" | "靶场") => item["issue"] = json!(""),
+        Some(label @ ("无法识别名字" | "对局信息不完整")) => {
+            let diagnostic = label.to_owned();
+            item["metadataIssue"] = json!(diagnostic);
+            item["issue"] = json!("");
+        }
+        _ => {}
+    }
+    // The legacy index can still contain the raw English custom mode.
+    if item["mode"].as_str().is_some_and(|mode| matches!(mode.trim().to_ascii_lowercase().as_str(),
+        "customgame" | "custom game" | "custom_game")) {
+        item["mode"] = json!("自定义游戏");
+    }
+}
+
 pub fn list_library(db: &Connection) -> Result<Value> {
     let transient = transient_offline_ids(db)?;
     let sessions = crate::lol_recovery::read_sessions(db)?;
@@ -227,6 +252,9 @@ pub fn list_library(db: &Connection) -> Result<Value> {
     }
     drop(rows);
     crate::lol_pairing::associate(db, &mut out, &sessions)?;
+    for item in &mut out {
+        project_media_issue(item);
+    }
     for item in out.iter_mut().filter(|v| v["game"] == "lol") {
             if let Some(id) = item["skinId"]
                 .as_i64()

@@ -17,6 +17,13 @@ test("recording menus do not offer file, playback, or state changes outside thei
   assert.equal(canPlayRecording({ ...recording, hidden: true }), false);
 });
 
+test("missing match metadata never disables playback of a valid recording", () => {
+  const missing = { ...recording, metadataIssue: "对局信息不完整" };
+  assert.equal(canPlayRecording(missing), true);
+  assert.ok(recordingActions(missing, true, false).includes("play"));
+  assert.equal(canPlayRecording({ ...missing, issue: "缺少 moov" }), false);
+});
+
 test("context menus flip at the lower right and clamp even on a small screen", () => {
   const viewport = { left: 0, top: 0, right: 800, bottom: 600 };
   assert.deepEqual(menuPosition(30, 50, 170, 90, viewport), { left: 30, top: 50 });

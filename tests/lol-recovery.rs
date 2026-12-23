@@ -405,7 +405,8 @@ fn linked_match_with_missing_hero_recovers_only_the_repairable_diagnostic() {
     f.scan();
     let before = f.list();
     assert_eq!(item(&before, &good)["linked"], true);
-    assert_eq!(item(&before, &good)["issue"], "无法识别名字");
+    assert_eq!(item(&before, &good)["issue"], "");
+    assert_eq!(item(&before, &good)["metadataIssue"], "无法识别名字");
     let media_error = item(&before, &broken)["issue"].clone();
     assert_ne!(media_error, "");
     assert_ne!(media_error, "无法识别名字");
@@ -424,6 +425,7 @@ fn linked_match_with_missing_hero_recovers_only_the_repairable_diagnostic() {
     fs::remove_dir_all(&f.logs).unwrap();
     f.scan();
     let after_removal = f.list();
-    assert_eq!(item(&after_removal, &good)["issue"], "无法识别名字");
+    assert_eq!(item(&after_removal, &good)["issue"], "");
+    assert_eq!(item(&after_removal, &good)["metadataIssue"], "无法识别名字");
     assert_eq!(item(&after_removal, &broken)["issue"], media_error);
 }

@@ -15,6 +15,8 @@ export type Video = {
   w: number;
   h: number;
   issue: string;
+  // Missing match metadata is informational and never a media playback error.
+  metadataIssue?: string;
   online: boolean;
   hidden: boolean;
   star: boolean;

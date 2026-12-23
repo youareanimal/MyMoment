@@ -792,6 +792,7 @@ export function Player({
           <dt>账号</dt><dd>{account(v)}</dd>
           <dt>地图</dt><dd>{v.map || "未识别"}</dd>
           <dt>模式</dt><dd>{v.mode || "未记录"}</dd>
+          {v.metadataIssue && <><dt>资料提示</dt><dd>{v.metadataIssue}（不影响播放）</dd></>}
         </dl>
         </> : (
         <div className="eventList">
@@ -826,6 +827,7 @@ export function Player({
             <dd>{v.map || "未识别"}</dd>
             <dt>模式</dt>
             <dd>{v.mode || "未记录"}</dd>
+            {v.metadataIssue && <><dt>资料提示</dt><dd>{v.metadataIssue}（不影响播放）</dd></>}
           </dl>
         </div>
         )}
