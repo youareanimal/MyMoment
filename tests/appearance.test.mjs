@@ -278,3 +278,13 @@ test("fixed per-game factory accents do not reinterpret old wallpaper or manual 
     }
   }
 });
+
+test("poster layout settings span the appearance grid in two columns",()=>{
+  const posterCss=readFileSync(new URL("../ui/poster.css",import.meta.url),"utf8");
+  assert.match(posterCss,/\.mm-appearance-grid > \.posterTune\s*\{grid-column:1 \/ -1;\}/);
+  assert.match(posterCss,/\.shell \.posterTuneColumns\s*\{[^}]*grid-template-columns:repeat\(auto-fit,minmax\(min\(100%,380px\),1fr\)\)/);
+  const panel=readFileSync(new URL("../ui/poster-desktop.tsx",import.meta.url),"utf8");
+  assert.match(panel,/className="posterTuneColumns"/);
+  assert.match(panel,/className="posterTuneColumn"/);
+  assert.equal((panel.match(/className="posterTuneColumn"/g)??[]).length,2);
+});
