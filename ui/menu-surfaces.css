@@ -14,14 +14,22 @@
   box-shadow:inset 0 0 0 1px rgb(var(--mm-accent-rgb,194 208 223) / .24),
     0 8px 22px rgb(0 0 0 / .27),0 2px 6px rgb(0 0 0 / .12);
 }
-.mmContextMenu button:is([role="menuitem"],[role="menuitemcheckbox"],[role="menuitemradio"]):is(:hover,:focus-visible),
-.mmContextMenu button:is([aria-current="true"],[aria-expanded="true"],[aria-checked="true"]) {
+/* Checked items remain readable at rest; the actual pointer/focus/expanded
+   row has a distinctly brighter tinted highlight and a leading accent line. */
+.mmContextMenu button:is([role="menuitemcheckbox"],[role="menuitemradio"])[aria-checked="true"] {
+  color:var(--mm-context-ink,#eef3fa);
+  box-shadow:inset 0 0 0 1px rgb(var(--mm-accent-rgb,194 208 223) / .20);
+}
+.mmContextMenu button:is([role="menuitem"],[role="menuitemcheckbox"],[role="menuitemradio"]):is(:hover,:focus-visible,[aria-expanded="true"]) {
   color:var(--mm-context-hover-ink,#eef3fa);
-  background:rgb(var(--mm-mask-rgb,var(--mm-base-rgb,20 25 31)) / .43);
+  background:linear-gradient(rgb(var(--mm-accent-rgb,194 208 223) / .28),rgb(var(--mm-accent-rgb,194 208 223) / .28)),
+    rgb(var(--mm-mask-rgb,var(--mm-base-rgb,20 25 31)) / .43);
+  box-shadow:inset 3px 0 0 var(--mm-text-accent,var(--accent)),
+    inset 0 0 0 1px rgb(var(--mm-accent-rgb,194 208 223) / .48);
 }
 .mmContextMenu button:is([role="menuitem"],[role="menuitemcheckbox"],[role="menuitemradio"]):hover:not(:focus-visible) {outline:none;}
 .mmContextMenu button:is([role="menuitem"],[role="menuitemcheckbox"],[role="menuitemradio"]):focus-visible {
-  outline:1px solid rgb(var(--mm-accent-rgb,194 208 223) / .48);outline-offset:-2px;
+  outline:1px solid var(--mm-text-accent,var(--accent));outline-offset:-2px;
 }
 @media(forced-colors:active) {
   .mmContextMenu {background:Canvas;color:CanvasText;outline:1px solid CanvasText;box-shadow:none;}

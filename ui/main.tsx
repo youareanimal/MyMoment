@@ -1,3 +1,4 @@
+import { DuplicatePlanView, CleanupResults, type DuplicatePlan, type CleanupResult } from "./duplicate-panel";
 import { ArtworkSources } from "./artwork-sources";
 import {localizedLibrary} from "./valorant-evidence-names";
 import {SyncControl} from "./sync-status";
@@ -6,7 +7,7 @@ import { createRoot } from "react-dom/client";
 import { AppContextMenu, type ContextAction } from "./context-menu";
 import { canRepairRecording, canPlayRecording, recordingActions, type RecordingAction } from "./context-menu-model";
 import { RecordingUsage } from "./recording-usage";
-import { SidebarRail, SidebarCollapseToggle, sidebarNavLogoVisible, toggleSidebarNavLogo } from "./sidebar-rail";
+import { SidebarRail, SidebarCollapseToggle, sidebarNavLogoMode, setSidebarNavLogoMode } from "./sidebar-rail";
 import { FloatingPlayerWindow } from "./floating-player";
 import { TabIconSettings, TopTabIcon } from "./tab-icons";
 import { aimTopGameBottomReveal, aimTopGameSpotlight, beginTopGameFade, releaseTopGameSpotlight, showTopGamePressCircle } from "./top-game-fade";
@@ -864,6 +865,8 @@ function App() {
     [report, setReport] = useState<Report>();
   const updates = useUpdates(setToast);
   const [repairProgress,setRepairProgress] = useState<RepairProgress>();
+  const [duplicatePlan,setDuplicatePlan]=useState<DuplicatePlan>();
+  const [cleanupResult,setCleanupResult]=useState<CleanupResult[]>();
   const [repairReport,setRepairReport] = useState<RepairReport>();
   const [repairSelection,setRepairSelection]=useState<Set<number>>(new Set());
   const [repairRevision,setRepairRevision] = useState(0);
@@ -1187,6 +1190,9 @@ function App() {
     const titles: Record<string, string> = {
       scan: "正在更新录像库",
       duplicates: "正在核对文件内容",
+      duplicatePlan: "正在重新计算完整 SHA-256",
+      duplicateExecute: "正在复核并回收重复录像",
+      trash: "正在核对并回收所选录像",
       export: "正在复制录像",
       archive: "正在归档",
       source: "正在导入目录",
@@ -1217,7 +1223,7 @@ function App() {
     if(repairOp)void pollRepair();
     try {
       const result = await call<any>(op, ids, value);
-      if (result === null){if(syncOp)setAttempt(lastGood);return;}
+      if (result === null){if(syncOp)setAttempt(lastGood);if(op==="duplicateExecute")setDuplicatePlan(undefined);return;}
       if (op === "scan" || op === "source" || op === "removeSource") {
         const r = result as Report;
         setReport(r);
@@ -1228,6 +1234,14 @@ function App() {
         clearBatch();
         setToast(result.message);
         go("storage");
+      } else if (op === "duplicatePlan") {
+        setDuplicatePlan(result);
+        return;
+      } else if (op === "duplicateExecute" || op === "trash") {
+        setDuplicatePlan(undefined);
+        setCleanupResult(result.items);
+        setView(0);
+        clearBatch();
       } else if (op === "duplicates") {
         go("dup");
         setToast(
@@ -1261,7 +1275,7 @@ function App() {
       } else if (op === "archive" || op === "export") {
         setToast("已复制 " + result + " 个文件，原件保留");
         return;
-      } else if (op === "trash" || op === "hide" || op === "restore") {
+      } else if (op === "hide" || op === "restore") {
         setView(0);
         clearBatch();
         setToast(
@@ -1269,7 +1283,7 @@ function App() {
             ? "已移出录像库，可从“已隐藏”恢复"
             : op === "restore"
               ? "已恢复索引"
-              : "已移到回收站",
+              : "已恢复索引",
         );
       } else if (
         op === "collection" ||
@@ -1535,14 +1549,12 @@ function App() {
       : accountLabel;
   const total = summary(visible);
   const lolBytes = summary(visible.filter(v => v.game === "lol"));
-  const canRecycle = (v: Video) => v.online && !v.hidden && !v.issue;
+  const canRecycle = (v: Video) => v.online && !v.hidden;
   const recycle = (v: Video) => {
     if (canRecycle(v)) void run("trash", [v.id]);
   };
-  const selectedForRecycle =
-    batch && selection.length === 1
-      ? batchClips.find((v) => v.id === selection[0] && canRecycle(v))
-      : undefined;
+  const selectedForRecycle = batch && selection.length>0 &&
+    selection.every(id=>batchClips.some(v=>v.id===id&&canRecycle(v)));
   const closePlayer = () => {
     const trigger = playerTrigger.current;
     setView(0);
@@ -1559,8 +1571,11 @@ function App() {
   const contextActions = (owner: HTMLElement): ContextAction[] => {
     const kind = owner.dataset.mmContext;
     const id = owner.dataset.contextId ?? "";
-    const navLogoAction: ContextAction = {id: "sidebar-nav-logo", label: "显示 Logo",
-      checked: sidebarNavLogoVisible(), run: toggleSidebarNavLogo};
+    const navLogoAction: ContextAction = {id:"sidebar-nav-logo",label:"侧栏图标",children:([
+      {mode:"always",label:"始终显示"},
+      {mode:"collapsed",label:"仅折叠时显示"},
+      {mode:"auto",label:"自适应显示"},
+    ] as const).map(({mode,label})=>({id:"sidebar-nav-"+mode,label,checked:sidebarNavLogoMode()===mode,run:()=>setSidebarNavLogoMode(mode)}))};
     if (kind === "sidebar-navigation") return [navLogoAction];
     if (kind === "category-list") return desktopMenu
       ? [{ id: "create", label: "新建分类", run: () => open("new") }, navLogoAction] : [navLogoAction];
@@ -1844,12 +1859,10 @@ function App() {
                       移除分类
                     </Button>
                   )}
-                  {page === "dup" && (
-                    <Button disabled={!!busy} onClick={() => run("duplicates")}>
-                      <Copy />
-                      检查重复
-                    </Button>
-                  )}
+                  {page === "dup" && <>
+                    <Button disabled={!!busy} onClick={() => run("duplicates")}><Copy />检查重复</Button>
+                    {!webPreview && <Button disabled={!!busy} onClick={()=>run("duplicatePlan")}><Trash2 />自动删除重复录像</Button>}
+                  </>}
                   <Button
                     className="batchToggle"
                     aria-pressed={batch}
@@ -2038,7 +2051,7 @@ function App() {
                   <h2>重复录像</h2>
                   <p>
                     先按文件大小和分段摘要筛选，再用完整 SHA-256
-                    一一核对。不会删除任何副本。
+                    一一核对。检查不会删除任何副本；可在重复录像页审核自动清理计划。
                   </p>
                   <div className="settingRow">
                     <div className="flex-1">
@@ -2329,6 +2342,12 @@ function App() {
                             <Undo2 />
                             恢复
                           </Button>
+                        ) : page === "offline" ? (
+                          <>
+                            <Button disabled={!ids.length||!!busy} onClick={()=>run("star",ids)}><Heart />收藏</Button>
+                            <Button disabled={!ids.length||!!busy} onClick={()=>open("manage")}><Tags />管理</Button>
+                            <Button disabled={!ids.length||!!busy} title="仅隐藏索引，可从已隐藏恢复，不删除原始文件" onClick={()=>open("hide")}><EyeOff />移除离线记录</Button>
+                          </>
                         ) : (
                           <>
                             <Button
@@ -2370,7 +2389,7 @@ function App() {
                               <Button
                                 disabled={!!busy}
                                 title="移到 Windows 回收站"
-                                onClick={() => recycle(selectedForRecycle)}
+                                onClick={() => run("trash", selection)}
                               >
                                 <Trash2 />
                                 删除录像
@@ -2464,6 +2483,17 @@ function App() {
             run={run} />}
         </FloatingPlayerWindow>
       )}
+      {duplicatePlan && <Modal name="审核重复录像清理计划" wide close={()=>{if(!busy){setDuplicatePlan(undefined);void call("duplicateCancel").catch(()=>{});}}}>
+        <DuplicatePlanView plan={duplicatePlan}/>
+        <div className="actions">
+          <Button disabled={!!busy} onClick={()=>{setDuplicatePlan(undefined);void call("duplicateCancel").catch(()=>{});}}>取消</Button>
+          <Button variant="danger" disabled={!!busy||duplicatePlan.files===0} onClick={()=>void run("duplicateExecute")}>确认移到回收站 ({duplicatePlan.files})</Button>
+        </div>
+      </Modal>}
+      {cleanupResult && <Modal name="录像清理结果" wide close={()=>setCleanupResult(undefined)}>
+        <CleanupResults items={cleanupResult}/>
+        <div className="actions"><Button onClick={()=>setCleanupResult(undefined)}>完成</Button></div>
+      </Modal>}
       {repairReport && <Modal name="录像修复结果" close={()=>{if(!busy)setRepairReport(undefined)}} wide>
         <RepairResults report={repairReport} selected={repairSelection} busy={!!busy}
           toggle={id=>setRepairSelection(previous=>{const next=new Set(previous);if(next.has(id))next.delete(id);else next.add(id);return next;})}
@@ -2676,7 +2706,7 @@ function App() {
       )}
       {["hide", "archive"].includes(dialog) && (
         <Modal
-          name={dialog === "archive" ? "复制归档" : "仅移除录像索引？"}
+          name={dialog === "archive" ? "复制归档" : page === "offline" ? "隐藏离线录像？" : "仅移除录像索引？"}
           close={() => open("")}
         >
           <p>

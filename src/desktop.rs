@@ -41,6 +41,8 @@ struct Runtime {
     update_progress: Mutex<upgrade::Progress>,
     restarting: AtomicBool,
     #[cfg(windows)]
+    duplicate_plan: Mutex<Option<duplicate_cleanup::Plan>>,
+    #[cfg(windows)]
     repair_progress: Mutex<repair_ui::Progress>,
     #[cfg(windows)]
     repair_cancel: AtomicBool,
@@ -262,6 +264,30 @@ fn invoke(rt: &Runtime, p: Payload) -> Result<Value> {
             return Ok(json!({"message":"修复引擎已卸载，录像保留"}));
         }
         "duplicates" => return find_duplicates(&mut db),
+        #[cfg(windows)]
+        "duplicatePlan" => {
+            let mut slot=rt.duplicate_plan.lock().map_err(|_|anyhow::anyhow!("任务已中断"))?;
+            *slot=None;
+            let plan=duplicate_cleanup::plan(&db)?;
+            let response=serde_json::to_value(&plan)?;
+            if plan.files>0{*slot=Some(plan);}
+            return Ok(response);
+        }
+        #[cfg(windows)]
+        "duplicateCancel" => {
+            *rt.duplicate_plan.lock().map_err(|_|anyhow::anyhow!("任务已中断"))?=None;
+            return Ok(Value::Null);
+        }
+        #[cfg(windows)]
+        "duplicateExecute" => {
+            let plan=rt.duplicate_plan.lock().map_err(|_|anyhow::anyhow!("任务已中断"))?.take().context("请先生成并审核清理计划")?;
+            let description=format!("仅处理刚刚审阅的 {} 条重复录像，每组保留至少一份。文件变化时跳过。只移到 Windows 回收站，不永久删除。是否继续？",plan.files);
+            if rfd::MessageDialog::new().set_title("确认自动清理重复录像").set_description(description)
+                .set_level(rfd::MessageLevel::Warning).set_buttons(rfd::MessageButtons::YesNo).show()!=rfd::MessageDialogResult::Yes{return Ok(Value::Null);}
+            let items=duplicate_cleanup::execute(&db,plan,explorer::recycle_only);
+            rt.dirty.store(true,Ordering::Release);
+            return Ok(json!({"items":items}));
+        }
         "relocate" | "undoMove" => {
             ensure!(p.ids.len() == 1, "一次只处理一个目录");
             let plan = if op == "relocate" {
@@ -340,27 +366,15 @@ fn invoke(rt: &Runtime, p: Payload) -> Result<Value> {
             db.execute("DELETE FROM sources WHERE path=?1 AND manual=1", [&p.value])?;
             return rt.rescan(&mut db);
         }
+        #[cfg(windows)]
         "trash" => {
-            ensure!(p.ids.len() == 1, "一次只能处理一个原文件");
-            let path = verified(&db, id)?;
-            ensure!(
-                !relocate::targets(&db)?.iter().any(|t| path.starts_with(t)),
-                "请先在存储管理中撤销迁移，再删除原件"
-            );
-            ensure!(
-                path.parent().is_some_and(output_directory),
-                "为保护游戏和客户端目录，此处仅允许移除索引"
-            );
-            let yes=rfd::MessageDialog::new().set_title("确认移除原始视频？")
-         .set_level(rfd::MessageLevel::Warning).set_buttons(rfd::MessageButtons::YesNo)
-         .set_description(format!("原文件将移到 Windows 回收站，官方录像列表可能失效。仅想隐藏录像请点“否”。\n\n{}",path.display())).show();
-            if yes != rfd::MessageDialogResult::Yes {
-                return Ok(Value::Null);
-            }
-            let again = verified(&db, id)?;
-            ensure!(again == path, "路径已变化");
-            trash::delete(&again)?;
-            db.execute("UPDATE videos SET online=0, hidden=1 WHERE id=?1", [id])?;
+            let items=duplicate_cleanup::manual_plan(&db,&p.ids)?;
+            let description=format!("将以下 {} 条原始录像移到 Windows 回收站。官方录像列表可能失效；取消时不会删除。\n\n{}",items.len(),items.iter().map(|v|v.path.display().to_string()).collect::<Vec<_>>().join("\n"));
+            if rfd::MessageDialog::new().set_title("确认移除原始视频？").set_level(rfd::MessageLevel::Warning)
+                .set_description(description).set_buttons(rfd::MessageButtons::YesNo).show()!=rfd::MessageDialogResult::Yes{return Ok(Value::Null);}
+            let outcomes=duplicate_cleanup::manual_execute(&db,items,explorer::recycle_only);
+            rt.dirty.store(true,Ordering::Release);
+            return Ok(json!({"items":outcomes}));
         }
         _ => edit(&mut db, &p.ids, op, &p.value)?,
     }
@@ -554,6 +568,8 @@ fn main() {
         update: Mutex::new(None),
         update_progress: Mutex::new(upgrade::Progress::default()),
         restarting: AtomicBool::new(false),
+        #[cfg(windows)]
+        duplicate_plan: Mutex::new(None),
         #[cfg(windows)]
         repair_progress: Mutex::new(repair_ui::Progress::default()),
         #[cfg(windows)]

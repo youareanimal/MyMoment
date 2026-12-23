@@ -65,13 +65,43 @@ test("submenu movement toward either child edge stays in the tolerance triangle"
  assert.equal(childMenuPosition(row,165,160,{left:0,top:0,right:320,bottom:250}).side,"left");
 });
 
-test("sidebar preference is opt-out and affects only the scoped library navigation rows", async () => {
+test("sidebar icon modes preserve v1 choices and affect only expanded library navigation", async () => {
   const {readFile}=await import("node:fs/promises");
   const css=await readFile(new URL("../ui/sidebar-rail.css",import.meta.url),"utf8");
   const rail=await readFile(new URL("../ui/sidebar-rail.tsx",import.meta.url),"utf8");
   const main=await readFile(new URL("../ui/main.tsx",import.meta.url),"utf8");
-  assert.match(rail,/localStorage.getItem\(navLogoKey\) !== "0"/);
+  assert.match(rail,/sidebarLogoModeFromStorage\(localStorage.getItem\(navLogoKey\)\)/);
+  assert.match(rail,/ResizeObserver/);
+  assert.match(main,/label:"始终显示"/);
+  assert.match(main,/label:"仅折叠时显示"/);
+  assert.match(main,/label:"自适应显示"/);
   assert.match(css,/\[data-sidebar-nav-logo="hidden"\]\[data-sidebar-collapsed="false"\] \.navScroll button.nav > svg\s*\{ display:none/);
   assert.doesNotMatch(css,/data-sidebar-nav-logo[^{}]+(?:asideFoot|gameTabs|brandVault)/);
   assert.match(main,/p !== "settings" \? "sidebar-navigation"/);
+});
+
+
+test("adaptive sidebar icons use actual hypothetical text width and preserve compact rail",async()=>{
+  const {sidebarLogoModeFromStorage,showSidebarLogos}=await import("../ui/sidebar-nav-logo.ts");
+  assert.equal(sidebarLogoModeFromStorage(null),"auto");
+  assert.equal(sidebarLogoModeFromStorage("1"),"always");
+  assert.equal(sidebarLogoModeFromStorage("0"),"collapsed");
+  assert.equal(sidebarLogoModeFromStorage("auto"),"auto");
+  const row={width:140,text:80,icon:18,count:18,gap:10,hasCount:true};
+  assert.equal(showSidebarLogos("auto",false,[row]),true);
+  assert.equal(showSidebarLogos("auto",false,[{...row,width:128}]),false);
+  assert.equal(showSidebarLogos("auto",false,[{...row,count:32}]),false);
+  assert.equal(showSidebarLogos("always",false,[{...row,width:80}]),true);
+  assert.equal(showSidebarLogos("collapsed",false,[row]),false);
+  assert.equal(showSidebarLogos("collapsed",true,[row]),true);
+  assert.equal(showSidebarLogos("auto",true,[{...row,width:40}]),true);
+});
+
+test("batch deletion is available for online abnormal recordings; offline only removes recoverable records",async()=>{
+  const {readFile}=await import("node:fs/promises");
+  const main=await readFile(new URL("../ui/main.tsx",import.meta.url),"utf8");
+  assert.match(main,/const canRecycle = \(v: Video\) => v.online && !v.hidden;/);
+  assert.match(main,/run\("trash", selection\)/);
+  assert.match(main,/page === "offline" \? \([\s\S]*?移除离线记录/);
+  assert.match(main,/自动删除重复录像/);
 });

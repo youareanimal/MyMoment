@@ -330,8 +330,9 @@ fn unpack_engine(bytes: &[u8], folder: &Path) -> Result<PathBuf> {
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i)?;
         ensure!(entry.unix_mode().is_none_or(|m| m & 0o170000 != 0o120000), "引擎 ZIP 不允许链接");
-        if entry.name() == "untrunc_x64/" && entry.is_dir() { continue; }
-        let name = entry.name().strip_prefix("untrunc_x64/").context("引擎 ZIP 路径不受信任")?.to_owned();
+        let entry_name = entry.name().context("引擎 ZIP 文件名无效")?.into_owned();
+        if entry_name == "untrunc_x64/" && entry.is_dir() { continue; }
+        let name = entry_name.strip_prefix("untrunc_x64/").context("引擎 ZIP 路径不受信任")?.to_owned();
         let expected = ENGINE_FILES.iter().find(|(file, _, _)| *file == name)
             .context("引擎 ZIP 文件不在可信清单中")?.1;
         ensure!(!entry.is_dir() && entry.size() == expected && seen.insert(name.clone()), "引擎 ZIP 文件重复或大小不符");

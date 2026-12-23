@@ -214,3 +214,23 @@ pub fn play(path:&Path)->Result<()> {
     ensure!(result.0 as isize>32,"无法通过系统播放器打开修复录像");
     Ok(())
 }
+
+// Force the modern Shell recycle operation; never fall back to remove_file or
+// the legacy permanent-delete API. A rejected, cancelled or unavailable bin
+// is a failure/skip. Keep the native destructive-action warning enabled.
+pub fn recycle_only(path: &Path) -> Result<()> {
+    use windows::Win32::UI::Shell::{IFileOperation, IFileOperationProgressSink, FileOperation, FILEOPERATION_FLAGS};
+    let _apartment = Apartment::enter()?;
+    let pidl = Pidl::parse(path)?;
+    unsafe {
+        let item = SHCreateItemFromIDList::<IShellItem>(pidl.0.as_ptr())?;
+        let operation: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
+        // FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE | FOF_WANTNUKEWARNING.
+        // Do not use FOF_NOCONFIRMATION, and do not suppress Shell warnings.
+        operation.SetOperationFlags(FILEOPERATION_FLAGS(0x40 | 0x80000 | 0x4000))?;
+        operation.DeleteItem(&item, None::<&IFileOperationProgressSink>)?;
+        operation.PerformOperations()?;
+        ensure!(!operation.GetAnyOperationsAborted()?.as_bool(), "Windows 回收操作已取消");
+    }
+    Ok(())
+}

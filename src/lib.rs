@@ -14,6 +14,7 @@ mod lol_sessions;
 mod lol_pairing;
 mod lol_recovery;
 mod library;
+pub mod duplicate_cleanup;
 pub mod media;
 pub mod moov_repair;
 pub mod relocate;
