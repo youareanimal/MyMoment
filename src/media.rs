@@ -44,6 +44,30 @@ fn find(list: &[Atom], tag: &[u8; 4]) -> Result<Atom> {
         .copied()
         .with_context(|| format!("缺少 {}", String::from_utf8_lossy(tag)))
 }
+// Compare a bounded ftyp payload and require a nonempty mdat. Do not load
+// video contents or accept incorrectly classified/truncated atom tables.
+fn repair_brand(path: &Path, missing: bool) -> Result<Vec<u8>> {
+    let mut file = File::open(path)?;
+    let total = file.metadata()?.len();
+    let atoms = children(&mut file, Atom([0; 4], 0, total))?;
+    let Atom(_, a, b) = find(&atoms, b"ftyp")?;
+    ensure!((8..=4096).contains(&(b-a)), "MP4 容器标识无效");
+    let Atom(_, a_mdat, b_mdat) = find(&atoms, b"mdat")?;
+    ensure!(b_mdat > a_mdat, "缺少可恢复的视频数据");
+    ensure!(atoms.iter().any(|a| &a.0 == b"moov") != missing,
+        "录像的 moov 状态与预期不符");
+    if !missing { probe(path)?; }
+    file.seek(SeekFrom::Start(a))?;
+    let mut brand = vec![0; (b-a) as usize];
+    file.read_exact(&mut brand)?;
+    Ok(brand)
+}
+pub(crate) fn missing_moov_brand(path: &Path) -> Result<Vec<u8>> {
+    repair_brand(path, true)
+}
+pub(crate) fn healthy_mp4_brand(path: &Path) -> Result<Vec<u8>> {
+    repair_brand(path, false)
+}
 pub fn probe(path: &Path) -> Result<Info> {
     if !path
         .extension()

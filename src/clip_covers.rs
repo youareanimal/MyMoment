@@ -18,6 +18,12 @@ use tauri::{
 #[cfg(windows)]
 mod native;
 
+#[cfg(windows)]
+pub(super) fn verify_recovered_frame(path: &Path) -> Result<()> {
+    // The same actual Windows decoder used for local video covers.
+    native::frame(path).map(|_| ())
+}
+
 const CACHE_LIMIT: u64 = 2_000_000;
 const SIDECAR_LIMIT: u64 = 15_000_000;
 type Key = (i64, i64);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { canPlayRecording, menuFocusIndex, menuPosition, recordingActions } from "../ui/context-menu-model.ts";
+import { canRepairRecording, canPlayRecording, menuFocusIndex, menuPosition, recordingActions } from "../ui/context-menu-model.ts";
 
 const recording = { online: true, hidden: false, issue: "", star: false };
 
@@ -15,6 +15,24 @@ test("recording menus do not offer file, playback, or state changes outside thei
   assert.deepEqual(recordingActions(recording, false, true), []);
   assert.equal(canPlayRecording({ ...recording, issue: "invalid" }), false);
   assert.equal(canPlayRecording({ ...recording, hidden: true }), false);
+});
+
+test("repair only appears for specific missing-moov online local recordings outside multiselect",()=>{
+  const damaged={...recording,issue:"缺少 moov"};
+  assert.equal(canRepairRecording(damaged),true);
+  assert.deepEqual(recordingActions(damaged,true,false),["repair","show","star","organize"]);
+  assert.deepEqual(recordingActions(damaged,false,false),[]);
+  assert.deepEqual(recordingActions(damaged,true,true),["show","star","organize"]);
+  assert.equal(canRepairRecording({...damaged,online:false}),false);
+  assert.equal(canRepairRecording({...damaged,hidden:true}),false);
+  assert.equal(canRepairRecording(recording),false);
+});
+
+test("missing match metadata never disables playback of a valid recording", () => {
+  const missing = { ...recording, metadataIssue: "对局信息不完整" };
+  assert.equal(canPlayRecording(missing), true);
+  assert.ok(recordingActions(missing, true, false).includes("play"));
+  assert.equal(canPlayRecording({ ...missing, issue: "缺少 moov" }), false);
 });
 
 test("context menus flip at the lower right and clamp even on a small screen", () => {

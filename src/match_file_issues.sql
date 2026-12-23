@@ -12,16 +12,15 @@ WITH metadata AS (
   SELECT *,
     -- VAL practice and draft matches need not have a fixed agent. Use the specific
     -- map only when the mode is absent; it cannot override e.g. explicit competitive.
-    game='val' AND (
+    (lower(trim(mode)) IN ('customgame','custom game','custom_game','自定义游戏')) OR (game='val' AND (
       lower(trim(mode)) IN ('shootingrange','靶场','abilitydraftarena','异变轮战','异变轮战模式')
       OR (trim(mode)='' AND lower(trim(map)) IN ('range','rangev2','靶场','abilitydraft','异变轮战'))
-    ) AS special
+    )) AS special
   FROM metadata
 ), labels AS (
   SELECT id, CASE
     WHEN special AND NOT consistent THEN '对局资料冲突'
     WHEN game<>'val' AND (lower(mode)='shootingrange' OR lower(map)='rangev2') THEN '靶场'
-    WHEN lower(mode) IN ('customgame','custom game','自定义游戏') THEN '自定义游戏'
     WHEN (map<>'' OR mode<>'') AND NOT special AND lower(CASE WHEN game='val' THEN trim(hero) ELSE hero END)
          IN ('','abilitydraftagent') THEN '无法识别名字'
   END AS label FROM facts

@@ -1,9 +1,10 @@
+import { ArtworkSources } from "./artwork-sources";
 import {localizedLibrary} from "./valorant-evidence-names";
 import {SyncControl} from "./sync-status";
 import {finishSync,failureLabel,type SyncAttempt} from "./sync-status-model";
 import { createRoot } from "react-dom/client";
 import { AppContextMenu, type ContextAction } from "./context-menu";
-import { canPlayRecording, recordingActions, type RecordingAction } from "./context-menu-model";
+import { canRepairRecording, canPlayRecording, recordingActions, type RecordingAction } from "./context-menu-model";
 import { RecordingUsage } from "./recording-usage";
 import { SidebarRail, SidebarCollapseToggle, sidebarNavLogoVisible, toggleSidebarNavLogo } from "./sidebar-rail";
 import { FloatingPlayerWindow } from "./floating-player";
@@ -94,6 +95,7 @@ import { ArtworkInspection, useArtReload } from "./artwork-inspection";
 import { artworkCandidates } from "./artwork-status";
 import { RecordingSettings } from "./recording-settings";
 import { UpdatePanel, useUpdates } from "./update-panel";
+import { RepairEnginePanel, RepairProgressPanel, RepairResults, repairProgressLabel, type RepairReport, type RepairProgress } from "./repair-panel";
 import "./style.css";
 import "./crimson.css";
 import "./appearance.css";
@@ -845,6 +847,7 @@ const settingsSections = [
   { id: "sources", label: "录像目录", detail: "添加目录、扫描状态", icon: FolderOpen },
   { id: "recording", label: "录制设置", detail: "查看游戏账号的录制配置", icon: Clapperboard },
   { id: "artwork", label: "游戏素材", detail: "下载与本地缓存", icon: Image },
+  { id: "components", label: "额外组件", detail: "录像修复引擎与下载组件", icon: ArrowDownToLine },
   { id: "updates", label: "更新与关于", detail: "版本和更新说明", icon: ArrowDownToLine },
 ] as const;
 type SettingsSection = (typeof settingsSections)[number]["id"];
@@ -860,6 +863,10 @@ function App() {
     [toast, setToast] = useState(""),
     [report, setReport] = useState<Report>();
   const updates = useUpdates(setToast);
+  const [repairProgress,setRepairProgress] = useState<RepairProgress>();
+  const [repairReport,setRepairReport] = useState<RepairReport>();
+  const [repairSelection,setRepairSelection]=useState<Set<number>>(new Set());
+  const [repairRevision,setRepairRevision] = useState(0);
   const [records, setRecords] = useState<Recording[] | null>(null);
   const [page, setPage] = useState("all"),
     [game, setGame] = useState<Game | "">(readLibraryGame),
@@ -1186,10 +1193,28 @@ function App() {
       archiveDir: "选择归档目录",
       relocate: "正在核对和迁移整目录",
       undoMove: "正在恢复原目录",
+      repairMoov: "正在准备录像修复",
+      repairMoovBatch: "正在准备批量录像修复",
+      repairEngineRemove: "正在卸载修复引擎",
+      repairEngineConfigure: "正在核对已安装修复引擎",
+      repairReplace:"正在验证、备份并替换原录像",
+      repairImport:"正在登记所选修复副本",
     };
     const syncOp=["scan","source","removeSource"].includes(op);
     if(syncOp)setAttempt({state:"running",at:Date.now()});
     setBusy(titles[op] || "正在更新");
+    const repairOp=op==="repairMoov"||op==="repairMoovBatch";
+    let repairPoll=0,repairActive=repairOp;
+    const pollRepair=async()=>{
+      try {
+        const value=await call<RepairProgress>("repairProgress");
+        if(repairActive&&value.stage!=="idle") {
+          setRepairProgress(value);setBusy(repairProgressLabel(value));
+        }
+      }catch{/* native operation will report its own failure */}
+      finally{if(repairActive)repairPoll=window.setTimeout(()=>void pollRepair(),250)}
+    };
+    if(repairOp)void pollRepair();
     try {
       const result = await call<any>(op, ids, value);
       if (result === null){if(syncOp)setAttempt(lastGood);return;}
@@ -1212,6 +1237,27 @@ function App() {
             " 个文件 · 重复占用 " +
             size(result.bytes),
         );
+      } else if (repairOp) {
+        setRepairReport(result as RepairReport);
+        setRepairSelection(new Set());
+        setToast(result.scanWarning||result.message);
+        if(result.report){setReport(result.report);syncResult(result.report);}
+        await reload();
+        return;
+      } else if(op==="repairReplace"||op==="repairImport"){
+        const outcomes=result.items as RepairReport["items"];
+        setRepairReport(previous=>previous&&({...previous,message:result.message,items:previous.items.map(item=>{
+          const outcome=outcomes.find(o=>o.id===item.id);if(!outcome)return item;
+          return {...item,detail:item.detail+"；"+(outcome.status==="failed"?(op==="repairReplace"?"替换未确认：":"收录失败："):"")+outcome.detail,replaced:outcome.replaced||item.replaced,imported:outcome.imported||item.imported};
+        })}));
+        setRepairSelection(new Set());
+        setToast(result.scanWarning||result.message);
+        if(result.report){setReport(result.report);syncResult(result.report);}
+        await reload();
+        return;
+      } else if (op === "repairEngineRemove"||op==="repairEngineConfigure") {
+        setToast(result.message);
+        return;
       } else if (op === "archive" || op === "export") {
         setToast("已复制 " + result + " 个文件，原件保留");
         return;
@@ -1241,6 +1287,9 @@ function App() {
         await reload().catch(() => {});
       // The backend error is shown through the status banner; avoid logging paths.
     } finally {
+      repairActive=false;window.clearTimeout(repairPoll);
+      if(repairOp)setRepairProgress(undefined);
+      if(repairOp||op==="repairEngineRemove"||op==="repairEngineConfigure")setRepairRevision(value=>value+1);
       setBusy("");
       working.current = false;
     }
@@ -1522,6 +1571,7 @@ function App() {
       if (!clip) return [];
       const action: Record<RecordingAction, Omit<ContextAction, "id">> = {
         play: {label: "播放录像", run: () => openRecording(clip, owner)},
+        repair: {label:"尝试修复录像", run:()=>void run("repairMoov",[clip.id])},
         show: {label: "打开文件位置", run: () => void run("show", [clip.id])},
         star: {label: "收藏录像", run: () => void run("star", [clip.id])},
         unstar: {label: "取消收藏", run: () => void run("unstar", [clip.id])},
@@ -1898,6 +1948,7 @@ function App() {
                     <p key={i}>{s}</p>
                   ))}
                 </section>
+                    <ArtworkSources />
                     <section className="settingsStorageLink">
                       <div><h2>副本归档</h2><p>归档目录、重复检查和原片迁移统一在「存储空间」管理。</p></div>
                       <Button onClick={() => go("storage")}>前往存储空间 <ChevronRight aria-hidden="true" /></Button>
@@ -1940,7 +1991,7 @@ function App() {
                   {settingsSection === "artwork" && <>
                 <section>
                   <h2>游戏素材</h2>
-                  <p>优先使用本地缓存，缺少的头像、原画和地图会在后台从 Riot 下载。</p>
+                  <p>优先使用本地缓存，缺少的头像、原画和地图按照「录像目录 → 素材来源」中的顺序联网获取。</p>
                   <label className="settingRow">
                     <span className="flex-1">仅使用本地素材和缓存</span>
                     <input type="checkbox" checked={localOnlyArtwork()}
@@ -1948,6 +1999,7 @@ function App() {
                   </label>
                 </section>
                   </>}
+                  {settingsSection === "components" && <RepairEnginePanel desktop={!webPreview} busy={!!busy} revision={repairRevision} run={()=>void run("repairEngineRemove")} configure={()=>void run("repairEngineConfigure")} />}
                   {settingsSection === "updates" && <>
                     <UpdatePanel updates={updates} />
                 <footer>
@@ -2242,10 +2294,12 @@ function App() {
                       </p>
                     )}
                     {page === "bad" && (
-                      <p className="hint">
-                        这些文件可能尚未录制完成或缺少媒体索引。MyMoment
-                        不会尝试修复或删除原件。
-                      </p>
+                      <div className="hint">
+                        <p>这些文件可能尚未录制完成或缺少媒体索引。缺少 moov 的 MP4 可尝试修复；原文件不会被覆盖或删除。</p>
+                        {!webPreview && <Button variant="solid" disabled={!!busy || !scope.some(canRepairRecording)}
+                          onClick={()=>void run("repairMoovBatch",scope.map(v=>v.id))}>批量修复</Button>}
+                        {repairProgress&&<RepairProgressPanel progress={repairProgress} cancel={()=>void call("repairCancel").catch(e=>setToast(String(e)))}/>}
+                      </div>
                     )}
                     {page === "offline" && (
                       <p className="hint">
@@ -2404,9 +2458,26 @@ function App() {
           {(poster) => <Player dossier={appearance.layout.playerLayout === "dossier"} poster={poster} training={playerArtwork?.training} draftResult={playerArtwork?.draftResult} rangeResult={playerArtwork?.rangeResult} valAgent={playerArtwork?.valAgent} skinId={playerArtwork?.equippedId} skinName={playerArtwork?.equippedName} key={current.id + "-" + current.mtime} v={current}
             blocked={!!dialog || filtersOpen} close={closePlayer} manage={() => open("manage")}
             recycle={!busy && canRecycle(current) ? () => recycle(current) : undefined}
+            repair={!webPreview&&canRepairRecording(current)?()=>void run("repairMoov",[current.id]):undefined}
+            repairBusy={!!busy} repairLabel={repairProgress?repairProgressLabel(repairProgress):undefined}
+            cancelRepair={repairProgress?()=>void call("repairCancel").catch(e=>setToast(String(e))):undefined}
             run={run} />}
         </FloatingPlayerWindow>
       )}
+      {repairReport && <Modal name="录像修复结果" close={()=>{if(!busy)setRepairReport(undefined)}} wide>
+        <RepairResults report={repairReport} selected={repairSelection} busy={!!busy}
+          toggle={id=>setRepairSelection(previous=>{const next=new Set(previous);if(next.has(id))next.delete(id);else next.add(id);return next;})}
+          preview={id=>void call("repairPreview",[id]).catch(e=>setToast(String(e)))}/>
+        <p>默认保留原件。可先预览修复副本，再选择是否加入录像库或替换原文件。</p>
+        <div className="actions">
+          <Button disabled={!!busy||!repairReport.items.some(item=>item.status==="success")} onClick={()=>{
+            const first=repairReport.items.find(item=>item.status==="success");if(first)void call("repairOutputDir",[first.id]).catch(e=>setToast(String(e)));
+          }}>打开输出目录</Button>
+          <Button disabled={!!busy||!repairSelection.size} onClick={()=>void run("repairImport",Array.from(repairSelection))}>加入录像库</Button>
+          <Button variant="danger" disabled={!!busy||!repairSelection.size} onClick={()=>void run("repairReplace",Array.from(repairSelection))}>替换选中的原文件 ({repairSelection.size})</Button>
+          <Button disabled={!!busy} onClick={()=>setRepairReport(undefined)}>完成</Button>
+        </div>
+      </Modal>}
       {page === "settings" && dialog === "add" && (
         <Modal name="添加录像目录" close={() => open("")}>
           <p>

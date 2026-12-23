@@ -3,6 +3,8 @@
 mod explorer;
 #[cfg(windows)]
 mod native_context_menu;
+#[cfg(windows)]
+mod repair_ui;
 mod clip_covers;
 
 use anyhow::{ensure, Context, Result};
@@ -38,6 +40,10 @@ struct Runtime {
     update: Mutex<Option<upgrade::UpdateInfo>>,
     update_progress: Mutex<upgrade::Progress>,
     restarting: AtomicBool,
+    #[cfg(windows)]
+    repair_progress: Mutex<repair_ui::Progress>,
+    #[cfg(windows)]
+    repair_cancel: AtomicBool,
 }
 impl Runtime {
     fn reader(&self) -> Result<Connection> {
@@ -119,6 +125,17 @@ fn invoke(rt: &Runtime, p: Payload) -> Result<Value> {
     let op = p.op.as_str();
     match op {
         "library" => return list_library(&rt.reader()?),
+        #[cfg(windows)]
+        "repairEngineStatus" => return Ok(json!(moov_repair::engine_status(&rt.home,&rt.reader()?))),
+        #[cfg(windows)]
+        "repairProgress" => return Ok(json!(*rt.repair_progress.lock().map_err(|_| anyhow::anyhow!("修复状态不可用"))?)),
+        #[cfg(windows)]
+        "repairCancel" => {
+            if rt.repair_progress.lock().map_err(|_|anyhow::anyhow!("修复状态不可用"))?.stage!="idle" {
+                rt.repair_cancel.store(true,Ordering::Release);
+            }
+            return Ok(json!(true));
+        },
         "recordSettings" => return settings::overview(&Environment::system()?, &rt.reader()?),
         "updateStatus" => return Ok(json!({
             "current": upgrade::BUILD_VERSION,
@@ -168,6 +185,13 @@ fn invoke(rt: &Runtime, p: Payload) -> Result<Value> {
         "scan_status" => return Ok(json!(rt.scan_phase.load(Ordering::Acquire))),
         "dirty" => return Ok(json!(rt.dirty.swap(false, Ordering::AcqRel))),
         "events" => return markers(&rt.reader()?, id),
+        #[cfg(windows)]
+        "repairPreview" | "repairOutputDir" => {
+            ensure!(p.ids.len()==1,"请选择一个修复结果");
+            let path=moov_repair::result_path(&rt.reader()?,id)?;
+            if op=="repairPreview" { explorer::play(&path)?; } else { explorer::reveal(&path)?; }
+            return Ok(Value::Null);
+        },
         "show" => {
             #[cfg(windows)]
             {
@@ -184,6 +208,59 @@ fn invoke(rt: &Runtime, p: Payload) -> Result<Value> {
     let mut db = open(&rt.home)?;
     match op {
         "scan" => return rt.rescan(&mut db),
+        #[cfg(windows)]
+        "repairMoov" | "repairMoovBatch" => {
+            let mut result=repair_ui::run(rt,&db,&p.ids,op=="repairMoovBatch")?;
+            if result["items"].as_array().is_some_and(|items|items.iter().any(|i|i["status"]=="success")){
+                if let Ok(report)=rt.rescan(&mut db){result["report"]=report;}else{result["scanWarning"]=json!("修复副本已保存，请手动同步录像库");}
+            }
+            return Ok(result);
+        },
+        #[cfg(windows)]
+        "repairReplace" => {
+            let mut result=repair_ui::replace_selected(&db,&p.ids)?;
+            if result["items"].as_array().is_some_and(|items|items.iter().any(|i|i["replaced"]==true)){
+                if let Ok(report)=rt.rescan(&mut db){result["report"]=report;}else{result["scanWarning"]=json!("替换完成，请手动同步录像库");}
+            }
+            return Ok(result);
+        },
+        #[cfg(windows)]
+        "repairImport" => {
+            ensure!(!p.ids.is_empty()&&p.ids.len()<=500,"请选择要加入的修复副本");
+            if rfd::MessageDialog::new().set_title("加入修复副本")
+                .set_description("仅收录所选已验证修复录像，不会新增整个目录的扫描，也不替换或删除原件。")
+                .set_buttons(rfd::MessageButtons::YesNo).show()!=rfd::MessageDialogResult::Yes{return Ok(Value::Null);}
+            let mut items=vec![];
+            for &id in &p.ids {
+                match moov_repair::import_recovered(&db,id){
+                    Ok(path)=>items.push(json!({"id":id,"name":path.file_name().unwrap_or_default().to_string_lossy(),"status":"success","detail":"已登记精确修复副本，保留原件","imported":true})),
+                    Err(e)=>items.push(json!({"id":id,"name":format!("录像 #{id}"),"status":"failed","detail":format!("{e:#}")})),
+                }
+            }
+            let n=items.iter().filter(|i|i["imported"]==true).count();
+            let message=format!("加入录像库：{n}/{} 条",items.len());
+            let mut result=json!({"message":message,"items":items});
+            if n>0 { if let Ok(report)=rt.rescan(&mut db){result["report"]=report;}else{result["scanWarning"]=json!("已登记修复副本，请手动同步录像库");} }
+            return Ok(result);
+        },
+        #[cfg(windows)]
+        "repairEngineConfigure" => {
+            let Some(folder)=rfd::FileDialog::new().set_title("选择已安装 untrunc.exe 及其 DLL 所在目录").pick_folder() else {
+                return Ok(Value::Null);
+            };
+            let compatible=moov_repair::configure_engine(&db,&folder)?;
+            return Ok(json!({"message":if compatible {"已校验已有的修复引擎，无需重复下载"}else{"发现已有引擎，但版本或文件未通过兼容校验。不会执行此引擎，可在修复时下载可信版本。"}}));
+        }
+        #[cfg(windows)]
+        "repairEngineRemove" => {
+            if rfd::MessageDialog::new().set_title("卸载录像修复引擎？")
+                .set_description("仅删除本应用下载的 untrunc 引擎缓存。不会删除任何录像或修复结果；下次使用可重新下载。")
+                .set_buttons(rfd::MessageButtons::YesNo).show() != rfd::MessageDialogResult::Yes {
+                return Ok(Value::Null);
+            }
+            moov_repair::remove_engine(&rt.home)?;
+            return Ok(json!({"message":"修复引擎已卸载，录像保留"}));
+        }
         "duplicates" => return find_duplicates(&mut db),
         "relocate" | "undoMove" => {
             ensure!(p.ids.len() == 1, "一次只处理一个目录");
@@ -477,6 +554,10 @@ fn main() {
         update: Mutex::new(None),
         update_progress: Mutex::new(upgrade::Progress::default()),
         restarting: AtomicBool::new(false),
+        #[cfg(windows)]
+        repair_progress: Mutex::new(repair_ui::Progress::default()),
+        #[cfg(windows)]
+        repair_cancel: AtomicBool::new(false),
     });
     let media_state = state.clone();
     let artwork = Arc::new(artwork::ArtworkCache::new(&home));

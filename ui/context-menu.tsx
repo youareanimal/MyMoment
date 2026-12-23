@@ -1,9 +1,9 @@
 import { useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { createPortal } from "react-dom";
 import { menuFocusIndex, menuPosition, childMenuPosition, aimsAtSubmenu } from "./context-menu-model";
-import { Play,FolderOpen,Star,StarOff,Tags,ListVideo,FolderPlus,Scissors,Copy,TextSelect,Map,Image as ImageIcon,ChevronRight,Check } from "lucide-react";
+import { Play,FolderOpen,Star,StarOff,Tags,ListVideo,FolderPlus,Scissors,Copy,TextSelect,Map,Image as ImageIcon,ChevronRight,Check,Wrench } from "lucide-react";
 import "./context-menu.css";
-const icons:Record<string,typeof Play>={play:Play,show:FolderOpen,star:Star,unstar:StarOff,organize:Tags,toggle:ListVideo,create:FolderPlus,category:FolderOpen,cut:Scissors,copy:Copy,"select-all":TextSelect,"map-display":Map,"poster-display":ImageIcon};
+const icons:Record<string,typeof Play>={play:Play,repair:Wrench,show:FolderOpen,star:Star,unstar:StarOff,organize:Tags,toggle:ListVideo,create:FolderPlus,category:FolderOpen,cut:Scissors,copy:Copy,"select-all":TextSelect,"map-display":Map,"poster-display":ImageIcon};
 
 const candidates = "[data-mm-context],button,a[href],input,textarea,select,video,audio,[contenteditable],[role=button],[role=menuitem],[role=menuitemcheckbox]";
 const textInputs = new Set(["text", "search", "url", "tel", "email", "password"]);

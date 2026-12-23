@@ -140,7 +140,10 @@ export function FloatingPlayerWindow({ clip, caption, dossier, artwork, maskStyl
       tabIndex={-1} role="dialog" aria-labelledby="mm-player-heading" aria-modal="false"
       inert={blocked} hidden={concealed}>
       <div className="mm-playerBackdrop" aria-hidden="true">
-        {!dossier && art && <img className="pv-ambientImage" src={art} alt="" draggable={false} />}
+        {!dossier && art && <>
+          <img className="pv-ambientImage" src={art} alt="" draggable={false} />
+          <img className="pv-focusedImage" src={art} alt="" draggable={false} />
+        </>}
       </div>
       <div className="mm-playerTitlebar">
         <div className="mm-playerHandle" tabIndex={0} role="group" aria-label="移动窗口：拖动或使用方向键"

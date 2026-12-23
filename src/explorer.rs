@@ -20,14 +20,14 @@ use windows::{
         },
         UI::{
             Shell::{
-                Common::ITEMIDLIST, IFolderView2, ILIsEqual, IPersistFolder2, IShellBrowser,
+                Common::ITEMIDLIST, IFolderView2, ILIsEqual, IPersistFolder2, IShellBrowser, ShellExecuteW,
                 IShellItem, IShellWindows, SHCreateItemFromIDList, SHOpenFolderAndSelectItems,
                 SHParseDisplayName, SID_STopLevelBrowser, ShellWindows, SICHINT_CANONICAL,
             },
             WindowsAndMessaging::{
                 GetAncestor, GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId,
                 IsIconic, IsWindowVisible, SetForegroundWindow, ShowWindowAsync, GA_ROOT,
-                SW_RESTORE,
+                SW_RESTORE, SW_SHOWNORMAL,
             },
         },
     },
@@ -200,5 +200,17 @@ pub fn reveal(path: &Path) -> Result<()> {
             .spawn()
             .with_context(|| format!("无法打开文件位置（{native_error:#}）"))?;
     }
+    Ok(())
+}
+
+
+// Called only with a fingerprint-verified local recovered MP4 after explicit UI action.
+pub fn play(path:&Path)->Result<()> {
+    let _apartment=Apartment::enter()?;
+    let mut wide:Vec<u16>=path.as_os_str().encode_wide().collect();
+    ensure!(!wide.contains(&0),"修复录像路径无效");
+    wide.push(0);
+    let result=unsafe {ShellExecuteW(None,windows::core::w!("open"),PCWSTR(wide.as_ptr()),PCWSTR::null(),PCWSTR::null(),SW_SHOWNORMAL)};
+    ensure!(result.0 as isize>32,"无法通过系统播放器打开修复录像");
     Ok(())
 }

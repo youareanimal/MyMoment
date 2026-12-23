@@ -1,0 +1,8 @@
+.mm-artSourceGroup { margin-block: 16px 8px; }
+.mm-artSourceGroup h3 { margin: 0 0 8px; font-size:13px; }
+.mm-artSourceTable { border-collapse: collapse; width:100%; table-layout:fixed; font-size:12px; text-align:left; }
+.mm-artSourceTable th,.mm-artSourceTable td { padding:6px 10px; border:1px solid color-mix(in srgb,var(--ink) 13%,transparent); vertical-align:top; overflow-wrap:anywhere; }
+.mm-artSourceTable th:first-child { width:28%; }
+.mm-artSourceTable thead { background:color-mix(in srgb,var(--ink) 4%,transparent); }
+.mm-artSourceTable tbody th { font-weight:400; }
+.mm-artSourceTable small { display:block; font-size:11px; color:var(--sub); margin-top:2px; }
