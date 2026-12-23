@@ -230,6 +230,9 @@ mod tests {
             update: Mutex::new(None),
             update_progress: Mutex::new(Default::default()),
             restarting: AtomicBool::new(false),
+            duplicate_plan: Mutex::new(None),
+            repair_progress: Mutex::new(Default::default()),
+            repair_cancel: AtomicBool::new(false),
         })
     }
     fn add(db: &rusqlite::Connection, p: &Path, sidecar: &str) -> i64 {
