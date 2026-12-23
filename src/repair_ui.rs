@@ -32,6 +32,8 @@ struct ItemResult {
     detail: String,
     #[serde(skip_serializing_if="Option::is_none")]
     result_token: Option<String>,
+    #[serde(skip_serializing_if="Option::is_none")]
+    output_path: Option<String>,
 }
 const BATCH_SIZE:usize=500;
 fn dispatch_batches<T>(items:&[T],cancel:impl Fn()->bool,mut visit:impl FnMut(usize,&T,bool)){
@@ -60,19 +62,46 @@ fn yes(title:&str, text:&str)->bool {
         .set_buttons(rfd::MessageButtons::YesNo).set_level(rfd::MessageLevel::Warning)
         .show()==rfd::MessageDialogResult::Yes
 }
-fn pick_reference(source:&Path, suggested:Option<&Path>)->Option<PathBuf> {
-    if let Some(reference)=suggested {
-        let prompt=format!("推荐参考录像：\n{}\n\n请确认它与损坏录像来自同游戏、同编码、同分辨率及同帧率。缺少 moov 无法确认损坏文件的全部录制参数。\n选择“是”使用此录像；选择“否”另选。",reference.display());
-        if yes("确认推荐参考录像",&prompt) { return Some(reference.into()); }
+fn choose_reference(db:&Connection,id:i64,damaged:&Path)->Result<repair::RepairReference>{
+    let reason=match repair::recommend_auto(db,id,damaged,&clip_covers::verify_recovered_frame){
+        Ok(reference)=>return Ok(reference),
+        Err(error)=>format!("{error:#}"),
+    };
+    let mut message=format!("录像：{}\n无法安全自动选取参考录像：{}\n请手动选择同一录制设置、编码、分辨率及帧率的正常 MP4。\n选择“否”将跳过该录像。",damaged.display(),reason);
+    loop {
+        ensure!(yes("选择参考录像",&message),"{reason}；未手动选择参考录像");
+        let mut dialog=rfd::FileDialog::new().set_title("选择同录制参数的正常 MP4 参考录像").add_filter("MP4 视频",&["mp4"]);
+        if let Some(parent)=damaged.parent(){dialog=dialog.set_directory(parent);}
+        let path=dialog.pick_file().ok_or_else(||anyhow::anyhow!("{reason}；已取消手动选择"))?;
+        match repair::RepairReference::manual(damaged,path).and_then(|reference|{
+            clip_covers::verify_recovered_frame(&reference.path)?;
+            Ok(reference)
+        }){
+            Ok(reference)=>return Ok(reference),
+            Err(error)=>message=format!("无法使用所选参考录像：{error:#}\n是否重新选择？否将跳过该录像。"),
+        }
     }
-    let mut dialog=rfd::FileDialog::new().set_title("选择同录制参数的正常 MP4 参考录像").add_filter("MP4 视频", &["mp4"]);
-    if let Some(parent)=source.parent() { dialog=dialog.set_directory(parent); }
-    dialog.pick_file()
+}
+fn choose_destination(damaged:&Path,reference:&Path)->Result<PathBuf>{
+    let reason=match repair::default_destination(damaged,reference){
+        Ok(directory)=>return Ok(directory),
+        Err(error)=>format!("{error:#}"),
+    };
+    let mut message=format!("录像：{}\n无法安全保存在原目录：{}\n请选择其他本地安全文件夹。选择“否”将跳过该录像。",damaged.display(),reason);
+    loop {
+        ensure!(yes("选择其他保存位置",&message),"{reason}；未选择其他保存位置");
+        let path=rfd::FileDialog::new().set_title("选择修复后新录像的安全保存位置").pick_folder()
+            .ok_or_else(||anyhow::anyhow!("{reason}；已取消选择保存位置"))?;
+        match repair::destination_ready(&path,damaged,reference){
+            Ok(())=>return Ok(path),
+            Err(error)=>message=format!("所选保存位置不可用：{error:#}\n是否重新选择？否将跳过该录像。"),
+        }
+    }
 }
 
 pub(super) fn run(rt:&Runtime,db:&Connection,ids:&[i64],batch:bool)->Result<Value> {
     ensure!(!ids.is_empty() && (batch || ids.len()==1),"请选择待修复录像");
-    let mut plan=Vec::<(i64,PathBuf,PathBuf)>::new();
+    let mut plan=Vec::<(i64,PathBuf,repair::RepairReference,PathBuf)>::new();
     let mut results=Vec::<ItemResult>::new();
     let mut seen=std::collections::HashSet::new();
     for &id in ids.chunks(BATCH_SIZE).flatten() {
@@ -81,41 +110,32 @@ pub(super) fn run(rt:&Runtime,db:&Connection,ids:&[i64],batch:bool)->Result<Valu
             .map(|p|leaf(Path::new(&p))).unwrap_or_else(|_|format!("录像 #{id}"));
         let damaged=match repair::source(db,id) {
             Ok(path)=>path,
-            Err(e) if batch=>{results.push(ItemResult{id,name,result_token:None,status:"skipped",detail:e.to_string()});continue;}
+            Err(e) if batch=>{results.push(ItemResult{id,name,result_token:None,output_path:None,status:"skipped",detail:e.to_string()});continue;}
             Err(e)=>return Err(e),
         };
         if let Some(output)=repair::already_repaired(db,id) {
             if batch {
-                results.push(ItemResult{id,name,result_token:None,status:"skipped",detail:format!("已修复且输出重新校验通过：{}",output.display())});
+                results.push(ItemResult{id,name,result_token:None,output_path:None,status:"skipped",detail:format!("已修复且输出重新校验通过：{}",output.display())});
                 continue;
             }
             if !yes("已有修复副本",&format!("已修复且输出仍有效：{}\n仍要尝试再次修复、另存为新文件吗？",output.display())) {
                 return Ok(Value::Null);
             }
         }
-        let reference=if batch {
-            match repair::recommend_batch(db,id,&damaged)? {
-                Some(path)=>path,
-                None=>{results.push(ItemResult{id,name,result_token:None,status:"skipped",detail:"没有找到同账号、同录像类型、相近时间且容器标识一致的正常参考".into()}); continue; }
-            }
-        } else {
-            match pick_reference(&damaged,repair::recommend(db,id,&damaged)?.as_deref()) {
-                Some(path)=>path, None=>return Ok(Value::Null)
-            }
+        let reference=match choose_reference(db,id,&damaged){
+            Ok(reference)=>reference,
+            Err(error)=>{results.push(ItemResult{id,name,result_token:None,output_path:None,status:"skipped",detail:format!("{error:#}")});continue;}
         };
-        if let Err(e)=repair::validate_reference(&damaged,&reference) {
-            if batch{results.push(ItemResult{id,name,result_token:None,status:"skipped",detail:e.to_string()});continue;}
-            return Err(e);
-        }
-        plan.push((id,damaged,reference));
+        let destination=match choose_destination(&damaged,&reference.path){
+            Ok(destination)=>destination,
+            Err(error)=>{results.push(ItemResult{id,name,result_token:None,output_path:None,status:"skipped",detail:format!("{error:#}")});continue;}
+        };
+        plan.push((id,damaged,reference,destination));
     }
-    if plan.is_empty() {
+    if plan.is_empty(){
         return Ok(json!({"message":"没有可安全尝试修复的录像","items":results}));
     }
-    let Some(destination)=rfd::FileDialog::new().set_title("选择修复后新录像的保存位置").pick_folder() else {
-        return Ok(Value::Null);
-    };
-    ensure!(output_directory(&destination),"请选择游戏、系统及配置目录以外的本地文件夹");
+
     let engine_status=repair::engine_status(&rt.home,db);
     let install=!engine_status.installed;
     let setup=if engine_status.source=="unverified" {
@@ -123,9 +143,9 @@ pub(super) fn run(rt:&Runtime,db:&Connection,ids:&[i64],batch:bool)->Result<Valu
     } else if install {
         "\n首次使用将从官方 GitHub 下载约 12.5 MiB 的 untrunc（GPL-2.0），校验已固定的 SHA-256，再在应用目录临时解压；缓存后可离线修复。录像不会上传。\n上游：https://github.com/anthwlock/untrunc"
     } else {"\n已找到校验一致的官方修复引擎，本次可离线修复、无需重复下载。录像不会上传。"};
-    let references=plan.iter().take(12).map(|(_,s,r)|format!("{} ← {}",leaf(s),leaf(r))).collect::<Vec<_>>().join("\n");
-    let summary=format!("将依次尝试修复 {} 条录像，每批最多 500 条，取消将停止所有剩余批次。{} 条不符合条件已跳过。\n保存位置：{}\n\n参考录像（仅推荐，无法保证编解码参数一致）：\n{}{}\n\n只读取原件，使用临时副本，输出新文件且不会覆盖旧文件。修复可能失败、部分恢复或有音画偏差；即使通过结构和单帧解码，也不能保证整段完整。{}",
-        plan.len(),results.len(),destination.display(),references,if plan.len()>12 {"\n其余将按相同规则处理"}else{""},setup);
+    let references=plan.iter().take(12).map(|(_,s,r,d)|format!("{} ← {}（{}）\n保存：{}",leaf(s),r.path.display(),if r.automatic(){"自动核对"}else{"手动选择"},d.display())).collect::<Vec<_>>().join("\n");
+    let summary=format!("将依次尝试修复 {} 条录像，每批最多 500 条，取消将停止所有剩余批次。{} 条不符合条件已跳过。\n默认在各原件目录另存 *_repaired.mp4，重名自动加序号；不可安全写入时使用已选择的备选位置。\n\n参考及输出位置（缺少 moov 无法确认原始全部编码参数）：\n{}{}\n\n只读取原件，使用临时副本，输出新文件且不会覆盖旧文件。修复可能失败、部分恢复或有音画偏差；即使通过结构和单帧解码，也不能保证整段完整。{}",
+        plan.len(),results.len(),references,if plan.len()>12 {"\n其余将按相同规则处理"}else{""},setup);
     if !yes("确认录像修复（保留原件）",&summary) { return Ok(Value::Null); }
     struct Reset<'a>(&'a Runtime);
     impl Drop for Reset<'_> {
@@ -145,25 +165,25 @@ pub(super) fn run(rt:&Runtime,db:&Connection,ids:&[i64],batch:bool)->Result<Valu
     let engine=match repair::prepare_engine(&rt.home,db,install,&|p|update(p,0,"untrunc",&results),&cancel) {
         Ok(e)=>e,
         Err(e) if batch=>{
-            for (id,damaged,_) in plan {results.push(ItemResult{id,name:leaf(&damaged),result_token:None,status:if cancel() {"skipped"}else{"failed"},detail:format!("引擎准备失败或已取消；{e:#}")});}
+            for (id,damaged,_,_) in plan {results.push(ItemResult{id,name:leaf(&damaged),result_token:None,output_path:None,status:if cancel() {"skipped"}else{"failed"},detail:format!("引擎准备失败或已取消；{e:#}")});}
             return Ok(json!({"message":"修复引擎准备失败，未改动原文件","items":results}));
         }
         Err(e)=>return Err(e),
     };
-    dispatch_batches(&plan,&cancel,|index,(id,damaged,reference),cancelled|{
+    dispatch_batches(&plan,&cancel,|index,(id,damaged,reference,destination),cancelled|{
             let name=leaf(damaged);
-            if cancelled{results.push(ItemResult{id:*id,name,result_token:None,status:"skipped",detail:"用户已取消批量修复".into()});return;}
+            if cancelled{results.push(ItemResult{id:*id,name,result_token:None,output_path:None,status:"skipped",detail:"用户已取消批量修复".into()});return;}
             let progress=|p|update(p,index+1,&name,&results);
-            let result=repair::repair(db,*id,reference,&destination,&engine,&progress,&clip_covers::verify_recovered_frame,&cancel);
+            let result=repair::repair(db,*id,reference,destination,&engine,&progress,&clip_covers::verify_recovered_frame,&cancel);
             match result {
                 Ok(path)=>{
                     let (status,result_token,notice)=match repair::record_repaired(db,*id,&path) {
                         Ok(token)=>("success",Some(token),String::new()),
                         Err(error)=>("exported",None,format!("；未能登记本次修复结果，不能在软件内预览、收录或替换。请按以上路径查看新文件。{error:#}")),
                     };
-                    results.push(ItemResult{id:*id,name,status,result_token,detail:format!("新文件：{}（结构和单帧解码通过，尚需检查完整播放）{}",path.display(),notice)});
+                    results.push(ItemResult{id:*id,name,status,result_token,output_path:Some(path.to_string_lossy().into_owned()),detail:format!("结构和单帧解码通过，尚需检查完整播放{}",notice)});
                 },
-                Err(e)=>results.push(ItemResult{id:*id,name,result_token:None,status:if cancel(){"skipped"}else{"failed"},detail:format!("{e:#}")}),
+                Err(e)=>results.push(ItemResult{id:*id,name,result_token:None,output_path:None,status:if cancel(){"skipped"}else{"failed"},detail:format!("{e:#}")}),
             }
     });
     let good=results.iter().filter(|item|item.status=="success").count();
