@@ -224,7 +224,7 @@ test("automatic wallpaper accent uses a representative hue; default text stays g
   const {wallpaperAccent}=await import("../ui/mask-color.ts");
   assert.equal(defaultTextAccent.lol,"#d2ae72");
   assert.equal(defaultTextAccent.val,"#ffffff");
-  assert.equal(defaultPair().val.accentSource,"wallpaper");
+  assert.equal(defaultPair().val.accentSource,"manual");
   // Dark saturated stripes still yield color; a pure gray image does not.
   const blue=wallpaperAccent([14,42,130,255,15,41,126,255,5,5,5,255],"#07131d");
   const red=wallpaperAccent([130,18,30,255,126,20,36,255,5,5,5,255],"#0e151a");
@@ -244,6 +244,39 @@ test("transparent menu contrast uses rendered wallpaper, not the dark auto mask"
   assert.equal(contextMaskInk("#777777",100,"#07131d","#d2ae72"),"#000000");
   assert.equal(contextMaskInk("#07131d",0,"#07131d","#d2ae72"),"#d2ae72");
   assert.equal(visibleWallpaperTone(undefined,"#0e151a",94),"#0e151a");
+});
+
+test("recording preview defaults to the original and round-trips one shared choice", () => {
+  const config = defaultConfig();
+  const request = layout => JSON.stringify({...JSON.parse(serializeAppearance(config)), layout});
+  const resolve = layout => parseAppearance(request(layout)).layout.playerLayout ?? "classic";
+  assert.equal(config.layout.playerLayout ?? "classic", "classic");
+  assert.equal(resolve(config.layout), "classic");
+  assert.equal(resolve({...config.layout, playerLayout: "unknown"}), "classic");
+  for (const choice of ["classic","dossier"]) {
+    config.layout.playerLayout = choice;
+    const saved = serializeAppearance(config);
+    for (const game of ["lol", "val"]) assert.equal(parseAppearance(saved, game).layout.playerLayout, choice);
+  }
+});
+
+test("fixed per-game factory accents do not reinterpret old wallpaper or manual preferences", () => {
+  const pair = defaultPair(); // Both first launch and "恢复当前游戏外观" use defaultAppearance.
+  assert.deepEqual([pair.lol.accent, pair.val.accent], ["#c2a46b", "#cd3c3c"]);
+  for (const g of ["lol","val"]) {
+    assert.deepEqual(defaultAppearance(g),pair[g]);
+    assert.equal(pair[g].accentSource,"manual");
+    assert.equal(pair[g].menuScrim,0);
+  }
+  for (const [game,oldHue,newHue] of [["lol","#d2ae72","#c2a46b"],["val","#f04d61","#cd3c3c"]]) {
+    for (const [props,expected] of [[{}, "wallpaper"],[{accent:"broken"}, "wallpaper"],
+        [{accent:oldHue.toUpperCase()},"wallpaper"],[{accent:newHue},"manual"],
+        [{accent:oldHue,accentSource:"manual"},"manual"],[{accent:newHue,accentSource:"wallpaper"},"wallpaper"]]) {
+      const result = parseAppearance(doc(props, props),game).profiles[game];
+      assert.equal(result.accentSource,expected);
+      if (/^#[a-f0-9]{6}$/i.test(props.accent)) assert.equal(result.accent,props.accent.toLowerCase());
+    }
+  }
 });
 
 test("poster layout settings span the appearance grid in two columns",()=>{

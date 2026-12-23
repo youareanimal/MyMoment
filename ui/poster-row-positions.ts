@@ -3,12 +3,19 @@ import {isMoved, placementOffset, textParts, type TextPlacement, type TextPart} 
 type Offset={x:number,y:number};
 const stripeSelector=".accountMatch > .stripe";
 let pending:TextPlacement|undefined;
-let sharedTextRails=false;
+const measuredParts=textParts.filter(k=>k!=="hero");
 let refresh:(()=>void)|undefined;
 
 export function applyTextPositions(positions?:TextPlacement, shared=false){
   pending=positions;
-  sharedTextRails=shared;
+  // Store percentages, never pixels or coordinates derived from a different row.
+  const root=document.documentElement,hero=positions?.hero;
+  root.toggleAttribute("data-mm-hero-position",isMoved(hero));
+  root.toggleAttribute("data-mm-hero-free",isMoved(positions?.result));
+  root.toggleAttribute("data-mm-hero-shared",shared);
+  for(const [k,v] of Object.entries({"--mm-hpos":Math.max(0,hero?.x??0)/100,"--mm-hneg":Math.min(0,hero?.x??0)/100,"--mm-hvert":(hero?.y??0)/100})){
+    const value=String(v);if(root.style.getPropertyValue(k)!==value)root.style.setProperty(k,value);
+  }
   refresh?.();
 }
 
@@ -30,6 +37,18 @@ export function sharedHeroTextWidth(copy:HTMLElement){
 export function mountTextPositions(root:HTMLElement){
   let frame=0;
   let monitoring=false, needsRows=false;
+  let width:number|undefined,releaseFrame=0;
+  const stageWidth=new ResizeObserver(()=>{
+    const next=root.querySelector<HTMLElement>(".stage > main")?.clientWidth;
+    if(next&&width!==undefined&&next!==width){
+      root.dataset.mmRefreshRails="";
+      void root.offsetWidth;
+      cancelAnimationFrame(releaseFrame);
+      releaseFrame=requestAnimationFrame(()=>{delete root.dataset.mmRefreshRails;releaseFrame=0;});
+    }
+    if(next)width=next;
+  });
+  stageWidth.observe(root);const stage=root.querySelector(".stage");if(stage)stageWidth.observe(stage);
   const offsets=new Map<HTMLElement,Offset>();
   const rows=new Set<HTMLElement>();
   const onscreen=new Set<HTMLElement>();
@@ -72,19 +91,6 @@ export function mountTextPositions(root:HTMLElement){
     draw();
   }
   const nameOf=(el:HTMLElement)=>el.dataset.posterCopy as TextPart;
-  function firstPaintedTextX(el:HTMLElement):number {
-    const walker=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);
-    const range=document.createRange();
-    let left=Infinity;
-    for(let node=walker.nextNode();node;node=walker.nextNode()){
-      if(!node.textContent?.trim())continue;
-      range.selectNode(node);
-      const parent=node.parentElement?.getBoundingClientRect();
-      for(const r of range.getClientRects())if(r.width>0)
-        left=Math.min(left,Math.max(r.left,parent?.left??r.left));
-    }
-    return left;
-  }
   function draw(){
     frame=0;
     const positions=pending;
@@ -110,7 +116,7 @@ export function mountTextPositions(root:HTMLElement){
       // Do not force the inner layout of off-screen content-visibility rows.
       if(!box.width||box.bottom< -160||box.top>innerHeight+160)continue;
       const arrow=row.querySelector(".matchExpand svg")?.getBoundingClientRect();
-      for(const name of textParts){
+      for(const name of measuredParts){
         if(!isMoved(positions[name]))continue;
         const el=row.querySelector<HTMLElement>('[data-poster-copy="'+name+'"]');
         if(el?.textContent?.trim())picked.push({box,el,arrow});
@@ -128,18 +134,7 @@ export function mountTextPositions(root:HTMLElement){
       // Use the CSS container breakpoint, and keep the stored position intact.
       const auto=getComputedStyle(el).getPropertyValue("--mmp-row-auto-placement").trim()==="1";
       const anchor=now.left-box.left-base.x;
-      const heroRail=sharedTextRails&&nameOf(el)==="hero"&&!auto;
-      const measure=heroRail?sharedHeroTextWidth(el):now.width;
-      let x=auto?0:placementOffset(anchor,measure,6,right,p.x);
-      if(heroRail)x=Math.min(x,placementOffset(anchor,now.width,6,right,100));
-      if(!auto&&nameOf(el)==="hero"&&x>0&&!isMoved(positions.result)){
-        const result=el.parentElement?.querySelector<HTMLElement>('[data-poster-copy="result"]');
-        const edge=now.right-base.x;
-        // On a wide row, retain the authored hero position wherever it still
-        // leaves room for the result. Centered columns often have empty margins.
-        if(result&&edge+x+8>result.getBoundingClientRect().left)
-          x=Math.max(0,Math.min(x,firstPaintedTextX(result)-edge-8));
-      }
+      const x=auto?0:placementOffset(anchor,now.width,6,right,p.x);
       return {el,base,x,y:placementOffset(now.top-box.top-base.y,now.height,4,box.height-4,p.y)};
     });
     for(const {el,base,x,y} of next){
@@ -158,7 +153,7 @@ export function mountTextPositions(root:HTMLElement){
     for(const el of offsets.keys())clear(el);
   }
   function reconcile(){
-    if(!textParts.some(k=>isMoved(pending?.[k]))){stop();return;}
+    if(!measuredParts.some(k=>isMoved(pending?.[k]))){stop();return;}
     if(!monitoring){
       monitoring=true;needsRows=true;
       watch.observe(root,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:["data-centered"]});
@@ -173,5 +168,5 @@ export function mountTextPositions(root:HTMLElement){
     queue();
   }
   refresh=reconcile;reconcile();
-  return ()=>{if(refresh===reconcile)refresh=undefined;stop();};
+  return ()=>{if(refresh===reconcile)refresh=undefined;stop();stageWidth.disconnect();cancelAnimationFrame(releaseFrame);delete root.dataset.mmRefreshRails;};
 }

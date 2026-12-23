@@ -1,6 +1,7 @@
 //! Cache only predefined public artwork keys, independently of recordings and accounts.
 pub mod queue;
 mod tencent;
+mod skin_labels;
 mod val_portrait_png;
 
 use crate::artwork_status::{failure_reason, Details, Fault, Phase, Reason, Reporter, Source};
@@ -160,6 +161,24 @@ static VAL_MAP_ART: LazyLock<ValMapArtwork> = LazyLock::new(|| {
         .expect("checked VALORANT map artwork index")
 });
 
+// Only checked-in game identities can select a public asset; never interpolate recording values.
+#[derive(Deserialize)]
+struct ValModeIcon { path: String, size: u32 }
+static VAL_MODE_ICONS: LazyLock<HashMap<String, ValModeIcon>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../ui/valorant-mode-icons.json")).expect("checked VAL mode icons")
+});
+fn val_mode_icon(key: &str) -> Option<&'static ValModeIcon> {
+    VAL_MODE_ICONS.get(key.strip_prefix("val-mode-")?)
+}
+impl ValModeIcon {
+    fn url(&self) -> String {
+        format!("{VAL_CDRAGON_HOST}/latest/shootergame/content/ui/{}", self.path)
+    }
+    fn valid(&self, bytes: &[u8]) -> bool {
+        valid_game_icon(bytes, self.size) && bytes.ends_with(b"\0\0\0\0IEND\xae\x42\x60\x82")
+    }
+}
+
 fn val_map_image(key: &str) -> Option<&'static ValMapImage> {
     key.strip_prefix("val-map-")?;
     VAL_MAP_ART.images.get(&VAL_MAP_ART.maps.get(key)?.asset)
@@ -297,6 +316,7 @@ fn accepted(key: &str) -> bool {
             || val_agent_slug(key).is_some()
             || val_map_slug(key).is_some()
             || val_map_image(key).is_some()
+            || val_mode_icon(key).is_some()
             || game_icon(key).is_some()
             || tencent_val_avatar(key).is_some()
             || skin_id(key).is_some())
@@ -505,6 +525,11 @@ impl<K, T> Default for SharedMetadata<K, T> {
 }
 
 impl<K: Copy + Eq + Hash, T> SharedMetadata<K, T> {
+    // Offline lookups never wait on or start a network request.
+    fn ready(&self, key: K) -> Option<Arc<T>> {
+        self.entries.lock().ok()?.get(&key)?.get()?.as_ref().ok()?.clone()
+    }
+
     fn load(&self, key: K, fetch: impl FnOnce() -> Result<Option<T>>) -> Result<Option<Arc<T>>> {
         let slot = self.entries.lock().expect("metadata index").entry(key).or_default().clone();
         // The index lock is gone before doing I/O; only callers for this metadata key wait.
@@ -622,6 +647,7 @@ pub struct ArtworkCache {
     versions: SharedMetadata<(), String>,
     skins: SharedMetadata<i64, SkinIndex>,
     tencent_skins: SharedMetadata<i64, tencent::SkinIndex>,
+    zh_labels: SharedMetadata<i64, HashMap<i64, String>>,
 }
 
 impl ArtworkCache {
@@ -643,6 +669,7 @@ impl ArtworkCache {
             versions: SharedMetadata::default(),
             skins: SharedMetadata::default(),
             tencent_skins: SharedMetadata::default(),
+            zh_labels: SharedMetadata::default(),
         }
     }
 
@@ -659,6 +686,9 @@ impl ArtworkCache {
     }
 
     fn cached_artwork(&self, key: &str, folder: &Path, path: &Path) -> Option<Vec<u8>> {
+        if let Some(icon) = val_mode_icon(key) {
+            return read_cached(folder, path).filter(|bytes| icon.valid(bytes));
+        }
         if let Some((_, size)) = game_icon(key) {
             return read_cached(folder, path).filter(|bytes| valid_game_icon(bytes, size));
         }
@@ -773,6 +803,12 @@ impl ArtworkCache {
     }
 
     fn download(&self, key: &str, report: &Reporter<'_>) -> Result<Option<DecodedImage>> {
+        if let Some(icon) = val_mode_icon(key) {
+            return self.fetch_image_checked(&icon.url(), report, |_, bytes| {
+                ensure!(icon.valid(bytes), InvalidPayload("invalid VAL mode icon"));
+                Ok(())
+            });
+        }
         if let Some(hero) = key.strip_prefix("lol-portrait-") {
             return first_available(|| self.download_tencent_avatar_lol(hero, report),
                 || self.download_existing(key, report));
@@ -1253,6 +1289,31 @@ mod tests {
     const ABYSS: &str = "val-map-224B0A95-48B9-F703-1BD8-67ACA101A61F";
     const SUMMIT: &str = "val-map-756DA597-416B-C0F2-F47B-AFBDF28670BC";
     const SUNSET: &str = "val-map-92584FBE-486A-B1B2-9FAA-39B0F486B498";
+
+    #[test]
+    fn val_mode_icons_only_accept_curated_paths_and_complete_size_matched_pngs() {
+        let base = format!("{VAL_CDRAGON_HOST}/latest/shootergame/content/ui/");
+        for id in VAL_MODE_ICONS.keys() {
+            let key = format!("val-mode-{id}");
+            let icon = val_mode_icon(&key).unwrap();
+            assert!(is_accepted(&key) && is_val_key(&key));
+            let (folder, name) = icon.path.rsplit_once('/').unwrap();
+            assert!(matches!(folder, "shared/icons/modes" | "textures/icons/gamemodes"));
+            assert!(name.strip_suffix(".png").unwrap().bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'));
+            assert!(icon.url().starts_with(&base));
+        }
+        assert!(val_mode_icon("val-mode-shootingrange").unwrap().path.ends_with("/ui_icon_modes_bot.png"));
+        let draft = val_mode_icon("val-mode-abilitydraftarena").unwrap();
+        assert!(draft.path.ends_with("/tx_ui_icon_gamemode_abilitydraft.png"));
+        assert!(!draft.valid(JPEG));
+        for key in ["val-mode-../xxx", "val-mode-unknown", "val-mode-RangeV2", "val-mode-AbilityDraftAgent"] {
+            assert!(!is_accepted(key));
+        }
+        let cache_root = tempfile::tempdir().unwrap();
+        let cache = ArtworkCache::new(cache_root.path());
+        let key = "val-mode-abilitydraftarena";
+        assert!(cache.get_with(key, false, |_| panic!("unexpected network access in cache-only mode")).is_none());
+    }
 
     #[test]
     fn val_map_assets_are_allowlisted_and_checked_as_complete_pngs() {

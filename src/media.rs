@@ -150,33 +150,3 @@ fn external(p: &Path) -> Result<Info> {
         duration,
     })
 }
-pub fn thumbnail(path: &Path, cache: &Path, id: i64, stamp: i64) -> Result<PathBuf> {
-    std::fs::create_dir_all(cache)?;
-    let dest = cache.join(format!("{id}-{stamp}.jpg"));
-    if !dest.is_file() {
-        let res = tool("ffmpeg.exe")?
-            .args(["-nostdin", "-ss", "0", "-threads", "2", "-i"])
-            .arg(path)
-            .args([
-                "-an",
-                "-frames:v",
-                "1",
-                "-vf",
-                "scale=480:-2",
-                "-q:v",
-                "4",
-                "-f",
-                "image2pipe",
-                "-c:v",
-                "mjpeg",
-                "pipe:1",
-            ])
-            .output()?;
-        ensure!(
-            res.status.success() && res.stdout.starts_with(&[255, 216]),
-            "无法提取封面"
-        );
-        std::fs::write(&dest, res.stdout)?;
-    }
-    Ok(dest)
-}

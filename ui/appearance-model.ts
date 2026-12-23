@@ -56,6 +56,8 @@ export type AppearanceLayout = Record<keyof typeof layoutRanges, number> & {
   typography: "official" | "original";
   chineseTypography?: "original" | "sourcehan";
   fontSettings?: FontSettings;
+  // Absent in old settings (and on reset): use the original player layout.
+  playerLayout?: "classic" | "dossier";
   // Optional in revision 5; older appearance exports default to no item borders.
   itemBorders?: boolean;
   // One percentage of row width for both games; absent means the original default.
@@ -82,9 +84,12 @@ export type AppearanceProfile = Record<NumberKey, number> & {
 export type AppearancePair = Record<AppearanceGame, AppearanceProfile>;
 export type AppearanceConfig = { profiles: AppearancePair; layout: AppearanceLayout; panelBlur: number };
 export const defaultTextAccent = {lol:"#d2ae72",val:"#ffffff"} as const;
+// Pre-manual-default factory hues remain the legacy migration and wallpaper
+// sampling fallbacks. Never compare old preferences to new factory colors.
+export const wallpaperFallbackAccent = {lol:"#d2ae72",val:"#f04d61"} as const;
 const palettes = {
-  lol: { accent: "#d2ae72", base: "#07131d", ink: "#f3e7d0" },
-  val: { accent: "#f04d61", base: "#0e151a", ink: "#f0edef" },
+  lol: { accent: "#c2a46b", base: "#07131d", ink: "#f3e7d0" },
+  val: { accent: "#cd3c3c", base: "#0e151a", ink: "#f0edef" },
 };
 const object = (x: unknown): Record<string, unknown> | undefined =>
   x !== null && typeof x === "object" && !Array.isArray(x)
@@ -161,7 +166,7 @@ export function migrateLiveBottomGlow(config: AppearanceConfig, preferred: Appea
 export function defaultAppearance(game: AppearanceGame): AppearanceProfile {
   return {
     ...palettes[game],
-    accentSource:"wallpaper",
+    accentSource:"manual",
     paper: "builtin",
     panelOpacity: 100,
     sidebarScrim: 81,
@@ -205,11 +210,11 @@ function normalize(game: AppearanceGame, obj: Record<string, unknown>): Appearan
   }
   for (const key of Object.keys(appearanceRanges) as NumberKey[])
     out[key] = bounded(obj[key], appearanceRanges[key], out[key]);
-  // Continue honoring colors explicitly different from the old factory hue.
-  // Older settings did not distinguish untouched defaults from selecting the
-  // same exact value; the old factory color uses the new automatic default.
-  out.accentSource = obj.accentSource === "manual" || (obj.accentSource !== "wallpaper" && out.accent !== palettes[game].accent)
-    ? "manual" : "wallpaper";
+  // Pre-source profiles inferred "custom" only from a valid color different
+  // from the factory hue at that time. Explicit current choices always win.
+  const savedAccent = isMaskColor(obj.accent) ? obj.accent.toLowerCase() : undefined;
+  out.accentSource = obj.accentSource === "manual" || obj.accentSource === "wallpaper"
+    ? obj.accentSource : savedAccent && savedAccent !== wallpaperFallbackAccent[game] ? "manual" : "wallpaper";
   // Legacy region opacities remain importable for older clients; the
   // unified mask deliberately uses the previous menu value (default 0).
   if (isMaskColor(obj.textAccent)) out.textAccent = obj.textAccent.toLowerCase();
@@ -234,6 +239,7 @@ function normalizeLayout(obj: Record<string, unknown>): AppearanceLayout {
     chineseTypography: obj.chineseTypography === "sourcehan" ? "sourcehan" : "original",
     font: bounded(obj.font, layoutRanges.font, defaults.font),
     spacing: bounded(obj.spacing, layoutRanges.spacing, defaults.spacing),
+    ...(obj.playerLayout === "classic" || obj.playerLayout === "dossier" ? { playerLayout: obj.playerLayout } : {}),
     ...(typeof obj.itemBorders === "boolean" ? { itemBorders: obj.itemBorders } : {}),
     ...(typeof matchSpotlight === "number" && Number.isFinite(matchSpotlight)
       ? { matchSpotlight: bounded(matchSpotlight, matchSpotlightRange, defaultMatchSpotlight) } : {}),

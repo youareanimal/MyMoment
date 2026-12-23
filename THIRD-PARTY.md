@@ -4,12 +4,11 @@
 
 参考 [WonderfulUI 的 ACLOS 格式说明](https://github.com/WizisCool/WonderfulUI/blob/e6925a083598b1faecce6478a02357d89cf5be01/docs/ACLOS_FORMAT.md) 和[架构说明](https://github.com/WizisCool/WonderfulUI/blob/e6925a083598b1faecce6478a02357d89cf5be01/docs/ARCHITECTURE.md)。对应上游项目使用 [GPL-3.0-or-later](https://github.com/WizisCool/WonderfulUI/blob/e6925a083598b1faecce6478a02357d89cf5be01/LICENSE)。本项目按公开格式和本机只读验证结果独立实现，无上游源码、资源或构建产物随包分发。
 
-## FFmpeg 与 FFprobe
+## 可选媒体探测工具（FFprobe）
 
-- [FFmpeg 官网下载页](https://ffmpeg.org/download.html) 列出了 [BtbN Windows builds](https://github.com/BtbN/FFmpeg-Builds/releases)。
-- 交付使用独立进程运行的 LGPL shared 版本，版本字符串为 n9.1-34-g0cad0744d7-20261214。来源压缩包为 ffmpeg-n9.1-latest-win64-lgpl-shared-9.1.zip。
-- 下载时与上游发布的 SHA-256 核对通过。摘要为 98c78677f98c0088b0d777793841aeb3776ae1d0f8b38cb0459333a8b85ed24f。latest 链接会更新，请核对版本和摘要。
-- [对应 FFmpeg 源码](https://github.com/FFmpeg/FFmpeg/tree/0cad0744d7) · [构建工程](https://github.com/BtbN/FFmpeg-Builds) · [LGPL v3](https://www.gnu.org/licenses/lgpl-3.0.html) · [GPL v3](https://www.gnu.org/licenses/gpl-3.0.html)。原包许可证随附在 tools/LICENSE.txt。未修改这些可执行文件和共享库。FFmpeg 和 FFprobe 可单独替换，构建参数可用 tools/ffmpeg.exe -buildconf 查看。
+Windows 便携发布包不包含 FFmpeg、FFprobe 或其共享库。录像封面使用 Windows 自带的 [MediaComposition](https://learn.microsoft.com/uwp/api/windows.media.editing.mediacomposition.getthumbnailasync) 取帧，不会搜索 PATH 或调用游戏中的媒体工具。
+
+手动导入 WebM 时，可从 [FFmpeg 官方下载页](https://ffmpeg.org/download.html) 列出的 Windows 构建获取 FFprobe，将 `ffprobe.exe` 及该构建所需的共享库置于程序旁的 `tools` 目录。请遵循所选构建的许可证与校验说明；[FFmpeg 许可说明](https://ffmpeg.org/legal.html)。
 
 ## 应用依赖
 

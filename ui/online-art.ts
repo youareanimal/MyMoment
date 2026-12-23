@@ -1,3 +1,5 @@
+import { isValModeIconKey } from "./val-mode-icon.ts";
+
 export const artKey = (value: string) =>
   value.normalize("NFKC").toLowerCase().replace(/[\p{P}\p{Z}\s]/gu, "");
 
@@ -29,6 +31,6 @@ export function lolMapId(path: string) {
 }
 
 export function artworkUrl(key: string | undefined, epoch: number, localOnly: boolean) {
-  if (!key || !/^(?:lol-(?:(?:portrait|splash|centered)-[A-Za-z0-9]{1,40}|centered-skin-[1-9]\d{0,8}|map-(?:11|12)|badge-(?:rift|aram)|skin-[1-9]\d{0,7})|val-(?:portrait|splash|map)-[A-F0-9]{8}(?:-[A-F0-9]{4}){3}-[A-F0-9]{12}|val-(?:agent|map-page)-[a-z0-9-]{1,40}|game-icon-(?:lol|val))$/.test(key)) return;
+  if (!key || (!isValModeIconKey(key) && !/^(?:lol-(?:(?:portrait|splash|centered)-[A-Za-z0-9]{1,40}|centered-skin-[1-9]\d{0,8}|map-(?:11|12)|badge-(?:rift|aram)|skin-[1-9]\d{0,7})|val-(?:portrait|splash|map)-[A-F0-9]{8}(?:-[A-F0-9]{4}){3}-[A-F0-9]{12}|val-(?:agent|map-page)-[a-z0-9-]{1,40}|game-icon-(?:lol|val))$/.test(key))) return;
   return "http://moment.localhost/art/" + key + "?v=" + epoch + (localOnly ? "&local=1" : "");
 }

@@ -3,6 +3,7 @@
 mod explorer;
 #[cfg(windows)]
 mod native_context_menu;
+mod clip_covers;
 
 use anyhow::{ensure, Context, Result};
 use moment::artwork::queue::{ArtResult, ArtworkQueue};
@@ -33,7 +34,7 @@ struct Runtime {
     watcher: Mutex<Option<RecommendedWatcher>>,
     dirty: Arc<AtomicBool>,
     scan_phase: AtomicU8,
-    thumbs: Mutex<()>,
+    thumbs: Arc<clip_covers::Covers>,
     update: Mutex<Option<upgrade::UpdateInfo>>,
     update_progress: Mutex<upgrade::Progress>,
     restarting: AtomicBool,
@@ -304,25 +305,6 @@ async fn action(app: tauri::AppHandle, state: tauri::State<'_, Arc<Runtime>>, pa
     }
     Ok(result)
 }
-fn cover(rt: &Runtime, db: &Connection, id: i64, p: &Path) -> Result<Vec<u8>> {
-    let (s,stamp):(String,i64)=db.query_row("SELECT coalesce(nullif(o.poster,''),v.cover),v.stamp FROM videos v LEFT JOIN official o ON v.key=o.key AND v.size=o.size WHERE id=?1",[id],|r|Ok((r.get(0)?,r.get(1)?)))?;
-    let img = PathBuf::from(s);
-    if img.parent() == p.parent()
-        && regular(&img)
-        && img
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("jpeg") || e.eq_ignore_ascii_case("jpg"))
-        && img.metadata()?.len() < 15_000_000
-    {
-        let bytes = std::fs::read(img)?;
-        if bytes.starts_with(&[255, 216]) {
-            return Ok(bytes);
-        }
-    }
-    let _lock = rt.thumbs.lock().unwrap();
-    let jpg = media::thumbnail(p, &rt.home.join("thumbnails"), id, stamp)?;
-    Ok(std::fs::read(jpg)?)
-}
 fn interval(range: &str, total: u64) -> Option<(u64, u64)> {
     if total == 0 {
         return None;
@@ -354,13 +336,6 @@ fn serve(rt: &Runtime, req: Request<Vec<u8>>) -> Result<Response<Vec<u8>>> {
     let mut b = Response::builder()
         .header("Access-Control-Allow-Origin", "http://tauri.localhost")
         .header("X-Content-Type-Options", "nosniff");
-    if kind == "cover" {
-        let data = cover(rt, &db, id, &p)?;
-        return Ok(b
-            .header("Content-Type", "image/jpeg")
-            .header("Cache-Control", "private, max-age=3600")
-            .body(data)?);
-    }
     ensure!(kind == "video", "route");
     drop(db);
     let mut f = File::open(&p)?;
@@ -498,7 +473,7 @@ fn main() {
         watcher: Mutex::new(None),
         dirty: Arc::new(AtomicBool::new(false)),
         scan_phase: AtomicU8::new(0),
-        thumbs: Mutex::new(()),
+        thumbs: Arc::new(clip_covers::Covers::default()),
         update: Mutex::new(None),
         update_progress: Mutex::new(upgrade::Progress::default()),
         restarting: AtomicBool::new(false),
@@ -508,10 +483,11 @@ fn main() {
     // Keep both artwork stages outside the shared media/IPC blocking pool.
     let artwork_statuses = Arc::new(StatusLedger::default());
     let lol_art = ArtworkQueue::new(artwork.clone(), "lol", artwork_statuses.clone());
-    let val_art = ArtworkQueue::new(artwork, "val", artwork_statuses.clone());
+    let val_art = ArtworkQueue::new(artwork.clone(), "val", artwork_statuses.clone());
     let builder = tauri::Builder::default()
         .manage(state)
         .manage(artwork_statuses)
+        .manage(artwork)
         .register_asynchronous_uri_scheme_protocol("moment", move |_ctx, req, resp| {
             if let Some(key) = req
                 .uri()
@@ -533,6 +509,14 @@ fn main() {
                 let reply = move |result| resp.respond(art_response(result, head));
                 if reload { queue.submit_reload(key, online, request, reply); }
                 else { queue.submit_tracked(key, online, request, reply); }
+                return;
+            }
+            if req.uri().path().starts_with("/cover/") {
+                let rt = media_state.clone();
+                tauri::async_runtime::spawn(async move {
+                    let out = clip_covers::respond(rt, req).await.unwrap_or_else(|_| request_status(404));
+                    resp.respond(out);
+                });
                 return;
             }
             let rt = media_state.clone();
@@ -562,6 +546,7 @@ fn main() {
     let builder = builder.invoke_handler(tauri::generate_handler![
         action,
         artwork_status,
+        preview_skin_label,
         artwork_reload,
         appearance_config
     ]);
@@ -569,6 +554,7 @@ fn main() {
     let builder = builder.invoke_handler(tauri::generate_handler![
         action,
         artwork_status,
+        preview_skin_label,
         artwork_reload,
         finish_test,
         appearance_config
@@ -576,6 +562,12 @@ fn main() {
     builder
         .run(tauri::generate_context!())
         .expect("无法启动 MyMoment");
+}
+#[tauri::command]
+async fn preview_skin_label(cache: tauri::State<'_, Arc<artwork::ArtworkCache>>, skin_id: i64, local_only: bool) -> Result<Option<String>, String> {
+    let cache = cache.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || cache.preview_skin_label(skin_id, local_only || cfg!(feature = "smoke")))
+        .await.map_err(|_| "皮肤名称暂时不可用".to_owned())
 }
 #[tauri::command]
 fn artwork_reload(state: tauri::State<'_, Arc<StatusLedger>>, request: RequestKey) -> bool {

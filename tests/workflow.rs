@@ -210,9 +210,9 @@ fn incomplete_match_turns_videos_abnormal() {
 }
 
 #[test]
-fn placeholder_range_and_custom_matches_are_abnormal() {
+fn val_special_modes_are_normal_but_custom_and_unexplained_missing_agents_stay_abnormal() {
     let mut t = setup();
-    let dir = t.env.videos.join("wonderfulVideos12345").join(ACCOUNT);
+    let dir = t.env.videos.join("wonderfulVideos12345");
     let ability = video(&dir, "ability.mp4");
     let range = video(&dir, "range.mp4");
     let custom = video(&dir, "custom.mp4");
@@ -240,10 +240,10 @@ fn placeholder_range_and_custom_matches_are_abnormal() {
     )
     .unwrap();
     let s = scan(&mut t.db, &t.env).unwrap();
-    assert_eq!(s.abnormal, 4);
+    assert_eq!((s.abnormal, s.linked), (2, 2));
     for (p, label) in [
-        (&ability, "无法识别名字"),
-        (&range, "靶场"),
+        (&ability, ""),
+        (&range, ""),
         (&custom, "自定义游戏"),
         (&unnamed, "无法识别名字"),
     ] {
@@ -256,6 +256,96 @@ fn placeholder_range_and_custom_matches_are_abnormal() {
             )
             .unwrap();
         assert_eq!(got, label);
+    }
+}
+
+#[test]
+fn rescan_repairs_only_verified_special_mode_labels_without_reprobing_media() {
+    let mut t = setup();
+    let dir = t.env.profile.join("synthetic-val-modes");
+    fs::create_dir(&dir).unwrap();
+    add_source(&t.db, "val", &dir).unwrap();
+    // Exercise the persisted, normalized recording index, not the game client's data.
+    let cases = [
+        ("range", "shootingrange", "RangeV2", "", "靶场", ""),
+        ("draft", "AbilityDraftArena", "AbilityDraft", "AbilityDraftAgent", "无法识别名字", ""),
+        ("map_only", "", "RangeV2", "", "靶场", ""),
+        ("named", "shootingrange", "Range", "Neon", "靶场", ""),
+        ("broken", "shootingrange", "RangeV2", "", "", "缺少 moov"),
+        ("ordinary", "competitive", "Ascent", "", "无法识别名字", "无法识别名字"),
+        ("wrong_mode", "competitive", "AbilityDraft", "AbilityDraftAgent", "", "无法识别名字"),
+        ("padded", "competitive", "Ascent", " AbilityDraftAgent ", "", "无法识别名字"),
+        ("blank", "competitive", "Ascent", "   ", "", "无法识别名字"),
+        ("empty_match", "", "", "", "对局信息不完整", "对局信息不完整"),
+    ];
+    for (name, ..) in cases {
+        let path = video(&dir, &format!("{name}.mp4"));
+        if name == "broken" {
+            fs::write(&path, [atom(b"ftyp", b"isom".to_vec()), atom(b"mdat", vec![0; 100])].concat()).unwrap();
+            fs::File::options().write(true).open(path).unwrap()
+                .set_modified(UNIX_EPOCH + Duration::from_secs(1700000000)).unwrap();
+        }
+    }
+    scan(&mut t.db, &t.env).unwrap();
+    for (name, mode, map, hero, legacy, _) in cases {
+        let path = dir.join(format!("{name}.mp4"));
+        let path = path.to_str().unwrap();
+        t.db.execute("INSERT INTO matches(account,mid,meta) VALUES('test',?1,?2)",
+            rusqlite::params![name, json!({"mode":mode,"map":map,"hero":hero}).to_string()]).unwrap();
+        t.db.execute("INSERT INTO official(key,account,mid,size,extra,processing)
+            SELECT key,'test',?2,size,'{}',0 FROM videos WHERE path=?1", [path, name]).unwrap();
+        if !legacy.is_empty() {
+            t.db.execute("UPDATE videos SET issue=?1 WHERE path=?2", [legacy,path]).unwrap();
+        }
+    }
+    // Same path but wrong official file size: the mode must not manufacture a link.
+    let unrelated = video(&dir, "mismatch.mp4");
+    t.db.execute("INSERT INTO official(key,account,mid,size,extra,processing) VALUES(?1,'test','draft',1,'{}',0)",
+        [file_key(&unrelated)]).unwrap();
+    let report = scan(&mut t.db, &t.env).unwrap();
+    assert_eq!(report.reused, cases.len());
+    assert_eq!((report.abnormal, report.linked, report.file_only), (6, 4, 1));
+    let list = list_library(&t.db).unwrap();
+    let items = list["items"].as_array().unwrap();
+    for (name, _, _, hero, _, issue) in cases {
+        let item = items.iter().find(|it| it["match"] == name).unwrap();
+        assert_eq!(item["issue"], issue, "{name}");
+        assert_eq!(item["linked"], true);
+        if hero.trim() == "AbilityDraftAgent" {
+            assert!(item["hero"].is_null());
+        } else {
+            assert_eq!(item["hero"], hero);
+        }
+    }
+    let unmatched = items.iter().find(|it| it["path"].as_str()==unrelated.to_str()).unwrap();
+    assert_eq!(unmatched["linked"], false);
+    assert!(unmatched["hero"].is_null());
+}
+
+#[test]
+fn special_mode_cannot_override_conflicting_native_account_or_match_folder() {
+    let mut t = setup();
+    let mid = "aaaaaaaa-1111-4111-8111-111111111111";
+    let other_mid = "bbbbbbbb-2222-4222-8222-222222222222";
+    let file = video(&t.env.videos.join("wonderfulVideos12345").join(mid), NAME);
+    let key = file_key(&file);
+    let meta = json!({"mode":"shootingrange","map":"RangeV2","hero":""}).to_string();
+    for (account, official_mid) in [("67890", mid), ("12345",other_mid), ("12345",mid)] {
+        t.db.execute("INSERT INTO matches(account,mid,meta) VALUES(?1,?2,?3)", [account,official_mid,&meta]).unwrap();
+    }
+    t.db.execute("INSERT INTO official(key,account,mid,size,extra,processing) VALUES(?1,'67890',?2,?3,'{}',0)",
+        rusqlite::params![key,mid,movie().len()]).unwrap();
+    for (account,official_mid,expected) in [
+        ("67890",mid,"对局资料冲突"), ("12345",other_mid,"对局资料冲突"), ("12345",mid,""),
+    ] {
+        t.db.execute("UPDATE official SET account=?1,mid=?2 WHERE key=?3", [account,official_mid,&key]).unwrap();
+        let report = scan(&mut t.db, &t.env).unwrap();
+        assert_eq!(report.abnormal, i64::from(!expected.is_empty()));
+        let list = list_library(&t.db).unwrap();
+        let item = &list["items"][0];
+        assert_eq!(item["issue"],expected);
+        assert_eq!(item["account"],"12345");
+        assert_eq!(item["linked"],true); // This patch changes classification, not official-link semantics.
     }
 }
 

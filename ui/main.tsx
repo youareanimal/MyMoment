@@ -1,3 +1,4 @@
+import {localizedLibrary} from "./valorant-evidence-names";
 import {SyncControl} from "./sync-status";
 import {finishSync,failureLabel,type SyncAttempt} from "./sync-status-model";
 import { createRoot } from "react-dom/client";
@@ -86,6 +87,7 @@ import {
   Player,
 } from "./components";
 import { artworkFailed, localOnlyArtwork, matchArtwork, matchBannerArtwork, setLocalOnlyArtwork, useArtworkEpoch } from "./game-art";
+import { valModeIcon } from "./val-mode-icon";
 import { ArtworkInspection, useArtReload } from "./artwork-inspection";
 import { artworkCandidates } from "./artwork-status";
 import { RecordingSettings } from "./recording-settings";
@@ -429,7 +431,10 @@ function MatchSection({
   } as CSSProperties : undefined;
   const { mapUnknown, aramIconOnly, inlineMapBadge, inlineMapLabel, mapLabel } =
     matchMapView(game, details?.map, details?.mode, !!identity);
-  const inlineMapBadgeSrc = artworkUrl(inlineMapBadge, artworkEpoch, localOnlyArtwork());
+  // VAL uses the same reserved badge rail as LoL, not the mode text or landscape slot.
+  const modeIcon = game === "val" ? valModeIcon(details?.mode) : undefined;
+  const resultBadgeSrc = artworkUrl(inlineMapBadge ?? modeIcon?.key, artworkEpoch, localOnlyArtwork());
+  const modeLabel = modeIcon?.label ?? details?.mode;
   const championTitle = game === "lol" ? nationalChampionTitle(details?.hero ?? details?.heroLabel, details?.heroEn) : undefined;
   const heading = championTitle || details?.heroLabel || details?.hero || (identity ? (game === "lol" ? "已关联 · 缺少英雄资料" : "已关联对局") : "未关联对局");
   const headingHint =
@@ -437,7 +442,7 @@ function MatchSection({
       ? "对局 #" + identity.id.toUpperCase()
       : heading;
   const mapSrc=mapLoader.result && mapLoader.result.input===backdrop?mapLoader.result.url:backdrop;
-  const badgeSrc=badgeLoader.result && badgeLoader.result.input===inlineMapBadgeSrc?badgeLoader.result.url:inlineMapBadgeSrc;
+  const badgeSrc=badgeLoader.result && badgeLoader.result.input===resultBadgeSrc?badgeLoader.result.url:resultBadgeSrc;
 
   const outcome =
     details?.won === undefined ? "胜负未确认" : details.won ? "胜利" : "失败";
@@ -458,9 +463,7 @@ function MatchSection({
         </small>
       )}
     </strong>
-    <span title={details?.mode}>
-      {details?.mode || (identity ? "模式未记录" : "")}
-    </span>
+    <span title={modeLabel}>{modeLabel || (identity ? "模式未记录" : "")}</span>
   </>);
   return (
     <section
@@ -525,11 +528,14 @@ function MatchSection({
             )}
           </div>
           <ArtworkInspection label="英雄海报" source={preferredPoster} shown={splash} loader={postLoader}
+            failed={!!preferredPoster&&!splash&&failedArtwork.has(preferredPoster)}
+            fallback={preferredPoster&&failedArtwork.has(preferredPoster)&&chosenPoster!==preferredPoster&&chosenPoster
+              ? {label:candidates.find(c=>c.src===chosenPoster)!.label,missed:preferredPoster}:undefined}
             className="mmPosterInspect" selector=".matchHeroArt > img" banner />
           <div className="matchHeroAvatar">
             {/* At narrow widths show the official square champion avatar, not a crop of skin art. */}
             <Face key={portrait ?? game} game={game} src={portrait} inspect banner
-              alternate={preferredPoster&&(!splash||failedArtwork.has(preferredPoster))
+              alternate={preferredPoster&&!splash&&failedArtwork.has(preferredPoster)
                 ? {source:preferredPoster,fallback:candidates[1]&&candidates[1].src!==portrait&&failedArtwork.has(candidates[1].src)?candidates[1].src:undefined,loader:postLoader}:undefined} />
           </div>
         </div>
@@ -542,11 +548,13 @@ function MatchSection({
           </div>
           <div className="resultText" data-poster-copy="result">
             <div className="matchResultWithMap">
-              {inlineMapBadgeSrc ? (
-                <div className="mmMapBadgeSlot">
-                  <img className="matchResultMapBadge" src={badgeSrc}
-                    alt={inlineMapLabel} title={inlineMapLabel} width={28} height={28} loading="lazy" />
-                  <ArtworkInspection label="地图徽标" source={inlineMapBadgeSrc} shown={badgeSrc} loader={badgeLoader} banner />
+              {resultBadgeSrc ? (
+                <div className="mmMapBadgeSlot" data-val-mode-badge={modeIcon ? "" : undefined}>
+                  <img key={badgeSrc} className="matchResultMapBadge" src={badgeSrc}
+                    alt={modeIcon ? "" : inlineMapLabel} title={modeIcon ? undefined : inlineMapLabel}
+                    width={28} height={28} loading="lazy"
+                    onError={modeIcon ? e => { e.currentTarget.hidden = true; } : undefined} />
+                  <ArtworkInspection label={modeIcon ? "模式图标" : "地图徽标"} source={resultBadgeSrc} shown={badgeSrc} loader={badgeLoader} banner />
                 </div>
               ) : (
                 <i className="matchResultMapSpacer" aria-hidden="true" />
@@ -1085,7 +1093,7 @@ function App() {
       if (!response.ok) throw new Error("真实录像库不可用");
       const data = await response.json() as Library;
       if (!Array.isArray(data.items)) throw new Error("真实录像库格式异常");
-      setLib(data);
+      setLib(localizedLibrary(data));
       const previewRecords: Recording[] = [];
       const seen = new Set<string>();
       for (const item of data.items) {
@@ -1115,7 +1123,7 @@ function App() {
       });
       return;
     }
-    setLib(await call<Library>("library"));
+    setLib(localizedLibrary(await call<Library>("library")));
   };
   useEffect(() => {
     if (webPreview) return;
@@ -1626,6 +1634,7 @@ function App() {
       : [current];
     const code = current.game === "lol" ? canonicalChampionCode(current.hero, current.heroEn) : undefined;
     const skin = matchLoLSkin(items, code);
+    const equipped = matchLoLSkin([current], code);
     const artwork = matchArtwork(current.game, current.hero, current.map, current.heroEn);
     const centered = current.game === "lol" ? centeredHero(items, code) : undefined;
     const skinPath = centered?.skinId !== undefined
@@ -1641,6 +1650,8 @@ function App() {
       fallback,
       finalFallback: artwork.portrait,
       skin: skin?.name,
+      equippedId: equipped?.id,
+      equippedName: equipped?.name ?? (equipped && skin?.id === equipped.id ? skin.name : undefined),
       hero: current.hero,
     };
   }, [current, scope, artworkEpoch]);
@@ -2373,12 +2384,12 @@ function App() {
         </div>
       </div>
       {current && (
-        <FloatingPlayerWindow clip={current.id} artwork={playerArtwork} caption={current.kind || "对局片段"}
+        <FloatingPlayerWindow dossier={appearance.layout.playerLayout === "dossier"} clip={current.id} maskStyle={appearance.maskStyleFor(current.game)} artwork={playerArtwork} caption={current.kind || "对局片段"}
           close={closePlayer} blocked={!!dialog || filtersOpen} concealed={filtersOpen}>
-          <Player key={current.id + "-" + current.mtime} v={current}
+          {(poster) => <Player dossier={appearance.layout.playerLayout === "dossier"} poster={poster} skinId={playerArtwork?.equippedId} skinName={playerArtwork?.equippedName} key={current.id + "-" + current.mtime} v={current}
             blocked={!!dialog || filtersOpen} close={closePlayer} manage={() => open("manage")}
             recycle={!busy && canRecycle(current) ? () => recycle(current) : undefined}
-            run={run} />
+            run={run} />}
         </FloatingPlayerWindow>
       )}
       {page === "settings" && dialog === "add" && (

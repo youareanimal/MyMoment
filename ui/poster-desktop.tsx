@@ -150,7 +150,9 @@ function useArtDrag(active:boolean,game:Game,backdropSelected:boolean,onDraft:(p
      if(!shifted)copy.setAttribute("data-poster-copy-moved","");
      const b=copy.getBoundingClientRect(),r=row.getBoundingClientRect();
      const arrow=row.querySelector(".matchExpand svg")?.getBoundingClientRect();
-     const shift=(k:"x"|"y")=>parseFloat(copy.style.getPropertyValue("--mmp-copy-"+k))||0;
+     let origin=b;
+     if(k==="hero"){copy.dataset.mmReadOrigin="";origin=copy.getBoundingClientRect();delete copy.dataset.mmReadOrigin;}
+     const shift=(axis:"x"|"y")=>k==="hero"?(axis==="x"?b.left-origin.left:b.top-origin.top):(parseFloat(copy.style.getPropertyValue("--mmp-copy-"+axis))||0);
      const commonHero=k==="hero"&&p.matchPlacement?.sharedTextRails===true&&
        getComputedStyle(copy).getPropertyValue("--mmp-row-auto-placement").trim()!=="1";
      axes=[
