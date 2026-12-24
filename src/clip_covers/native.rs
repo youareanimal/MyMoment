@@ -14,13 +14,19 @@ use windows::{
     },
     Media::Editing::{MediaClip, MediaComposition, VideoFramePrecision},
     Storage::StorageFile,
+    Win32::Media::MediaFoundation::{MFOffset, MFVideoArea},
     Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED},
 };
 
 pub(super) fn frame(path: &Path) -> Result<Vec<u8>> {
-    match frame_mf(path) {
+    // Keep the original WinRT path first: it samples at ~25% of the clip
+    // (capped at 10 s), so making Media Foundation the default would change
+    // the frame choice for every cover WinRT can already produce.
+    // WinRT's StorageFile broker rejects paths outside the app's allowed
+    // locations, so fall back to Media Foundation (Win32 file access) then.
+    match frame_winrt(path) {
         Ok(bytes) => Ok(bytes),
-        Err(mf_err) => frame_winrt(path).map_err(|_| mf_err),
+        Err(_) => frame_mf(path),
     }
 }
 
@@ -183,13 +189,17 @@ pub(super) fn frame_mf(path: &Path) -> Result<Vec<u8>> {
     ensure!(width > 0 && height > 0, "无可用视频轨");
     let mut disp_w = width;
     let mut disp_h = height;
+    let mut disp_x = 0usize;
+    let mut disp_y = 0usize;
     let mut area_buf = [0u8; std::mem::size_of::<MFVideoArea>()];
     if unsafe { cur.GetBlob(&MF_MT_MINIMUM_DISPLAY_APERTURE, &mut area_buf, None) }.is_ok() {
         let area = unsafe { std::ptr::read_unaligned(area_buf.as_ptr().cast::<MFVideoArea>()) };
         if area.Area.cx > 0 && area.Area.cy > 0 {
-            ensure!(area.Area.cx as usize <= width && area.Area.cy as usize <= height, "显示区域无效");
-            disp_w = area.Area.cx as usize;
-            disp_h = area.Area.cy as usize;
+            let crop = display_crop(width, height, &area)?;
+            disp_x = crop.x;
+            disp_y = crop.y;
+            disp_w = crop.width;
+            disp_h = crop.height;
         }
     }
     let raw_stride = unsafe { cur.GetUINT32(&MF_MT_DEFAULT_STRIDE) }
@@ -208,10 +218,11 @@ pub(super) fn frame_mf(path: &Path) -> Result<Vec<u8>> {
 
     let mut rgb = Vec::with_capacity(disp_w * disp_h * 3);
     for y in 0..disp_h {
-        let src_y = if raw_stride < 0 { height - 1 - y } else { y };
+        let display_y = disp_y + y;
+        let src_y = if raw_stride < 0 { height - 1 - display_y } else { display_y };
         let row = src_y * stride;
         for x in 0..disp_w {
-            let p = row + x * 4;
+            let p = row + (disp_x + x) * 4;
             rgb.extend_from_slice(&[data[p + 2], data[p + 1], data[p]]);
         }
     }
@@ -229,4 +240,73 @@ pub(super) fn frame_mf(path: &Path) -> Result<Vec<u8>> {
         image::ExtendedColorType::Rgb8,
     )?;
     Ok(bytes)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DisplayCrop {
+    x: usize,
+    y: usize,
+    width: usize,
+    height: usize,
+}
+
+/// Validate `MF_MT_MINIMUM_DISPLAY_APERTURE` and turn it into a crop rectangle.
+/// Offsets are MFOffset signed fixed-point values (whole part + fract / 65536).
+fn display_crop(width: usize, height: usize, area: &MFVideoArea) -> Result<DisplayCrop> {
+    let fixed = |offset: MFOffset| -> i64 {
+        i64::from(offset.value) * 65536 + i64::from(offset.fract)
+    };
+    let x_fixed = fixed(area.OffsetX);
+    let y_fixed = fixed(area.OffsetY);
+    ensure!(x_fixed >= 0 && y_fixed >= 0, "显示区域无效");
+    let x = (x_fixed / 65536) as usize;
+    let y = (y_fixed / 65536) as usize;
+    let crop_width = area.Area.cx as usize;
+    let crop_height = area.Area.cy as usize;
+    ensure!(
+        crop_width > 0
+            && crop_height > 0
+            && x.saturating_add(crop_width) <= width
+            && y.saturating_add(crop_height) <= height,
+        "显示区域无效"
+    );
+    Ok(DisplayCrop {
+        x,
+        y,
+        width: crop_width,
+        height: crop_height,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::Foundation::SIZE;
+
+    fn area(x: i16, y: i16, w: i32, h: i32) -> MFVideoArea {
+        MFVideoArea {
+            OffsetX: MFOffset { fract: 0, value: x },
+            OffsetY: MFOffset { fract: 0, value: y },
+            Area: SIZE { cx: w, cy: h },
+        }
+    }
+
+    #[test]
+    fn display_crop_uses_the_aperture_offset() {
+        assert_eq!(
+            display_crop(1920, 1088, &area(0, 8, 1920, 1080)).unwrap(),
+            DisplayCrop { x: 0, y: 8, width: 1920, height: 1080 }
+        );
+        assert_eq!(
+            display_crop(200, 100, &area(4, 6, 10, 20)).unwrap(),
+            DisplayCrop { x: 4, y: 6, width: 10, height: 20 }
+        );
+    }
+
+    #[test]
+    fn display_crop_rejects_offsets_outside_the_frame() {
+        assert!(display_crop(200, 100, &area(190, 0, 20, 100)).is_err());
+        assert!(display_crop(200, 100, &area(0, 90, 200, 20)).is_err());
+        assert!(display_crop(200, 100, &area(-1, 0, 200, 100)).is_err());
+    }
 }
