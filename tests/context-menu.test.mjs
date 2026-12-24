@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { canPlayRecording, menuFocusIndex, menuPosition, recordingActions } from "../ui/context-menu-model.ts";
+import { repairableRecordingIds, canRepairRecording, canPlayRecording, menuFocusIndex, menuPosition, recordingActions } from "../ui/context-menu-model.ts";
+
+import { canUseRepairResult, repairResultSelection } from "../ui/repair-result-model.ts";
 
 const recording = { online: true, hidden: false, issue: "", star: false };
 
@@ -15,6 +17,24 @@ test("recording menus do not offer file, playback, or state changes outside thei
   assert.deepEqual(recordingActions(recording, false, true), []);
   assert.equal(canPlayRecording({ ...recording, issue: "invalid" }), false);
   assert.equal(canPlayRecording({ ...recording, hidden: true }), false);
+});
+
+test("repair only appears for specific missing-moov online local recordings outside multiselect",()=>{
+  const damaged={...recording,issue:"缺少 moov"};
+  assert.equal(canRepairRecording(damaged),true);
+  assert.deepEqual(recordingActions(damaged,true,false),["repair","show","star","organize"]);
+  assert.deepEqual(recordingActions(damaged,false,false),[]);
+  assert.deepEqual(recordingActions(damaged,true,true),["show","star","organize"]);
+  assert.equal(canRepairRecording({...damaged,online:false}),false);
+  assert.equal(canRepairRecording({...damaged,hidden:true}),false);
+  assert.equal(canRepairRecording(recording),false);
+});
+
+test("missing match metadata never disables playback of a valid recording", () => {
+  const missing = { ...recording, metadataIssue: "对局信息不完整" };
+  assert.equal(canPlayRecording(missing), true);
+  assert.ok(recordingActions(missing, true, false).includes("play"));
+  assert.equal(canPlayRecording({ ...missing, issue: "缺少 moov" }), false);
 });
 
 test("context menus flip at the lower right and clamp even on a small screen", () => {
@@ -47,13 +67,63 @@ test("submenu movement toward either child edge stays in the tolerance triangle"
  assert.equal(childMenuPosition(row,165,160,{left:0,top:0,right:320,bottom:250}).side,"left");
 });
 
-test("sidebar preference is opt-out and affects only the scoped library navigation rows", async () => {
+test("sidebar icon modes preserve v1 choices and affect only expanded library navigation", async () => {
   const {readFile}=await import("node:fs/promises");
   const css=await readFile(new URL("../ui/sidebar-rail.css",import.meta.url),"utf8");
   const rail=await readFile(new URL("../ui/sidebar-rail.tsx",import.meta.url),"utf8");
   const main=await readFile(new URL("../ui/main.tsx",import.meta.url),"utf8");
-  assert.match(rail,/localStorage.getItem\(navLogoKey\) !== "0"/);
+  assert.match(rail,/sidebarLogoModeFromStorage\(localStorage.getItem\(navLogoKey\)\)/);
+  assert.match(rail,/ResizeObserver/);
+  assert.match(main,/label:"始终显示"/);
+  assert.match(main,/label:"仅折叠时显示"/);
+  assert.match(main,/label:"自适应显示"/);
   assert.match(css,/\[data-sidebar-nav-logo="hidden"\]\[data-sidebar-collapsed="false"\] \.navScroll button.nav > svg\s*\{ display:none/);
   assert.doesNotMatch(css,/data-sidebar-nav-logo[^{}]+(?:asideFoot|gameTabs|brandVault)/);
   assert.match(main,/p !== "settings" \? "sidebar-navigation"/);
+});
+
+
+test("adaptive sidebar icons use actual hypothetical text width and preserve compact rail",async()=>{
+  const {sidebarLogoModeFromStorage,showSidebarLogos}=await import("../ui/sidebar-nav-logo.ts");
+  assert.equal(sidebarLogoModeFromStorage(null),"auto");
+  assert.equal(sidebarLogoModeFromStorage("1"),"always");
+  assert.equal(sidebarLogoModeFromStorage("0"),"collapsed");
+  assert.equal(sidebarLogoModeFromStorage("auto"),"auto");
+  const row={width:140,text:80,icon:18,count:18,gap:10,hasCount:true};
+  assert.equal(showSidebarLogos("auto",false,[row]),true);
+  assert.equal(showSidebarLogos("auto",false,[{...row,width:128}]),false);
+  assert.equal(showSidebarLogos("auto",false,[{...row,count:32}]),false);
+  assert.equal(showSidebarLogos("always",false,[{...row,width:80}]),true);
+  assert.equal(showSidebarLogos("collapsed",false,[row]),false);
+  assert.equal(showSidebarLogos("collapsed",true,[row]),true);
+  assert.equal(showSidebarLogos("auto",true,[{...row,width:40}]),true);
+});
+
+test("batch deletion is available for online abnormal recordings; offline only removes recoverable records",async()=>{
+  const {readFile}=await import("node:fs/promises");
+  const main=await readFile(new URL("../ui/main.tsx",import.meta.url),"utf8");
+  assert.match(main,/const canRecycle = \(v: Video\) => v.online && !v.hidden;/);
+  assert.match(main,/run\("trash", selection\)/);
+  assert.match(main,/page === "offline" \? \([\s\S]*?移除离线记录/);
+  assert.match(main,/自动删除重复录像/);
+});
+
+test("batch repair sends only eligible unique IDs, including more than 500 valid recordings",()=>{
+  const unavailable=Array.from({length:500},(_,id)=>({...recording,id,issue:"invalid"}));
+  const damaged={...recording,id:500,issue:"缺少 moov"};
+  assert.deepEqual(repairableRecordingIds([...unavailable,damaged,damaged,
+    {...damaged,id:501,online:false},{...damaged,id:502,hidden:true}]),[500]);
+  const many=Array.from({length:1001},(_,id)=>({...damaged,id}));
+  assert.deepEqual(repairableRecordingIds(many),many.map(x=>x.id));
+});
+test("only a registered, currently displayed repair result has a selectable identity",()=>{
+  const base={id:1,name:"damaged.mp4",detail:"a.mp4",status:"success",resultToken:"a".repeat(64)};
+  const unregistered={...base,id:2,status:"exported",detail:"b.mp4",resultToken:undefined};
+  const missingToken={...base,id:3,resultToken:undefined};
+  const replaced={...base,id:4,replaced:true};
+  const failed={...base,id:5,status:"failed"};
+  assert.equal(canUseRepairResult(unregistered),false);
+  assert.equal(canUseRepairResult(missingToken),false);
+  assert.equal(canUseRepairResult(replaced),false);
+  assert.deepEqual(repairResultSelection([base,unregistered,missingToken,replaced,failed],new Set([1,2,3,4,5])),[{id:1,token:base.resultToken}]);
 });

@@ -1,4 +1,4 @@
-import { autoMaskColor, contextMaskInk, dominantWallpaperColor, visibleWallpaperTone, wallpaperAccent } from "./mask-color";
+import { autoMaskColor, contextMaskInk, contextHoverInk, dominantWallpaperColor, visibleWallpaperTone, wallpaperAccent } from "./mask-color";
 import {PosterSettings} from "./poster-desktop";
 import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type CSSProperties } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -56,7 +56,7 @@ function applyLook(game: AppearanceGame, profiles: AppearanceConfig["profiles"],
     String(1 + pressBoosts.gameTabPressOpacityBoost / 100),
     rgb(mask),
     contextMaskInk(mask,c.menuScrim,backdrop,c.ink),
-    contextMaskInk(mask,c.menuScrim,backdrop,c.ink,true),
+    contextHoverInk(mask,c.menuScrim,backdrop,themes[game],c.ink),
     contextMaskInk(mask,c.menuScrim,backdrop,textAccent),
   ];
   h.dataset.appearanceGame = game;

@@ -18,3 +18,8 @@ MyMoment 是独立的本地录像管理工具，与腾讯、Riot Games、WeGame�
 ## 0.2.0 补充说明
 
 英雄联盟主库的外层编码借鉴同系列录像格式，内部对局数组、锚点、历史事件数据及胜负映射来自本机录像样本的独立验证。iCreate 录制日志格式对照 [aramgg_client 中的日志格式说明](https://github.com/valkia/aramgg_client/blob/master/docs/AUGMENT_API_CAPTURE.md)，只取所需的录制参数，未引用其代码。目录联接通过 [junction](https://crates.io/crates/junction/1.4.2) 操作，参见 [Microsoft Windows 目录联接说明](https://learn.microsoft.com/windows/win32/fileio/hard-links-and-junctions)。
+
+## Optional MP4 recovery component (not bundled)
+- untrunc (GPL-2.0-or-later): https://github.com/anthwlock/untrunc
+- Source for the checked build: https://github.com/anthwlock/untrunc/tree/d286625fb51bf67b7f8536ce7d0340455d3b208b
+- MyMoment does not redistribute or link against this component. Only after the user explicitly elects to repair damaged video does MyMoment fetch the upstream Windows x64 package, verify the pinned package length and SHA-256, cache it locally and invoke its CLI in a separate process on temporary copies. It can be removed in Settings → Additional components. The package remains unmodified and can be reused offline. The upstream project describes its bundled FFmpeg and other dependencies.

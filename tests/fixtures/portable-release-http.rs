@@ -101,7 +101,7 @@ fn download_fixture(payload:&[u8], transmitted:Vec<u8>, declared:usize, wrong_ha
     let root=tempfile::tempdir().unwrap();let target=root.path().join("release.zip");let user=root.path().join("library.db");
     std::fs::write(&user,b"user data fixture").unwrap();
     let events=Mutex::new(vec![]);
-    let result=download_with_client(&client(),&info,&target,&|p: Progress| events.lock().unwrap().push((p.phase.to_owned(),p.received,p.total)));
+    let result=download_with_client(|_| Ok(client()),&info,&target,&|p: Progress| events.lock().unwrap().push((p.phase.to_owned(),p.received,p.total)));
     job.join().unwrap();assert_eq!(std::fs::read(user).unwrap(),b"user data fixture");
     (result,events.into_inner().unwrap(),std::fs::read(target).unwrap_or_default())
 }

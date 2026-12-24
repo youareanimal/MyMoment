@@ -1,9 +1,15 @@
-export type RecordingAction = "play" | "show" | "star" | "unstar" | "organize";
+export type RecordingAction = "play" | "repair" | "show" | "star" | "unstar" | "organize";
 
 export function canPlayRecording(clip: { online: boolean; hidden: boolean; issue: string }) {
   return clip.online && !clip.hidden && !clip.issue;
 }
 
+export function canRepairRecording(clip: { online:boolean; hidden:boolean; issue:string }) {
+  return clip.online && !clip.hidden && clip.issue === "缺少 moov";
+}
+export function repairableRecordingIds(clips: readonly {id:number; online:boolean; hidden:boolean; issue:string}[]): number[] {
+  return Array.from(new Set(clips.filter(canRepairRecording).map(clip=>clip.id)));
+}
 export function recordingActions(
   clip: { online: boolean; hidden: boolean; issue: string; star: boolean },
   desktop: boolean,
@@ -13,6 +19,7 @@ export function recordingActions(
   const actions: RecordingAction[] = [];
   if (!batch && canPlayRecording(clip)) actions.push("play");
   if (desktop) {
+    if (!batch && canRepairRecording(clip)) actions.push("repair");
     if (clip.online) actions.push("show");
     actions.push(clip.star ? "unstar" : "star", "organize");
   }

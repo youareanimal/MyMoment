@@ -189,7 +189,7 @@ fn encrypted_fixture_roundtrip_and_transaction_rollback() {
 }
 
 #[test]
-fn incomplete_match_turns_videos_abnormal() {
+fn incomplete_match_keeps_valid_video_playable() {
     let mut t = setup();
     let dir = t.env.videos.join("wonderfulVideos12345").join(ACCOUNT);
     let p = video(&dir, NAME);
@@ -205,12 +205,14 @@ fn incomplete_match_turns_videos_abnormal() {
     .unwrap();
     fs::write(&db, hex::encode(enc.encrypt_padded_vec_mut::<Pkcs7>(doc.to_string().as_bytes()))).unwrap();
     let s = scan(&mut t.db, &t.env).unwrap();
-    assert_eq!((s.total, s.abnormal), (1, 1));
-    assert_eq!(list_library(&t.db).unwrap()["items"][0]["issue"], "对局信息不完整");
+    assert_eq!((s.total, s.abnormal), (1, 0));
+    let list = list_library(&t.db).unwrap();
+    assert_eq!(list["items"][0]["issue"], "");
+    assert_eq!(list["items"][0]["metadataIssue"], "对局信息不完整");
 }
 
 #[test]
-fn val_special_modes_are_normal_but_custom_and_unexplained_missing_agents_stay_abnormal() {
+fn val_special_modes_and_custom_games_are_normal_missing_agents_are_diagnostic_only() {
     let mut t = setup();
     let dir = t.env.videos.join("wonderfulVideos12345");
     let ability = video(&dir, "ability.mp4");
@@ -240,11 +242,11 @@ fn val_special_modes_are_normal_but_custom_and_unexplained_missing_agents_stay_a
     )
     .unwrap();
     let s = scan(&mut t.db, &t.env).unwrap();
-    assert_eq!((s.abnormal, s.linked), (2, 2));
+    assert_eq!((s.abnormal, s.linked), (0, 4));
     for (p, label) in [
         (&ability, ""),
         (&range, ""),
-        (&custom, "自定义游戏"),
+        (&custom, ""),
         (&unnamed, "无法识别名字"),
     ] {
         let got: String = t
@@ -256,6 +258,16 @@ fn val_special_modes_are_normal_but_custom_and_unexplained_missing_agents_stay_a
             )
             .unwrap();
         assert_eq!(got, label);
+    }
+    let list = list_library(&t.db).unwrap();
+    for item in list["items"].as_array().unwrap() {
+        assert_eq!(item["issue"], "");
+        if item["match"] == "custom" {
+            assert_eq!(item["mode"], "自定义游戏");
+        }
+        if item["match"] == "unnamed" {
+            assert_eq!(item["metadataIssue"], "无法识别名字");
+        }
     }
 }
 
@@ -304,12 +316,17 @@ fn rescan_repairs_only_verified_special_mode_labels_without_reprobing_media() {
         [file_key(&unrelated)]).unwrap();
     let report = scan(&mut t.db, &t.env).unwrap();
     assert_eq!(report.reused, cases.len());
-    assert_eq!((report.abnormal, report.linked, report.file_only), (6, 4, 1));
+    assert_eq!((report.abnormal, report.linked, report.file_only), (1, 9, 1));
     let list = list_library(&t.db).unwrap();
     let items = list["items"].as_array().unwrap();
     for (name, _, _, hero, _, issue) in cases {
         let item = items.iter().find(|it| it["match"] == name).unwrap();
-        assert_eq!(item["issue"], issue, "{name}");
+        if matches!(issue, "无法识别名字" | "对局信息不完整") {
+            assert_eq!(item["issue"], "", "{name}");
+            assert_eq!(item["metadataIssue"], issue, "{name}");
+        } else {
+            assert_eq!(item["issue"], issue, "{name}");
+        }
         assert_eq!(item["linked"], true);
         if hero.trim() == "AbilityDraftAgent" {
             assert!(item["hero"].is_null());
@@ -349,6 +366,31 @@ fn special_mode_cannot_override_conflicting_native_account_or_match_folder() {
     }
 }
 
+#[test]
+fn custom_games_normalize_lol_namespace_but_not_real_conflicts_or_val_accounts() {
+    let t=setup();
+    let account="11111111-2222-3333-4444-555555555555";
+    let mid="123456789012";
+    let other="123456789013";
+    let meta=json!({"mode":"自定义游戏","hero":"Ahri"}).to_string();
+    for (i,game,video_account,official_account,official_mid,expected) in [
+        (1,"lol",account,format!("lol:{account}"),mid,""),
+        (2,"lol",account,"lol:99999999-2222-3333-4444-555555555555".into(),mid,"对局资料冲突"),
+        (3,"lol",account,format!("lol:{account}"),other,"对局资料冲突"),
+        (4,"val","12345","12345".into(),mid,""),
+        (5,"val","12345","lol:12345".into(),mid,"对局资料冲突"),
+    ] {
+        let key=format!("custom-{i}");
+        t.db.execute("INSERT INTO videos(id,key,path,game,account,mid,size,issue) VALUES(?1,?2,?2,?3,?4,?5,128,'')",
+            rusqlite::params![i,key,game,video_account,mid]).unwrap();
+        t.db.execute("INSERT OR REPLACE INTO matches(account,mid,meta) VALUES(?1,?2,?3)",
+            rusqlite::params![official_account,official_mid,meta]).unwrap();
+        t.db.execute("INSERT INTO official(key,account,mid,size) VALUES(?1,?2,?3,128)",
+            rusqlite::params![key,official_account,official_mid]).unwrap();
+        t.db.execute_batch(include_str!("../src/match_file_issues.sql")).unwrap();
+        assert_eq!(t.db.query_row::<String,_,_>("SELECT issue FROM videos WHERE id=?1",[i],|r|r.get(0)).unwrap(),expected);
+    }
+}
 #[test]
 fn disallow_export_into_client_and_manage_collections() {
     let mut t = setup();
@@ -512,7 +554,10 @@ fn rescan_reclassifies_after_match_info_becomes_available() {
     let missing = json!({"key_wonderful_list_12345":[{"matches_id":"","stats":{"has_won":true},"videos":[{"video_src":p,"video_duration":8000,"video_type":"击杀集锦","video_size":movie().len()}]}]});
     fs::write(&index, seal_hex(missing.to_string().as_bytes(), "12345")).unwrap();
     let first = scan(&mut t.db, &t.env).unwrap();
-    assert_eq!(first.abnormal, 1);
+    assert_eq!(first.abnormal, 0);
+    let first_items = list_library(&t.db).unwrap();
+    assert_eq!(first_items["items"][0]["issue"], "");
+    assert_eq!(first_items["items"][0]["metadataIssue"], "对局信息不完整");
     let issue: String = t
         .db
         .query_row("SELECT issue FROM videos WHERE path=?1", [p.to_string_lossy().as_ref()], |r| r.get(0))

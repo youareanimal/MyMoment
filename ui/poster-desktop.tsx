@@ -398,6 +398,8 @@ export function PosterSettings({onLive,game,live=false}:{onLive?:()=>void;game:G
  <small>英雄海报和模糊背景只修改{gameName}；地图、文字和条目排版两款共用。</small>
  {live&&<small>可直接拖动当前录像列表里的海报、地图和文字。</small>}
  {onLive&&<Button type="button" onClick={onLive}>在录像列表调节</Button>}
+ <div className="posterTuneColumns">
+ <div className="posterTuneColumn">
  {part("layout","英雄海报（当前游戏）")}
  <details className="posterBackdropControls" open={!live}>
   <summary>海报背景（当前游戏）</summary>
@@ -432,6 +434,8 @@ export function PosterSettings({onLive,game,live=false}:{onLive?:()=>void;game:G
     }}>恢复原背景</Button>
   </div>
  </details>
+ </div>
+ <div className="posterTuneColumn">
  {part("mapLayout","地图图片（两款共用）")}
  <details className="posterCopyControls" open={!live}>
   <summary>条目文字位置（两款共用）</summary>
@@ -453,6 +457,8 @@ export function PosterSettings({onLive,game,live=false}:{onLive?:()=>void;game:G
    }}>均匀排列其他字段</Button>
   </div>
  </details>
+ </div>
+ </div>
  <div className="posterActions">
   <Button type="button" onClick={()=>ref.current?.click()}>导入构图 JSON</Button>
   <input ref={ref} type="file" accept=".json,application/json" hidden onChange={async e=>{

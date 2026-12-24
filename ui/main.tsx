@@ -1,11 +1,13 @@
+import { DuplicatePlanView, CleanupResults, type DuplicatePlan, type CleanupResult } from "./duplicate-panel";
+import { ArtworkSources } from "./artwork-sources";
 import {localizedLibrary} from "./valorant-evidence-names";
 import {SyncControl} from "./sync-status";
 import {finishSync,failureLabel,type SyncAttempt} from "./sync-status-model";
 import { createRoot } from "react-dom/client";
 import { AppContextMenu, type ContextAction } from "./context-menu";
-import { canPlayRecording, recordingActions, type RecordingAction } from "./context-menu-model";
+import { repairableRecordingIds, canRepairRecording, canPlayRecording, recordingActions, type RecordingAction } from "./context-menu-model";
 import { RecordingUsage } from "./recording-usage";
-import { SidebarRail, SidebarCollapseToggle, sidebarNavLogoVisible, toggleSidebarNavLogo } from "./sidebar-rail";
+import { SidebarRail, SidebarCollapseToggle, sidebarNavLogoMode, setSidebarNavLogoMode } from "./sidebar-rail";
 import { FloatingPlayerWindow } from "./floating-player";
 import { TabIconSettings, TopTabIcon } from "./tab-icons";
 import { aimTopGameBottomReveal, aimTopGameSpotlight, beginTopGameFade, releaseTopGameSpotlight, showTopGamePressCircle } from "./top-game-fade";
@@ -67,6 +69,7 @@ import {
   accountGroup,
   groupVideos,
   matchDetails,
+  clock,
   matchScoreTitle,
   matchGroup,
   matchIdentity,
@@ -88,10 +91,13 @@ import {
 } from "./components";
 import { artworkFailed, localOnlyArtwork, matchArtwork, matchBannerArtwork, setLocalOnlyArtwork, useArtworkEpoch } from "./game-art";
 import { valModeIcon } from "./val-mode-icon";
+import { valTrainingDisplay, isValDraftMatch, isValRangeMatch, rangeTargetPortrait, valAgentFields } from "./val-training-display";
 import { ArtworkInspection, useArtReload } from "./artwork-inspection";
 import { artworkCandidates } from "./artwork-status";
 import { RecordingSettings } from "./recording-settings";
 import { UpdatePanel, useUpdates } from "./update-panel";
+import { canUseRepairResult, repairResultSelection } from "./repair-result-model";
+import { RepairEnginePanel, RepairProgressPanel, RepairResults, repairProgressLabel, type RepairReport, type RepairProgress } from "./repair-panel";
 import "./style.css";
 import "./crimson.css";
 import "./appearance.css";
@@ -394,15 +400,19 @@ function MatchSection({
     .map(([kind, count]) => kind + " " + count)
     .join(" · ");
   const identity = matchIdentity(items[0]);
-  const details = identity ? matchDetails(items) : undefined;
+  const draft = isValDraftMatch(items);
+  const range = isValRangeMatch(items);
+  const details = identity || draft || range ? matchDetails(items) : undefined;
   const time = details?.time === undefined ? undefined : new Date(details.time);
   const game = items[0].game;
-  const { backdrop, splash:fullArt, splashFallback, portrait } = matchBannerArtwork(
+  const training = game === "val" ? valTrainingDisplay(items) : undefined;
+  const { backdrop, splash:fullArt, splashFallback, portrait:agentPortrait } = matchBannerArtwork(
     game,
-    details?.hero,
+    training ? undefined : details?.hero,
     details?.map,
-    details?.heroEn,
+    training ? undefined : details?.heroEn,
   );
+  const portrait = training ? (range ? rangeTargetPortrait : artworkUrl(training.key, artworkEpoch, localOnlyArtwork())) : agentPortrait;
   const code=game==='lol' ? canonicalChampionCode(details?.hero,details?.heroEn) : undefined;
   const previewSplash = typeof window !== "undefined" && "__mymomentPreview" in window
     ? items[0].previewSplash
@@ -415,7 +425,7 @@ function MatchSection({
   const skinArt = centered?.skinId !== undefined ? centerSrc(centered) : undefined;
   const baseCentered = centered?.skinId !== undefined ? centeredHero(items,code,true) : centered;
   const candidates = artworkCandidates(game, {skin: skinArt, base: baseCentered ? centerSrc(baseCentered) : undefined,
-    full: fullArt, preview: previewSplash, alternate: splashFallback, portrait});
+    full: fullArt, preview: training ? undefined : previewSplash, alternate: splashFallback, portrait: training ? undefined : portrait});
   const preferredPoster = candidates[0]?.src;
   const replacement = postLoader.result && candidates.some(({src}) => src === postLoader.result?.input)
     ? postLoader.result : undefined;
@@ -436,7 +446,7 @@ function MatchSection({
   const resultBadgeSrc = artworkUrl(inlineMapBadge ?? modeIcon?.key, artworkEpoch, localOnlyArtwork());
   const modeLabel = modeIcon?.label ?? details?.mode;
   const championTitle = game === "lol" ? nationalChampionTitle(details?.hero ?? details?.heroLabel, details?.heroEn) : undefined;
-  const heading = championTitle || details?.heroLabel || details?.hero || (identity ? (game === "lol" ? "已关联 · 缺少英雄资料" : "已关联对局") : "未关联对局");
+  const heading = training?.label || championTitle || details?.heroLabel || details?.hero || (identity ? (game === "lol" ? "已关联 · 缺少英雄资料" : "已关联对局") : "未关联对局");
   const headingHint =
     identity && !identity.synthetic
       ? "对局 #" + identity.id.toUpperCase()
@@ -444,7 +454,7 @@ function MatchSection({
   const mapSrc=mapLoader.result && mapLoader.result.input===backdrop?mapLoader.result.url:backdrop;
   const badgeSrc=badgeLoader.result && badgeLoader.result.input===resultBadgeSrc?badgeLoader.result.url:resultBadgeSrc;
 
-  const outcome =
+  const outcome = range ? (details?.trainingMs == null ? "时长未记录" : clock(details.trainingMs)) :
     details?.won === undefined ? "胜负未确认" : details.won ? "胜利" : "失败";
   const resultLines = (<>
     <strong
@@ -456,8 +466,8 @@ function MatchSection({
             : "negative"
       }
     >
-      {identity ? outcome : "独立录像"}
-      {details?.score && (
+      {identity || draft || range ? outcome : "独立录像"}
+      {!range && details?.score && (
         <small className="score" title={(isFixtureMatch(items)?"示例比分 · ":"")+matchScoreTitle(game)}>
           {details.score}
         </small>
@@ -534,16 +544,16 @@ function MatchSection({
             className="mmPosterInspect" selector=".matchHeroArt > img" banner />
           <div className="matchHeroAvatar">
             {/* At narrow widths show the official square champion avatar, not a crop of skin art. */}
-            <Face key={portrait ?? game} game={game} src={portrait} inspect banner
+            <Face key={portrait ?? game} game={game} src={portrait} inspect={!range} banner
               alternate={preferredPoster&&!splash&&failedArtwork.has(preferredPoster)
                 ? {source:preferredPoster,fallback:candidates[1]&&candidates[1].src!==portrait&&failedArtwork.has(candidates[1].src)?candidates[1].src:undefined,loader:postLoader}:undefined} />
           </div>
         </div>
         <div className="statline">
           <div className="heroInfo" data-poster-copy="hero">
-            <strong title={heading}>{heading}</strong>
+            <strong title={training?.description ?? heading}>{heading}</strong>
             <span className={details?.kda ? "matchKda" : undefined}>
-              {details?.kda || (identity ? "战绩未记录" : "未确认所属对局")}
+              {range ? null : details?.kda || (identity ? "战绩未记录" : "未确认所属对局")}
             </span>
           </div>
           <div className="resultText" data-poster-copy="result">
@@ -839,6 +849,7 @@ const settingsSections = [
   { id: "sources", label: "录像目录", detail: "添加目录、扫描状态", icon: FolderOpen },
   { id: "recording", label: "录制设置", detail: "查看游戏账号的录制配置", icon: Clapperboard },
   { id: "artwork", label: "游戏素材", detail: "下载与本地缓存", icon: Image },
+  { id: "components", label: "额外组件", detail: "录像修复引擎与下载组件", icon: ArrowDownToLine },
   { id: "updates", label: "更新与关于", detail: "版本和更新说明", icon: ArrowDownToLine },
 ] as const;
 type SettingsSection = (typeof settingsSections)[number]["id"];
@@ -854,6 +865,12 @@ function App() {
     [toast, setToast] = useState(""),
     [report, setReport] = useState<Report>();
   const updates = useUpdates(setToast);
+  const [repairProgress,setRepairProgress] = useState<RepairProgress>();
+  const [duplicatePlan,setDuplicatePlan]=useState<DuplicatePlan>();
+  const [cleanupResult,setCleanupResult]=useState<CleanupResult[]>();
+  const [repairReport,setRepairReport] = useState<RepairReport>();
+  const [repairSelection,setRepairSelection]=useState<Set<number>>(new Set());
+  const [repairRevision,setRepairRevision] = useState(0);
   const [records, setRecords] = useState<Recording[] | null>(null);
   const [page, setPage] = useState("all"),
     [game, setGame] = useState<Game | "">(readLibraryGame),
@@ -1174,19 +1191,40 @@ function App() {
     const titles: Record<string, string> = {
       scan: "正在更新录像库",
       duplicates: "正在核对文件内容",
+      duplicatePlan: "正在重新计算完整 SHA-256",
+      duplicateExecute: "正在复核并回收重复录像",
+      trash: "正在核对并回收所选录像",
       export: "正在复制录像",
       archive: "正在归档",
       source: "正在导入目录",
       archiveDir: "选择归档目录",
       relocate: "正在核对和迁移整目录",
       undoMove: "正在恢复原目录",
+      repairMoov: "正在准备录像修复",
+      repairMoovBatch: "正在准备批量录像修复",
+      repairEngineRemove: "正在卸载修复引擎",
+      repairEngineConfigure: "正在核对已安装修复引擎",
+      repairReplace:"正在验证、备份并替换原录像",
+      repairImport:"正在登记所选修复副本",
     };
     const syncOp=["scan","source","removeSource"].includes(op);
     if(syncOp)setAttempt({state:"running",at:Date.now()});
     setBusy(titles[op] || "正在更新");
+    const repairOp=op==="repairMoov"||op==="repairMoovBatch";
+    let repairPoll=0,repairActive=repairOp;
+    const pollRepair=async()=>{
+      try {
+        const value=await call<RepairProgress>("repairProgress");
+        if(repairActive&&value.stage!=="idle") {
+          setRepairProgress(value);setBusy(repairProgressLabel(value));
+        }
+      }catch{/* native operation will report its own failure */}
+      finally{if(repairActive)repairPoll=window.setTimeout(()=>void pollRepair(),250)}
+    };
+    if(repairOp)void pollRepair();
     try {
       const result = await call<any>(op, ids, value);
-      if (result === null){if(syncOp)setAttempt(lastGood);return;}
+      if (result === null){if(syncOp)setAttempt(lastGood);if(op==="duplicateExecute")setDuplicatePlan(undefined);return;}
       if (op === "scan" || op === "source" || op === "removeSource") {
         const r = result as Report;
         setReport(r);
@@ -1197,6 +1235,14 @@ function App() {
         clearBatch();
         setToast(result.message);
         go("storage");
+      } else if (op === "duplicatePlan") {
+        setDuplicatePlan(result);
+        return;
+      } else if (op === "duplicateExecute" || op === "trash") {
+        setDuplicatePlan(undefined);
+        setCleanupResult(result.items);
+        setView(0);
+        clearBatch();
       } else if (op === "duplicates") {
         go("dup");
         setToast(
@@ -1206,10 +1252,31 @@ function App() {
             " 个文件 · 重复占用 " +
             size(result.bytes),
         );
+      } else if (repairOp) {
+        setRepairReport(result as RepairReport);
+        setRepairSelection(new Set());
+        setToast(result.scanWarning||result.message);
+        if(result.report){setReport(result.report);syncResult(result.report);}
+        await reload();
+        return;
+      } else if(op==="repairReplace"||op==="repairImport"){
+        const outcomes=result.items as RepairReport["items"];
+        setRepairReport(previous=>previous&&({...previous,message:result.message,items:previous.items.map(item=>{
+          const outcome=outcomes.find(o=>o.id===item.id);if(!outcome)return item;
+          return {...item,detail:item.detail+"；"+(outcome.status==="failed"?(op==="repairReplace"?"替换未确认：":"收录失败："):"")+outcome.detail,replaced:outcome.replaced||item.replaced,imported:outcome.imported||item.imported};
+        })}));
+        setRepairSelection(new Set());
+        setToast(result.scanWarning||result.message);
+        if(result.report){setReport(result.report);syncResult(result.report);}
+        await reload();
+        return;
+      } else if (op === "repairEngineRemove"||op==="repairEngineConfigure") {
+        setToast(result.message);
+        return;
       } else if (op === "archive" || op === "export") {
         setToast("已复制 " + result + " 个文件，原件保留");
         return;
-      } else if (op === "trash" || op === "hide" || op === "restore") {
+      } else if (op === "hide" || op === "restore") {
         setView(0);
         clearBatch();
         setToast(
@@ -1217,7 +1284,7 @@ function App() {
             ? "已移出录像库，可从“已隐藏”恢复"
             : op === "restore"
               ? "已恢复索引"
-              : "已移到回收站",
+              : "已恢复索引",
         );
       } else if (
         op === "collection" ||
@@ -1235,6 +1302,9 @@ function App() {
         await reload().catch(() => {});
       // The backend error is shown through the status banner; avoid logging paths.
     } finally {
+      repairActive=false;window.clearTimeout(repairPoll);
+      if(repairOp)setRepairProgress(undefined);
+      if(repairOp||op==="repairEngineRemove"||op==="repairEngineConfigure")setRepairRevision(value=>value+1);
       setBusy("");
       working.current = false;
     }
@@ -1480,14 +1550,12 @@ function App() {
       : accountLabel;
   const total = summary(visible);
   const lolBytes = summary(visible.filter(v => v.game === "lol"));
-  const canRecycle = (v: Video) => v.online && !v.hidden && !v.issue;
+  const canRecycle = (v: Video) => v.online && !v.hidden;
   const recycle = (v: Video) => {
     if (canRecycle(v)) void run("trash", [v.id]);
   };
-  const selectedForRecycle =
-    batch && selection.length === 1
-      ? batchClips.find((v) => v.id === selection[0] && canRecycle(v))
-      : undefined;
+  const selectedForRecycle = batch && selection.length>0 &&
+    selection.every(id=>batchClips.some(v=>v.id===id&&canRecycle(v)));
   const closePlayer = () => {
     const trigger = playerTrigger.current;
     setView(0);
@@ -1504,8 +1572,11 @@ function App() {
   const contextActions = (owner: HTMLElement): ContextAction[] => {
     const kind = owner.dataset.mmContext;
     const id = owner.dataset.contextId ?? "";
-    const navLogoAction: ContextAction = {id: "sidebar-nav-logo", label: "显示 Logo",
-      checked: sidebarNavLogoVisible(), run: toggleSidebarNavLogo};
+    const navLogoAction: ContextAction = {id:"sidebar-nav-logo",label:"侧栏图标",children:([
+      {mode:"always",label:"始终显示"},
+      {mode:"collapsed",label:"仅折叠时显示"},
+      {mode:"auto",label:"自适应显示"},
+    ] as const).map(({mode,label})=>({id:"sidebar-nav-"+mode,label,checked:sidebarNavLogoMode()===mode,run:()=>setSidebarNavLogoMode(mode)}))};
     if (kind === "sidebar-navigation") return [navLogoAction];
     if (kind === "category-list") return desktopMenu
       ? [{ id: "create", label: "新建分类", run: () => open("new") }, navLogoAction] : [navLogoAction];
@@ -1516,6 +1587,7 @@ function App() {
       if (!clip) return [];
       const action: Record<RecordingAction, Omit<ContextAction, "id">> = {
         play: {label: "播放录像", run: () => openRecording(clip, owner)},
+        repair: {label:"尝试修复录像", run:()=>void run("repairMoov",[clip.id])},
         show: {label: "打开文件位置", run: () => void run("show", [clip.id])},
         star: {label: "收藏录像", run: () => void run("star", [clip.id])},
         unstar: {label: "取消收藏", run: () => void run("unstar", [clip.id])},
@@ -1635,7 +1707,12 @@ function App() {
     const code = current.game === "lol" ? canonicalChampionCode(current.hero, current.heroEn) : undefined;
     const skin = matchLoLSkin(items, code);
     const equipped = matchLoLSkin([current], code);
-    const artwork = matchArtwork(current.game, current.hero, current.map, current.heroEn);
+    const training = current.game === "val" ? valTrainingDisplay(items) : undefined;
+    const details = matchDetails(items);
+    const localAgent = current.game === "val" ? valAgentFields(current) : undefined;
+    const valAgent = localAgent && (localAgent.hero || localAgent.heroEn
+      ? localAgent : {hero: details.hero, heroEn: details.heroEn});
+    const artwork = matchArtwork(current.game, training ? undefined : valAgent ? valAgent.hero : current.hero, current.map, training ? undefined : valAgent ? valAgent.heroEn : current.heroEn);
     const centered = current.game === "lol" ? centeredHero(items, code) : undefined;
     const skinPath = centered?.skinId !== undefined
       ? centerPath(centered, artworkEpoch, localOnlyArtwork())
@@ -1650,8 +1727,12 @@ function App() {
       fallback,
       finalFallback: artwork.portrait,
       skin: skin?.name,
+      draftResult: isValDraftMatch(items) ? matchDetails(items) : undefined,
+      rangeResult: isValRangeMatch(items) ? {ms: details.trainingMs} : undefined,
+      valAgent,
       equippedId: equipped?.id,
       equippedName: equipped?.name ?? (equipped && skin?.id === equipped.id ? skin.name : undefined),
+      training: training ? {...training, portrait:isValRangeMatch(items) ? rangeTargetPortrait : artworkUrl(training.key, artworkEpoch, localOnlyArtwork())} : undefined,
       hero: current.hero,
     };
   }, [current, scope, artworkEpoch]);
@@ -1779,12 +1860,10 @@ function App() {
                       移除分类
                     </Button>
                   )}
-                  {page === "dup" && (
-                    <Button disabled={!!busy} onClick={() => run("duplicates")}>
-                      <Copy />
-                      检查重复
-                    </Button>
-                  )}
+                  {page === "dup" && <>
+                    <Button disabled={!!busy} onClick={() => run("duplicates")}><Copy />检查重复</Button>
+                    {!webPreview && <Button disabled={!!busy} onClick={()=>run("duplicatePlan")}><Trash2 />自动删除重复录像</Button>}
+                  </>}
                   <Button
                     className="batchToggle"
                     aria-pressed={batch}
@@ -1883,6 +1962,7 @@ function App() {
                     <p key={i}>{s}</p>
                   ))}
                 </section>
+                    <ArtworkSources />
                     <section className="settingsStorageLink">
                       <div><h2>副本归档</h2><p>归档目录、重复检查和原片迁移统一在「存储空间」管理。</p></div>
                       <Button onClick={() => go("storage")}>前往存储空间 <ChevronRight aria-hidden="true" /></Button>
@@ -1925,7 +2005,7 @@ function App() {
                   {settingsSection === "artwork" && <>
                 <section>
                   <h2>游戏素材</h2>
-                  <p>优先使用本地缓存，缺少的头像、原画和地图会在后台从 Riot 下载。</p>
+                  <p>优先使用本地缓存，缺少的头像、原画和地图按照「录像目录 → 素材来源」中的顺序联网获取。</p>
                   <label className="settingRow">
                     <span className="flex-1">仅使用本地素材和缓存</span>
                     <input type="checkbox" checked={localOnlyArtwork()}
@@ -1933,6 +2013,7 @@ function App() {
                   </label>
                 </section>
                   </>}
+                  {settingsSection === "components" && <RepairEnginePanel desktop={!webPreview} busy={!!busy} revision={repairRevision} run={()=>void run("repairEngineRemove")} configure={()=>void run("repairEngineConfigure")} />}
                   {settingsSection === "updates" && <>
                     <UpdatePanel updates={updates} />
                 <footer>
@@ -1971,7 +2052,7 @@ function App() {
                   <h2>重复录像</h2>
                   <p>
                     先按文件大小和分段摘要筛选，再用完整 SHA-256
-                    一一核对。不会删除任何副本。
+                    一一核对。检查不会删除任何副本；可在重复录像页审核自动清理计划。
                   </p>
                   <div className="settingRow">
                     <div className="flex-1">
@@ -2227,10 +2308,12 @@ function App() {
                       </p>
                     )}
                     {page === "bad" && (
-                      <p className="hint">
-                        这些文件可能尚未录制完成或缺少媒体索引。MyMoment
-                        不会尝试修复或删除原件。
-                      </p>
+                      <div className="hint">
+                        <p>这些文件可能尚未录制完成或缺少媒体索引。缺少 moov 的 MP4 可尝试修复；原文件不会被覆盖或删除。</p>
+                        {!webPreview && <Button variant="solid" disabled={!!busy || !scope.some(canRepairRecording)}
+                          onClick={()=>void run("repairMoovBatch",repairableRecordingIds(scope))}>批量修复</Button>}
+                        {repairProgress&&<RepairProgressPanel progress={repairProgress} cancel={()=>void call("repairCancel").catch(e=>setToast(String(e)))}/>}
+                      </div>
                     )}
                     {page === "offline" && (
                       <p className="hint">
@@ -2260,6 +2343,12 @@ function App() {
                             <Undo2 />
                             恢复
                           </Button>
+                        ) : page === "offline" ? (
+                          <>
+                            <Button disabled={!ids.length||!!busy} onClick={()=>run("star",ids)}><Heart />收藏</Button>
+                            <Button disabled={!ids.length||!!busy} onClick={()=>open("manage")}><Tags />管理</Button>
+                            <Button disabled={!ids.length||!!busy} title="仅隐藏索引，可从已隐藏恢复，不删除原始文件" onClick={()=>open("hide")}><EyeOff />移除离线记录</Button>
+                          </>
                         ) : (
                           <>
                             <Button
@@ -2301,7 +2390,7 @@ function App() {
                               <Button
                                 disabled={!!busy}
                                 title="移到 Windows 回收站"
-                                onClick={() => recycle(selectedForRecycle)}
+                                onClick={() => run("trash", selection)}
                               >
                                 <Trash2 />
                                 删除录像
@@ -2386,12 +2475,50 @@ function App() {
       {current && (
         <FloatingPlayerWindow dossier={appearance.layout.playerLayout === "dossier"} clip={current.id} maskStyle={appearance.maskStyleFor(current.game)} artwork={playerArtwork} caption={current.kind || "对局片段"}
           close={closePlayer} blocked={!!dialog || filtersOpen} concealed={filtersOpen}>
-          {(poster) => <Player dossier={appearance.layout.playerLayout === "dossier"} poster={poster} skinId={playerArtwork?.equippedId} skinName={playerArtwork?.equippedName} key={current.id + "-" + current.mtime} v={current}
+          {(poster) => <Player dossier={appearance.layout.playerLayout === "dossier"} poster={poster} training={playerArtwork?.training} draftResult={playerArtwork?.draftResult} rangeResult={playerArtwork?.rangeResult} valAgent={playerArtwork?.valAgent} skinId={playerArtwork?.equippedId} skinName={playerArtwork?.equippedName} key={current.id + "-" + current.mtime} v={current}
             blocked={!!dialog || filtersOpen} close={closePlayer} manage={() => open("manage")}
             recycle={!busy && canRecycle(current) ? () => recycle(current) : undefined}
+            repair={!webPreview&&canRepairRecording(current)?()=>void run("repairMoov",[current.id]):undefined}
+            repairBusy={!!busy} repairLabel={repairProgress?repairProgressLabel(repairProgress):undefined}
+            cancelRepair={repairProgress?()=>void call("repairCancel").catch(e=>setToast(String(e))):undefined}
             run={run} />}
         </FloatingPlayerWindow>
       )}
+      {duplicatePlan && <Modal name="审核重复录像清理计划" wide close={()=>{if(!busy){setDuplicatePlan(undefined);void call("duplicateCancel").catch(()=>{});}}}>
+        <DuplicatePlanView plan={duplicatePlan}/>
+        <div className="actions">
+          <Button disabled={!!busy} onClick={()=>{setDuplicatePlan(undefined);void call("duplicateCancel").catch(()=>{});}}>取消</Button>
+          <Button variant="danger" disabled={!!busy||duplicatePlan.files===0} onClick={()=>void run("duplicateExecute")}>确认移到回收站 ({duplicatePlan.files})</Button>
+        </div>
+      </Modal>}
+      {cleanupResult && <Modal name="录像清理结果" wide close={()=>setCleanupResult(undefined)}>
+        <CleanupResults items={cleanupResult}/>
+        <div className="actions"><Button onClick={()=>setCleanupResult(undefined)}>完成</Button></div>
+      </Modal>}
+      {repairReport && <Modal name="录像修复结果" close={()=>{if(!busy)setRepairReport(undefined)}} wide>
+        <RepairResults report={repairReport} selected={repairSelection} busy={!!busy}
+          toggle={id=>setRepairSelection(previous=>{const next=new Set(previous);if(next.has(id))next.delete(id);else next.add(id);return next;})}
+          preview={id=>{
+            const selected=repairResultSelection(repairReport.items,new Set([id]));
+            if(selected.length)void call("repairPreview",[id],JSON.stringify(selected)).catch(e=>setToast(String(e)));
+          }}/>
+        <p>默认保留原件。可先预览修复副本，再选择是否加入录像库或替换原文件。</p>
+        <div className="actions">
+          <Button disabled={!!busy||!repairReport.items.some(canUseRepairResult)} onClick={()=>{
+            const first=repairReport.items.find(canUseRepairResult);
+            if(first)void call("repairOutputDir",[first.id],JSON.stringify(repairResultSelection(repairReport.items,new Set([first.id])))).catch(e=>setToast(String(e)));
+          }}>打开输出目录</Button>
+          <Button disabled={!!busy||!repairSelection.size} onClick={()=>{
+            const selected=repairResultSelection(repairReport.items,repairSelection);
+            if(selected.length)void run("repairImport",selected.map(item=>item.id),JSON.stringify(selected));
+          }}>加入录像库</Button>
+          <Button variant="danger" disabled={!!busy||!repairSelection.size} onClick={()=>{
+            const selected=repairResultSelection(repairReport.items,repairSelection);
+            if(selected.length)void run("repairReplace",selected.map(item=>item.id),JSON.stringify(selected));
+          }}>替换选中的原文件 ({repairSelection.size})</Button>
+          <Button disabled={!!busy} onClick={()=>setRepairReport(undefined)}>完成</Button>
+        </div>
+      </Modal>}
       {page === "settings" && dialog === "add" && (
         <Modal name="添加录像目录" close={() => open("")}>
           <p>
@@ -2590,7 +2717,7 @@ function App() {
       )}
       {["hide", "archive"].includes(dialog) && (
         <Modal
-          name={dialog === "archive" ? "复制归档" : "仅移除录像索引？"}
+          name={dialog === "archive" ? "复制归档" : page === "offline" ? "隐藏离线录像？" : "仅移除录像索引？"}
           close={() => open("")}
         >
           <p>
@@ -2639,6 +2766,3 @@ function App() {
   );
 }
 createRoot(document.getElementById("root")!).render(<App />);
-
-
-

@@ -1,3 +1,4 @@
+import { isValDraftMatch, isValRangeMatch, rangeDuration, valAgentFields } from "./val-training-display";
 import { nationalChampionName, championSearchTerms } from "./champion-names";
 import { invoke } from "@tauri-apps/api/core";
 export type Game = "lol" | "val";
@@ -14,6 +15,8 @@ export type Video = {
   w: number;
   h: number;
   issue: string;
+  // Missing match metadata is informational and never a media playback error.
+  metadataIssue?: string;
   online: boolean;
   hidden: boolean;
   star: boolean;
@@ -26,8 +29,11 @@ export type Video = {
   displayName?: string;
   verifiedRiotId?: string;
   time?: number;
+  start?: string;
+  end?: string;
   hero?: string;
   historical?: boolean;
+  repairProvenance?: string;
   valorantSources?: Record<string, "log" | "index" | "history" | "archivedLog">;
   heroEn?: string;
   // Provider-supplied equipped LoL skin, not inferred from the champion.
@@ -141,6 +147,7 @@ export const status = (v: Video) =>
       ? "异常文件"
       : v.linked
         ? "官方关联"
+        : v.repairProvenance ? v.repairProvenance
         : v.valorantSources?.match === "log" ? "生成日志关联"
         : v.valorantSources?.match === "archivedLog" ? "历史生成日志关联"
         : v.valorantSources?.match === "history" ? "历史索引关联"
@@ -159,6 +166,10 @@ export function valorantSourceText(v: Video) {
 }
 export function heroLabel(v: Pick<Video,"game"|"hero"|"heroEn">) {
   const raw = knownText(v.hero), code = knownText(v.heroEn);
+  if (v.game === "val") {
+    const agent = valAgentFields(v);
+    return agent.hero ?? agent.heroEn;
+  }
   return v.game === "lol" ? nationalChampionName(raw, code) : raw ?? code;
 }
 export const title = (v: Video) => {
@@ -209,7 +220,7 @@ export function testFilter(v: Video, f: Filters, search: string) {
   if (
     facetKeys.some((key) => f[key] && facetValue(v, key) !==
       (key === "hero" && v.game === "lol" ? nationalChampionName(f[key]) : f[key])) ||
-    (f.win && String(v.won) !== f.win)
+    (f.win && (isValRangeMatch([v]) || String(v.won) !== f.win))
   )
     return false;
   if (
@@ -300,7 +311,7 @@ export function matchIdentity(v: Video) {
   if (!id || !knownText(v.account)) return;
   const synthetic = id.startsWith("local-");
   // An official index can associate recordings even if no original match ID exists.
-  if (synthetic && !v.linked) return;
+  if (synthetic && !v.linked && v.repairProvenance!=="修复录像 · 原始官方索引") return;
   // VAL folder UUID casing may differ from the generation task / official index.
   const groupId = v.game === "val" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id) ? id.toLowerCase() : id;
   return { id, synthetic, key: JSON.stringify([v.game, v.account, groupId]) };
@@ -324,7 +335,7 @@ function matchStat(value: unknown) {
 
 /** Match total (our team first), never the player's own kills or a partial pair. */
 export function matchScore(v: Video) {
-  if (v.game !== "lol" && v.game !== "val") return;
+  if ((v.game !== "lol" && v.game !== "val") || isValDraftMatch([v]) || isValRangeMatch([v])) return;
   const ours = matchStat(v.forScore);
   const theirs = matchStat(v.againstScore);
   if (ours !== undefined && theirs !== undefined) return ours + " : " + theirs;
@@ -347,16 +358,19 @@ export function matchDetails(items: readonly Video[]) {
   const kda = (["kills", "deaths", "assists"] as const).map((key) =>
     common((v) => matchStat(v[key])),
   );
+  const range = isValRangeMatch(items);
   return {
+    trainingMs: range ? common(rangeDuration) : undefined,
     time: common((v) => matchTime(v.time)),
     map: common((v) => knownText(v.map)),
     mode: common((v) => knownText(v.mode)),
-    hero: common((v) => knownText(v.hero) ?? knownText(v.heroEn)),
-    heroEn: common((v) => knownText(v.heroEn)),
+    hero: common((v) => v.game === "val" ? valAgentFields(v).hero ?? valAgentFields(v).heroEn : knownText(v.hero) ?? knownText(v.heroEn)),
+    heroEn: common((v) => v.game === "val" ? valAgentFields(v).heroEn : knownText(v.heroEn)),
     heroLabel: common(heroLabel),
-    won: common((v) => (typeof v.won === "boolean" ? v.won : undefined)),
-    score: common(matchScore),
-    kda: kda.some((n) => n !== undefined)
+    won: range ? undefined : common((v) => (typeof v.won === "boolean" ? v.won : undefined)),
+    // A sibling with no mode must not reintroduce this match's raw round counters.
+    score: range || isValDraftMatch(items) ? undefined : common(matchScore),
+    kda: !range && kda.some((n) => n !== undefined)
       ? kda.map((n) => (n === undefined ? "—" : String(n))).join(" / ")
       : undefined,
   };

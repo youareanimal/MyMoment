@@ -14,7 +14,9 @@ mod lol_sessions;
 mod lol_pairing;
 mod lol_recovery;
 mod library;
+pub mod duplicate_cleanup;
 pub mod media;
+pub mod moov_repair;
 pub mod relocate;
 pub mod settings;
 pub mod upgrade;
@@ -298,6 +300,7 @@ fn scan_core(db:&mut Connection, env:&Environment, phase: impl Fn(u8), log_roots
         .collect::<rusqlite::Result<_>>()?;
     phase(4);
     let mut items = discover::collect(&roots, &linked, &mut report);
+    moov_repair::collect_imports(db,&mut items)?;
     relocate::merge(db, &mut items, &linked, &mut report)?;
     icreate::historical(db, &items, &linked, &mut report)?;
     let skin_facts = lol_skins::facts(log_roots);
@@ -400,7 +403,7 @@ fn scan_core(db:&mut Connection, env:&Environment, phase: impl Fn(u8), log_roots
         [],
     )?;
     tx.execute(include_str!("match_file_issues.sql"), [])?;
-    // 官方对局缺少地图和模式时，把该对局的录像归入「异常文件」。
+    // 官方对局缺少地图和模式时，保留资料诊断供恢复逻辑使用；有效媒体仍可正常播放。
     tx.execute(
         "UPDATE videos SET issue='对局信息不完整' WHERE issue='' AND EXISTS (
             SELECT 1 FROM official o JOIN matches m ON m.account=o.account AND m.mid=o.mid
@@ -424,7 +427,8 @@ fn scan_core(db:&mut Connection, env:&Environment, phase: impl Fn(u8), log_roots
            AND lower(coalesce(json_extract(ev.meta,'$.map'),'')) <> 'rangev2')",[])?;
     tx.commit()?;
     phase(5);
-    db.query_row("SELECT count(*),total(game='lol'),total(game='val'),total(o.key IS NOT NULL AND issue=''),total(o.key IS NULL AND issue=''),total(issue<>''),coalesce(sum(v.size),0),total(o.poster<>'') FROM videos v LEFT JOIN official o ON v.key=o.key AND v.size=o.size WHERE online AND NOT hidden",[],|r|{
+    let healthy = format!("(v.issue='' OR ({}))", library::NON_MEDIA_ISSUE_SQL);
+    db.query_row(&format!("SELECT count(*),total(game='lol'),total(game='val'),total(o.key IS NOT NULL AND {healthy}),total(o.key IS NULL AND {healthy}),total(NOT {healthy}),coalesce(sum(v.size),0),total(o.poster<>'') FROM videos v LEFT JOIN official o ON v.key=o.key AND v.size=o.size AND NOT EXISTS(SELECT 1 FROM moov_repair_artifacts a WHERE a.key=v.key AND a.size=v.size AND a.stamp=v.stamp AND a.identity=v.identity) WHERE online AND NOT hidden"),[],|r|{
     report.total=r.get(0)?;report.lol=r.get::<_,f64>(1)? as i64;report.val=r.get::<_,f64>(2)? as i64;report.linked=r.get::<_,f64>(3)? as i64;report.file_only=r.get::<_,f64>(4)? as i64;report.abnormal=r.get::<_,f64>(5)? as i64;report.bytes=r.get(6)?;report.posters=r.get::<_,f64>(7)? as i64;Ok(())
  })?;
     report.official_rows = db.query_row("SELECT count(*) FROM official", [], |r| r.get(0))?;
