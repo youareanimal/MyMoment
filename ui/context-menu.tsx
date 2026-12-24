@@ -1,9 +1,9 @@
 import { useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { createPortal } from "react-dom";
 import { menuFocusIndex, menuPosition, childMenuPosition, aimsAtSubmenu } from "./context-menu-model";
-import { Play,FolderOpen,Star,StarOff,Tags,ListVideo,FolderPlus,Scissors,Copy,TextSelect,Map,Image as ImageIcon,ChevronRight,Check,Wrench } from "lucide-react";
+import { Play,FolderOpen,Star,StarOff,Tags,ListVideo,FolderPlus,Scissors,Copy,TextSelect,Map,Image as ImageIcon,ChevronRight,Check,Wrench,Layers3,PanelsTopLeft } from "lucide-react";
 import "./context-menu.css";
-const icons:Record<string,typeof Play>={play:Play,repair:Wrench,show:FolderOpen,star:Star,unstar:StarOff,organize:Tags,toggle:ListVideo,create:FolderPlus,category:FolderOpen,cut:Scissors,copy:Copy,"select-all":TextSelect,"map-display":Map,"poster-display":ImageIcon};
+const icons:Record<string,typeof Play>={"wallpaper-motion":ImageIcon,"banner-motion":Layers3,"game-motion":PanelsTopLeft,play:Play,repair:Wrench,show:FolderOpen,star:Star,unstar:StarOff,organize:Tags,toggle:ListVideo,create:FolderPlus,category:FolderOpen,cut:Scissors,copy:Copy,"select-all":TextSelect,"map-display":Map,"poster-display":ImageIcon};
 
 const candidates = "[data-mm-context],button,a[href],input,textarea,select,video,audio,[contenteditable],[role=button],[role=menuitem],[role=menuitemcheckbox]";
 const textInputs = new Set(["text", "search", "url", "tel", "email", "password"]);
@@ -237,7 +237,7 @@ export function AppContextMenu({
     if(requestRef.current!==request||!request?.owner.isConnected)return;
     close(true);a.run?.();
   }
-  const heading=request.editor?"文字操作":request.owner.dataset.mmContext==="match"?"对局操作":"快捷操作";
+  const heading=request.editor?"文字操作":request.owner.dataset.mmContext==="match"?"对局操作":request.owner.dataset.mmContext==="game-switch"?"游戏切换":"快捷操作";
   return createPortal(<><div ref={menu} className="mmContextMenu" role="menu" aria-label={heading} popover="manual"
     onPointerLeave={leftPanel} onClick={(e:ReactMouseEvent)=>e.stopPropagation()}>
     <div className="mmMenuHeading" aria-hidden="true">{heading}</div>

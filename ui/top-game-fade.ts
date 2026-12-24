@@ -1,5 +1,7 @@
 import { flushSync } from "react-dom";
 import type { Game } from "./model";
+import {prepareWallpaper, stopWallpaper, animateCards, stopCards} from "./game-switch-motion";
+import {readOptions, type GameSwitchOptions} from "./game-switch-options";
 import "./top-game-fade.css";
 
 const themeFadeMs = 400;
@@ -16,7 +18,7 @@ function layer(parent: HTMLElement, name: string) {
 
 // Navigation commits now. Only the wall and chrome colors are animated;
 // the scrollport, glass panels, and new recordings never receive opacity.
-export function beginTopGameFade(trigger: HTMLElement, next: Game | undefined, change: () => void) {
+function crossFade(trigger: HTMLElement, next: Game | undefined, change: () => void) {
   const root = document.documentElement;
   const shell = trigger.closest<HTMLElement>(".shell");
   if (!shell || root.dataset.motionComparison === "true") { change(); return; }
@@ -80,6 +82,30 @@ export function beginTopGameFade(trigger: HTMLElement, next: Game | undefined, c
       animations.push(el.animate([{ backgroundColor }, { backgroundColor: end }], motion));
   }
   void paperFade.finished.then(finish, finish);
+}
+
+/** Only a real game change animates the library; a pinned theme must not move its wallpaper. */
+export function beginTopGameFade(trigger:HTMLElement,next:Game|undefined,change:()=>void,options:GameSwitchOptions=readOptions()) {
+  const shell=trigger.closest<HTMLElement>(".shell");
+  if(!shell || document.documentElement.dataset.motionComparison==="true"){change();return}
+  const destination=trigger.dataset.gameTab as Game|undefined;
+  const switchingCards=!!destination && trigger.getAttribute("aria-pressed")!=="true";
+  const reduced=matchMedia("(prefers-reduced-motion: reduce)").matches || document.hidden || !shell.animate;
+  if(!options.enabled || reduced) {
+    stopCards(shell);stopWallpaper(shell);
+    crossFade(trigger,next,change);
+    return;
+  }
+  if(!next || shell.dataset.theme===next) {
+    flushSync(change);
+    if(switchingCards)animateCards(shell,destination!,options.card);
+    return;
+  }
+  fades.get(shell)?.finish();
+  const wall=prepareWallpaper(shell,next,options.paper);
+  try {flushSync(change)} catch(error) {wall.finish();throw error}
+  wall.start();
+  if(switchingCards)animateCards(shell,destination!,options.card);
 }
 
 const endSpotlightExit = new WeakMap<HTMLButtonElement, () => void>();

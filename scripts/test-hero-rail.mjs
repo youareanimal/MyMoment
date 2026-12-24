@@ -1,6 +1,7 @@
 // Real Chromium regression: run `node scripts/test-hero-rail.mjs`. Windows uses
 // installed Edge; set BROWSER_BIN to a Chromium executable on other systems.
 import assert from 'node:assert/strict';
+import {checkGameSwitch} from './test-game-switch.mjs';
 import { spawn } from 'node:child_process';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -59,6 +60,14 @@ try {
     assert.equal(computed.skipped,computed.groups,'all groups must still skip offscreen layout');
     assert.equal(computed.clips,'auto',game+' expanded clip grids must keep offscreen skipping');
   }
+  // Reset the previous deep scroll/profile test: async scroll events dismiss
+  // an open native menu by design, so start the menu test in a fresh document.
+  await send('Page.navigate',{url:origin+'/?preview&test=game-switch'});
+  for(let i=0;i<120;i++){
+    await delay(100);
+    if(await evaluate('document.readyState==="complete" && !!document.querySelector(".accountMatch")'))break;
+  }
+  await checkGameSwitch({evaluate,send});
 }finally{
   ws?.close();if(browser&&browser.exitCode===null&&!browser.killed){browser.kill();await Promise.race([new Promise(r=>browser.once('exit',r)),delay(1500)]);}
   await server.close();await rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:200});

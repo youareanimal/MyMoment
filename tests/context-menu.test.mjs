@@ -127,3 +127,17 @@ test("only a registered, currently displayed repair result has a selectable iden
   assert.equal(canUseRepairResult(replaced),false);
   assert.deepEqual(repairResultSelection([base,unregistered,missingToken,replaced,failed],new Set([1,2,3,4,5])),[{id:1,token:base.resultToken}]);
 });
+
+test("game-switch defaults, independent choices and invalid stored values",async()=>{
+  const {parseOptions,cards,papers,bannerDelay}=await import("../ui/game-switch-options.ts");
+  const initial={enabled:true,paper:"parallax",card:"blinds"};
+  for(const raw of [null,"garbage","null",'{"paper":"toString","card":"moved"}'])assert.deepEqual(parseOptions(raw),initial);
+  for(const paper in papers)for(const card in cards){
+    const expected={enabled:false,paper,card};assert.deepEqual(parseOptions(JSON.stringify(expected)),expected);
+  }
+  const times=Array.from({length:6},(_,i)=>bannerDelay(i,6));
+  const gaps=times.slice(1).map((v,i)=>v-times[i]);
+  assert.equal(times[0],0);assert.equal(times[5],475);
+  for(let i=1;i<gaps.length;i++)assert.ok(gaps[i]<gaps[i-1] && gaps[i]>=79);
+  assert.equal(bannerDelay(0,1),0);
+});
