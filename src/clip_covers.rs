@@ -270,6 +270,14 @@ mod tests {
         let source = STANDARD.decode(data).unwrap();
         fs::write(&video, &source).unwrap();
         let id = add(&db, &video, "");
+        let mf = super::native::frame_mf(&video)
+            .expect("Media Foundation source reader must decode the synthetic H.264 fixture");
+        let mf_rgb = image::load_from_memory_with_format(&mf, image::ImageFormat::Jpeg)
+            .unwrap()
+            .to_rgb8();
+        assert_eq!(mf_rgb.dimensions(), (480, 270));
+        let [mr, mg, mb] = mf_rgb[(220, 140)].0;
+        assert!(mg > mr && mg > mb, "expected a green frame from Media Foundation");
         let jpg = get(&rt, id, false)
             .expect("Windows media components must decode the synthetic H.264 fixture")
             .into_body();
