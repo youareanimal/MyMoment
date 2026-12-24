@@ -12,11 +12,41 @@ function box(cls: string) {
   el.setAttribute("aria-hidden", "true");
   return el;
 }
-function surface(shell: HTMLElement) {
+// Keep a failed asset from making an unanimated late appearance after its
+// transition falls back to the destination theme color. A changed URL (or
+// a successful decode on a subsequent switch) clears this local suppression.
+const unavailable = new WeakMap<HTMLElement, () => void>();
+function suppressFailedPaper(shell: HTMLElement, frame: HTMLElement) {
+  const paper = shell.querySelector<HTMLElement>(":scope > .mm-wallpaper");
+  const photo = frame.querySelector<HTMLElement>(".mm-motion-photo");
+  if (
+    !paper ||
+    !photo ||
+    getComputedStyle(paper).backgroundImage !== photo.style.backgroundImage
+  )
+    return;
+  const node = paper;
+  unavailable.get(node)?.();
+  const url = node.style.backgroundImage;
+  node.dataset.mmMotionUnavailable = "true";
+  const observer = new MutationObserver(() => {
+    if (!node.isConnected || node.style.backgroundImage !== url) restore();
+  });
+  function restore() {
+    observer.disconnect();
+    if (unavailable.get(node) === restore) {
+      delete node.dataset.mmMotionUnavailable;
+      unavailable.delete(node);
+    }
+  }
+  observer.observe(node, { attributes: true, attributeFilter: ["style"] });
+  unavailable.set(node, restore);
+}
+function surface(shell: HTMLElement, retryUnavailable = false) {
   const frame = box("mm-motion-frame");
   frame.style.backgroundColor = getComputedStyle(shell).backgroundColor;
   const paper = shell.querySelector<HTMLElement>(":scope > .mm-wallpaper");
-  if (!paper) return frame;
+  if (!paper || (!retryUnavailable && unavailable.has(paper))) return frame;
   const css = getComputedStyle(paper);
   if (css.backgroundImage === "none") return frame;
   const photo = box("mm-motion-photo");
@@ -36,16 +66,22 @@ function ready(frame: HTMLElement) {
       ? frame.firstElementChild.style.backgroundImage
       : "";
   const url = /^url\("?(.*?)"?\)$/.exec(css)?.[1];
-  if (!url) return Promise.resolve();
+  if (!url) return Promise.resolve(true);
   const image = new Image();
   image.src = url;
-  return image.decode().catch(() => {});
+  // decode() is the readiness barrier, not a clock. Image dimensions alone
+  // after a rejection do not prove that the bitmap is decoded.
+  return image.decode().then(
+    () => true,
+    () => false,
+  );
 }
 type Mode = GameSwitchOptions["paper"];
 type Active = {
   finish: () => void;
   freeze: () => HTMLElement;
   depth: number;
+  playing: () => boolean;
   queue: (game: Game, mode: Mode, resumeCards?: () => void) => void;
 };
 const active = new WeakMap<HTMLElement, Active>();
@@ -63,7 +99,7 @@ export function prepareWallpaper(
   const older = active.get(shell);
   // Coalesce pathological repeated clicks after two interrupted composites.
   // Keep the exact current picture, settle, then show only the newest request.
-  if (older && older.depth >= 3)
+  if (older && older.depth >= 3 && older.playing())
     return {
       start: (resumeCards) => older.queue(next, mode, resumeCards),
       finish: older.finish,
@@ -71,6 +107,11 @@ export function prepareWallpaper(
   const old = resting ?? (older ? older.freeze() : surface(shell));
   let queued: { game: Game; mode: Mode; resumeCards?: () => void } | undefined;
   let releaseCards: (() => void) | undefined;
+  function allowCards() {
+    const release = releaseCards;
+    releaseCards = undefined;
+    release?.();
+  }
   const overlay = box("mm-motion-wallpapers");
   const movingOld = box("mm-motion-frame");
   movingOld.append(old);
@@ -81,11 +122,17 @@ export function prepareWallpaper(
   let stopped = false,
     started = false,
     timer = 0;
+  const detach = new MutationObserver(() => {
+    if (!shell.isConnected) finish();
+  });
+  if (shell.parentNode) detach.observe(shell.parentNode, { childList: true });
   let incoming: HTMLElement | undefined, departure: Animation | undefined;
   function clean() {
     if (stopped) return;
     stopped = true;
     clearTimeout(timer);
+    detach.disconnect();
+    window.removeEventListener("pagehide", finish);
     reduce.removeEventListener("change", finish);
     document.removeEventListener("visibilitychange", visibility);
     overlay.remove();
@@ -124,7 +171,8 @@ export function prepareWallpaper(
   const state: Active = {
     finish,
     freeze,
-    depth: older ? older.depth + 1 : 1,
+    depth: older ? older.depth + (older.playing() ? 1 : 0) : 1,
+    playing: () => started,
     queue: (game, mode, resumeCards) => {
       if (game === next) {
         queued = undefined;
@@ -136,6 +184,7 @@ export function prepareWallpaper(
   active.set(shell, state);
   reduce.addEventListener("change", finish);
   document.addEventListener("visibilitychange", visibility);
+  window.addEventListener("pagehide", finish);
   const start = (resumeCards?: () => void) => {
     releaseCards = resumeCards;
     if (stopped || !shell.isConnected || shell.dataset.theme !== next) {
@@ -143,13 +192,29 @@ export function prepareWallpaper(
       resumeCards?.();
       return;
     }
-    incoming = surface(shell);
+    incoming = surface(shell, true);
     incoming.dataset.mmMotionRole = "incoming";
     overlay.append(incoming);
     incoming.style.opacity = "0";
     const target = incoming;
-    const begin = () => {
+    const begin = (decoded: boolean) => {
       if (started || stopped) return;
+      if (!shell.isConnected) {
+        finish();
+        return;
+      }
+      // Only an actual decode success may remove the outgoing wallpaper.
+      // If the decoder proves the new image unusable, smooth to its theme
+      // base rather than displaying a broken image as an animation layer.
+      if (!decoded) {
+        suppressFailedPaper(shell, target);
+        target.querySelector(".mm-motion-photo")?.remove();
+      } else {
+        const paper = shell.querySelector<HTMLElement>(
+          ":scope > .mm-wallpaper",
+        );
+        if (paper) unavailable.get(paper)?.();
+      }
       started = true;
       clearTimeout(timer);
       target.style.opacity = "1";
@@ -257,8 +322,7 @@ export function prepareWallpaper(
       }
       // Resume the new list against the same clock as the actual wallpaper,
       // including a slow decode or fallback. Do not reveal cards in the gap.
-      releaseCards?.();
-      releaseCards = undefined;
+      allowCards();
       // Drop previous frames as soon as they are fully covered, including on reversal.
       void departure.finished.then(
         () => movingOld.remove(),
@@ -285,8 +349,11 @@ export function prepareWallpaper(
         () => {},
       );
     };
-    timer = window.setTimeout(begin, 3500);
-    void ready(target).then(begin, begin);
+    // A slow/unavailable image never blocks access to the recordings.
+    // Keep the old pixels intact while pending, even beyond this threshold,
+    // and let a late success perform the same original biased slide+settle.
+    timer = window.setTimeout(allowCards, 3500);
+    void ready(target).then(begin, () => begin(false));
   };
   return { start, finish };
 }
@@ -310,7 +377,10 @@ export function animateCards(
   const seen = new WeakSet<HTMLElement>(),
     live = new Set<Animation>();
   let start: number | undefined;
-  const stopAfter = 2200;
+  // Bound late-mount observation, not animation playback. Tall windows may
+  // need well over 2200ms for the last visible card to finish.
+  const watchForMounts = 2200;
+  let observing = true;
   let cancelled = false;
   const isRow = (n: Node) =>
     n instanceof Element &&
@@ -320,15 +390,29 @@ export function animateCards(
       scan();
   });
   let timer = 0;
+  const detach = new MutationObserver(() => {
+    if (!shell.isConnected) cleanup();
+  });
+  if (shell.parentNode) detach.observe(shell.parentNode, { childList: true });
+  window.addEventListener("pagehide", cleanup);
   function cleanup() {
+    if (cancelled) return;
     cancelled = true;
     observer.disconnect();
+    detach.disconnect();
     clearTimeout(timer);
+    window.removeEventListener("pagehide", cleanup);
     reduce.removeEventListener("change", cleanup);
     document.removeEventListener("visibilitychange", visibility);
     for (const a of live) a.cancel();
-    delete shell.dataset.mmCardFrost;
-    rowsActive.delete(shell);
+    if (rowsActive.get(shell) === cleanup) {
+      delete shell.dataset.mmCardFrost;
+      rowsActive.delete(shell);
+    }
+  }
+  function retire(a: Animation) {
+    live.delete(a);
+    if (!observing && !live.size) cleanup();
   }
   function visibility() {
     if (document.hidden) cleanup();
@@ -342,9 +426,9 @@ export function animateCards(
     void a.finished.then(
       () => {
         a.cancel();
-        live.delete(a);
+        retire(a);
       },
-      () => live.delete(a),
+      () => retire(a),
     );
   }
   function scan() {
@@ -443,7 +527,13 @@ export function animateCards(
     if (cancelled || start !== undefined) return;
     start = performance.now();
     for (const a of live) a.play();
-    timer = window.setTimeout(cleanup, stopAfter);
+    timer = window.setTimeout(() => {
+      observer.disconnect();
+      observing = false;
+      if (!live.size) cleanup();
+      // Each registered animation retires after its *actual* finish.
+      // Reduced motion, a hidden window, and a new switch still cancel now.
+    }, watchForMounts);
   }
   if (!defer) resume();
   return resume;
