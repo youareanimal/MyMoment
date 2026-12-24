@@ -2,7 +2,18 @@
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
 export async function checkGameSwitch({ evaluate, send }) {
-  await evaluate("localStorage.removeItem('mymoment.game-switch-motion.v1')");
+  // A Windows/headless user's OS animation setting can differ from Linux.
+  // Test the full-motion path explicitly, and reduced-motion separately below.
+  await send("Page.bringToFront");
+  await send("Emulation.setEmulatedMedia", {
+    features: [{ name: "prefers-reduced-motion", value: "no-preference" }],
+  });
+  await evaluate(`(async()=>{
+    const end=performance.now()+3000;
+    while(document.hidden&&performance.now()<end)await new Promise(r=>setTimeout(r,20));
+    if(document.hidden)throw Error("Motion regression page is backgrounded");
+    localStorage.removeItem("mymoment.game-switch-motion.v1");
+  })()`);
   const tabs = () =>
     evaluate(
       "Array.from(document.querySelectorAll('[data-game-tab]')).map(x=>x.dataset.gameTab)",
@@ -39,22 +50,70 @@ export async function checkGameSwitch({ evaluate, send }) {
     const prefs = await menu("壁纸切换动效", label);
     assert.equal(prefs.paper, mode);
     const dest = await next();
-    await click(dest);
+    // Exercise real decoding plus a deterministic slow completion signal.
+    // Observe the actual DOM/WAAPI effects, with the click and sampling in
+    // the same browser task. Frames/refresh rates are not a wall-clock budget.
     const detail = await evaluate(`(async()=>{
-      let effect;
-      for(let i=0;i<45;i++){
-        const list=document.querySelectorAll('.mm-motion-wallpapers > .mm-motion-frame');
-        effect=list[1]?.getAnimations()[0]?.effect;if(effect)break;
-        await new Promise(requestAnimationFrame);
+      const mode=${JSON.stringify(mode)},game=${JSON.stringify(dest)};
+      const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+      const decode=HTMLImageElement.prototype.decode;
+      let release,requests=0;
+      if(mode==="parallax"){
+        const gate=new Promise(r=>release=r);
+        HTMLImageElement.prototype.decode=function(){
+          requests++;return decode.call(this).then(()=>gate,()=>gate);
+        };
       }
-      if(!effect)throw Error("Wallpaper effect not mounted");
-      const frames=effect.getKeyframes(),photo=effect.target.querySelector('.mm-motion-photo');
-      return {from:frames[0].transform,mask:effect.target.style.maskImage, duration:effect.getTiming().duration,
-        blur:photo?.getAnimations()[0]?.effect.getKeyframes()[0].filter,origin:photo?.style.transformOrigin,
-        rows:document.querySelector('.stage > main')?.getAnimations({subtree:true}).filter(a=>a.effect?.target?.matches('.accountMatch')).length};
+      const incoming=()=>document.querySelector(".mm-motion-wallpapers > [data-mm-motion-role=incoming]");
+      const rows=()=>document.querySelector(".stage > main")?.getAnimations({subtree:true}).filter(a=>a.effect?.target?.matches(".accountMatch"))??[];
+      let waitingVerified=false;
+      try {
+        document.querySelector("[data-game-tab="+game+"]").click();
+        if(mode==="parallax"){
+          // Deliberately longer than the old 45-frame (~750ms) observation
+          // window. A slow decode must leave the old paint in place and hold
+          // the real incoming rows at their zero-time positions.
+          await sleep(1100);
+          if(incoming()?.style.opacity!=="0"||!requests||incoming().getAnimations().length||
+             getComputedStyle(document.querySelector(".mm-wallpaper")).visibility!=="hidden"||
+             !rows().length||rows().some(a=>a.playState!=="paused"||a.currentTime!==0))
+            throw Error("Slow wallpaper decoding revealed content early");
+          waitingVerified=true;
+          release();
+        }
+        const deadline=performance.now()+6000;
+        let effect;
+        while(performance.now()<deadline){
+          effect=incoming()?.getAnimations().find(a=>a.effect.getKeyframes().some(f=>f.transform))?.effect;
+          if(effect)break;
+          await sleep(12);
+        }
+        if(!effect)throw Error("Wallpaper effect not mounted: "+JSON.stringify({
+          game,mode,theme:document.querySelector(".shell").dataset.theme,hidden:document.hidden,
+          reduced:matchMedia("(prefers-reduced-motion:reduce)").matches,
+          frames:document.querySelector(".mm-motion-wallpapers")?.childElementCount,
+          incoming:incoming()?.style.cssText,decodes:requests,
+          paper:document.querySelector(".mm-wallpaper")?.style.backgroundImage?.slice(0,100),
+        }));
+        const frames=effect.getKeyframes(),photo=effect.target.querySelector(".mm-motion-photo"),
+              settle=photo?.getAnimations().find(a=>a.effect.getKeyframes().some(f=>f.filter))?.effect;
+        return {from:frames[0].transform,mask:effect.target.style.maskImage,duration:effect.getTiming().duration,
+          blur:settle?.getKeyframes()[0].filter,origin:photo?.style.transformOrigin,
+          settleDuration:settle?.getTiming().duration,settleDelay:settle?.getTiming().delay,
+          rows:rows().length,waitingVerified, resumed:rows().every(a=>a.playState!=="paused")};
+      } finally {
+        release?.();HTMLImageElement.prototype.decode=decode;
+      }
     })()`);
     assert.equal(await active(), dest);
     assert.equal(detail.duration, 400);
+    assert.equal(detail.settleDuration, 850);
+    assert.equal(detail.settleDelay, 400);
+    assert.equal(detail.waitingVerified, mode === "parallax");
+    assert.ok(
+      detail.resumed,
+      "rows remained paused after the wallpaper started",
+    );
     assert.match(
       detail.from,
       new RegExp(
@@ -73,11 +132,13 @@ export async function checkGameSwitch({ evaluate, send }) {
       ),
       "hidden",
     );
-    await sleep(1750);
     assert.equal(
-      await evaluate(
-        "document.querySelectorAll('.mm-motion-wallpapers').length",
-      ),
+      await evaluate(`(async()=>{
+      const end=performance.now()+6000;
+      while(document.querySelector(".mm-motion-wallpapers")&&performance.now()<end)
+        await new Promise(r=>setTimeout(r,25));
+      return document.querySelectorAll(".mm-motion-wallpapers").length
+    })()`),
       0,
     );
   }

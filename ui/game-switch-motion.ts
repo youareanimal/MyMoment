@@ -46,7 +46,7 @@ type Active = {
   finish: () => void;
   freeze: () => HTMLElement;
   depth: number;
-  queue: (game: Game, mode: Mode) => void;
+  queue: (game: Game, mode: Mode, resumeCards?: () => void) => void;
 };
 const active = new WeakMap<HTMLElement, Active>();
 export function stopWallpaper(shell: HTMLElement) {
@@ -59,14 +59,18 @@ export function prepareWallpaper(
   next: Game,
   mode: Mode,
   resting?: HTMLElement,
-): { start: () => void; finish: () => void } {
+): { start: (resumeCards?: () => void) => void; finish: () => void } {
   const older = active.get(shell);
   // Coalesce pathological repeated clicks after two interrupted composites.
   // Keep the exact current picture, settle, then show only the newest request.
   if (older && older.depth >= 3)
-    return { start: () => older.queue(next, mode), finish: older.finish };
+    return {
+      start: (resumeCards) => older.queue(next, mode, resumeCards),
+      finish: older.finish,
+    };
   const old = resting ?? (older ? older.freeze() : surface(shell));
-  let queued: { game: Game; mode: Mode } | undefined;
+  let queued: { game: Game; mode: Mode; resumeCards?: () => void } | undefined;
+  let releaseCards: (() => void) | undefined;
   const overlay = box("mm-motion-wallpapers");
   const movingOld = box("mm-motion-frame");
   movingOld.append(old);
@@ -121,19 +125,26 @@ export function prepareWallpaper(
     finish,
     freeze,
     depth: older ? older.depth + 1 : 1,
-    queue: (game, mode) => {
-      queued = game === next ? undefined : { game, mode };
+    queue: (game, mode, resumeCards) => {
+      if (game === next) {
+        queued = undefined;
+        if (started) resumeCards?.();
+        else releaseCards = resumeCards;
+      } else queued = { game, mode, resumeCards };
     },
   };
   active.set(shell, state);
   reduce.addEventListener("change", finish);
   document.addEventListener("visibilitychange", visibility);
-  const start = () => {
+  const start = (resumeCards?: () => void) => {
+    releaseCards = resumeCards;
     if (stopped || !shell.isConnected || shell.dataset.theme !== next) {
       finish();
+      resumeCards?.();
       return;
     }
     incoming = surface(shell);
+    incoming.dataset.mmMotionRole = "incoming";
     overlay.append(incoming);
     incoming.style.opacity = "0";
     const target = incoming;
@@ -244,6 +255,10 @@ export function prepareWallpaper(
           slideMs,
         );
       }
+      // Resume the new list against the same clock as the actual wallpaper,
+      // including a slow decode or fallback. Do not reveal cards in the gap.
+      releaseCards?.();
+      releaseCards = undefined;
       // Drop previous frames as soon as they are fully covered, including on reversal.
       void departure.finished.then(
         () => movingOld.remove(),
@@ -263,7 +278,9 @@ export function prepareWallpaper(
           target.remove();
           target.style.maskImage = "";
           finish();
-          prepareWallpaper(shell, resume.game, resume.mode, target).start();
+          prepareWallpaper(shell, resume.game, resume.mode, target).start(
+            resume.resumeCards,
+          );
         },
         () => {},
       );
@@ -283,7 +300,8 @@ export function animateCards(
   shell: HTMLElement,
   game: Game,
   style: GameSwitchOptions["card"],
-) {
+  defer = false,
+): (() => void) | undefined {
   stopCards(shell);
   const view = shell.querySelector<HTMLElement>(".stage > main");
   if (!view) return;
@@ -291,8 +309,9 @@ export function animateCards(
   if (reduce.matches || document.hidden) return;
   const seen = new WeakSet<HTMLElement>(),
     live = new Set<Animation>();
-  const start = performance.now(),
-    stopAfter = 2200;
+  let start: number | undefined;
+  const stopAfter = 2200;
+  let cancelled = false;
   const isRow = (n: Node) =>
     n instanceof Element &&
     (n.matches(".accountMatch") || !!n.querySelector(".accountMatch"));
@@ -302,6 +321,7 @@ export function animateCards(
   });
   let timer = 0;
   function cleanup() {
+    cancelled = true;
     observer.disconnect();
     clearTimeout(timer);
     reduce.removeEventListener("change", cleanup);
@@ -315,6 +335,10 @@ export function animateCards(
   }
   function track(a: Animation) {
     live.add(a);
+    if (start === undefined) {
+      a.pause();
+      a.currentTime = 0;
+    }
     void a.finished.then(
       () => {
         a.cancel();
@@ -352,7 +376,7 @@ export function animateCards(
         slideMs +
           80 +
           bannerDelay(i, rows.length) -
-          (performance.now() - start),
+          (start === undefined ? 0 : performance.now() - start),
       );
       const gap = Math.max(
         8,
@@ -412,8 +436,15 @@ export function animateCards(
   }
   scan();
   observer.observe(view, { subtree: true, childList: true });
-  timer = window.setTimeout(cleanup, stopAfter);
   rowsActive.set(shell, cleanup);
   reduce.addEventListener("change", cleanup);
   document.addEventListener("visibilitychange", visibility);
+  function resume() {
+    if (cancelled || start !== undefined) return;
+    start = performance.now();
+    for (const a of live) a.play();
+    timer = window.setTimeout(cleanup, stopAfter);
+  }
+  if (!defer) resume();
+  return resume;
 }

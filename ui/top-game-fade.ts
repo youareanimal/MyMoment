@@ -104,8 +104,8 @@ export function beginTopGameFade(trigger:HTMLElement,next:Game|undefined,change:
   fades.get(shell)?.finish();
   const wall=prepareWallpaper(shell,next,options.paper);
   try {flushSync(change)} catch(error) {wall.finish();throw error}
-  wall.start();
-  if(switchingCards)animateCards(shell,destination!,options.card);
+  const resumeCards=switchingCards?animateCards(shell,destination!,options.card,true):undefined;
+  wall.start(resumeCards);
 }
 
 const endSpotlightExit = new WeakMap<HTMLButtonElement, () => void>();
