@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createServer } from 'vite';
-const items=Array.from({length:144},(_,i)=>['lol','val'].map((game,g)=>({id:i+1+1000*g,game,
+const items=Array.from({length:1200},(_,i)=>['lol','val'].map((game,g)=>({id:i+1+10000*g,game,
   account:'synthetic',alias:'模拟账号',match:String(401234000000+i),hero:g?'捷风':'九尾妖狐 阿狸',
   heroEn:g?'Jett':'Ahri',kind:'模拟',path:`D:/Demo/${game}/${i}.mp4`,size:1,mtime:1796958000000-i*60000,
   online:true,linked:true,star:false,hidden:false,issue:'',collection:'',tags:[],mode:'竞技',
@@ -39,8 +39,21 @@ try {
     await viewport(1530);
     const {identifier}=await send('Page.addScriptToEvaluateOnNewDocument',{source:`localStorage.removeItem('mymoment.hero-poster.by-game.v3');localStorage.setItem('mymoment.startup-game', '${game}')`});
     await send('Page.navigate',{url:origin+'/?preview'});
-    let ready=false;for(let i=0;i<120&&!ready;i++){await delay(100);ready=await evaluate(`document.querySelectorAll('.accountMatch[data-game="${game}"]').length>100`);}
+    let ready=false;for(let i=0;i<120&&!ready;i++){await delay(100);ready=await evaluate(`!!document.querySelector('.accountSection[data-game="${game}"] [data-window-total="1200"]') && document.querySelectorAll('.accountMatch[data-game="${game}"]').length>5 && document.querySelectorAll('.accountMatch[data-game="${game}"]').length<40`);}
     assert.ok(ready,'synthetic library did not open');await send('Page.removeScriptToEvaluateOnNewDocument',{identifier});
+    // Scroll the full 1200-match library, not merely the first mounted rows.
+    const bounded=await evaluate(`(async()=>{const main=document.querySelector('.stage > main'); const tick=()=>new Promise(requestAnimationFrame);
+      const total=Number(document.querySelector('[data-window-total]').dataset.windowTotal);
+      const first=document.querySelector('.accountMatch .stripe').dataset.contextId;
+      main.scrollTop=main.scrollHeight; for(let i=0;i<6;i++)await tick();
+      const rows=[...document.querySelectorAll('.accountMatch .stripe')];
+      const last=rows.at(-1)?.dataset.contextId;
+      const maxMounted=rows.length; const bottom=main.scrollHeight-main.clientHeight-main.scrollTop;
+      main.scrollTop=0;for(let i=0;i<6;i++)await tick();
+      return {total,first,last,maxMounted,bottom,restored:document.querySelector('.accountMatch .stripe')?.dataset.contextId};})()`);
+    assert.equal(bounded.total,1200);assert.ok(bounded.maxMounted<40 && bounded.maxMounted>0);
+    assert.notEqual(bounded.first,bounded.last);assert.ok(bounded.bottom<150);
+    assert.equal(bounded.restored,bounded.first);console.log(game,'virtualized library',JSON.stringify(bounded));
     for(const width of [1530,1040,1530]){
       await viewport(width);await delay(140);
       const {samples,maxDrift,worst}=await evaluate(`(${survey})()`);assert.ok(samples>=5,game+' did not cross enough populated banners');
@@ -67,6 +80,27 @@ try {
     await delay(100);
     if(await evaluate('document.readyState==="complete" && !!document.querySelector(".accountMatch")'))break;
   }
+  await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  const restore=await evaluate(`(async()=>{
+    const main=document.querySelector('.stage > main'), tick=()=>new Promise(requestAnimationFrame);
+    const settle=async()=>{for(let i=0;i<8;i++)await tick()};
+    const tab=g=>document.querySelector('[data-game-tab='+g+']').click();
+    const sample=()=>{const box=main.getBoundingClientRect();return [...main.querySelectorAll('.accountMatch')].find(row=>{const r=row.getBoundingClientRect();return r.top>box.top+2&&r.bottom<box.bottom-2;})};
+    tab('lol');await settle();main.scrollTop=46500;await settle();
+    const row=sample();if(!row)throw Error('Missing deep scroll row');
+    const id=row.querySelector('.stripe').dataset.contextId;
+    row.querySelector('.matchExpand').click();await settle();
+    const savedTop=main.scrollTop;
+    tab('val');await settle();main.scrollTop=24000;await settle();
+    tab('lol');await settle();
+    const restored=[...main.querySelectorAll('.accountMatch')].find(r=>r.querySelector('.stripe').dataset.contextId===id);
+    const result={id,savedTop,restoredTop:main.scrollTop,expanded:restored?.dataset.expanded,mounted:main.querySelectorAll('.accountMatch').length};
+    if(!restored||restored.dataset.expanded!=='true')throw Error('Deep game restore lost expanded match: '+JSON.stringify(result));
+    return result;
+  })()`);
+  assert.ok(Math.abs(restore.restoredTop-restore.savedTop)<150, JSON.stringify(restore));
+  assert.ok(restore.mounted<40); console.log('Deep game/expansion restoration:', JSON.stringify(restore));
+  await send('Page.navigate',{url:origin+'/?preview&test=game-switch'});
   await checkGameSwitch({evaluate,send});
 }finally{
   ws?.close();if(browser&&browser.exitCode===null&&!browser.killed){browser.kill();await Promise.race([new Promise(r=>browser.once('exit',r)),delay(1500)]);}
@@ -93,6 +127,8 @@ async function survey(){
   }
   for(const y of [0,2800,6900,450,4400,1300,6300,2250,7600]){
     await tick();main.scrollTop=y;
+    // A scrollbar jump mounts only the destination window. Sample its first painted row.
+    await tick();await tick();
     const hit=[.4,.52,.65].map(f=>document.elementFromPoint(r.left+r.width*.45,r.top+r.height*f)?.closest('.accountMatch')?.querySelector('.stripe')).find(Boolean);
     if(!hit)continue;const vals=()=>Array.from(hit.querySelectorAll('.heroInfo > strong,.heroInfo > span'),e=>e.getBoundingClientRect().left);
     // Edge can report the previous viewport's cached geometry while a
@@ -125,12 +161,14 @@ async function survey(){
 }
 
 async function verifyContainment(){
-  const groups=[...document.querySelectorAll('.accountMatch')];
-  const row=groups[0],area=row.querySelector('.matchClipRegion'),toggle=row.querySelector('.matchExpand');
+  const main=document.querySelector('.stage > main'), rect=main.getBoundingClientRect();
+  const row=[...document.querySelectorAll('.accountMatch')].find(r=>{const b=r.getBoundingClientRect();return b.top>=rect.top&&b.bottom<=rect.bottom;});
+  const area=row.querySelector('.matchClipRegion'),toggle=row.querySelector('.matchExpand');
   const closed=area.hidden;
   if(closed)toggle.click();
   for(let i=0;i<90&&(area.hidden||area.hasAttribute('data-moving'));i++)await new Promise(requestAnimationFrame);
   if(area.hidden||area.hasAttribute('data-moving'))throw Error('clip region failed to open for geometry check');
+  const groups=[...document.querySelectorAll('.accountMatch')];
   const styles={groups:groups.length,skipped:groups.filter(r=>getComputedStyle(r).contentVisibility==='auto').length,clips:getComputedStyle(area).contentVisibility};
   if(closed)toggle.click();return styles;
 }

@@ -1,3 +1,4 @@
+import { VirtualMatchList } from "./virtual-match-list";
 import { DuplicatePlanView, CleanupResults, type DuplicatePlan, type CleanupResult } from "./duplicate-panel";
 import { ArtworkSources } from "./artwork-sources";
 import {localizedLibrary} from "./valorant-evidence-names";
@@ -13,7 +14,7 @@ import { TabIconSettings, TopTabIcon } from "./tab-icons";
 import {cards, papers, preferenceKey, readOptions, type GameSwitchOptions} from "./game-switch-options";
 import {stopWallpaper,stopCards} from "./game-switch-motion";
 import { aimTopGameBottomReveal, aimTopGameSpotlight, beginTopGameFade, releaseTopGameSpotlight, showTopGamePressCircle } from "./top-game-fade";
-import { Fragment, startTransition, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   Archive,
   ArrowDownToLine,
@@ -642,10 +643,34 @@ function MatchSection({
   );
 }
 
+// Cached by the immutable account rows. A return to an already visited
+// game reuses match ordering and metadata rather than sorting it again.
+const matchGroupCache = new WeakMap<Video[], ReturnType<typeof newestMatchGroups>>();
+function cachedMatchGroups(videos: Video[]) {
+  let groups=matchGroupCache.get(videos);
+  if(!groups){groups=newestMatchGroups(videos);matchGroupCache.set(videos,groups);}
+  return groups;
+}
+type LibraryQuery = {filtered: Video[]; grouped: ReturnType<typeof groupVideos>};
+const libraryQueryCache = new WeakMap<Video[], Map<string, LibraryQuery>>();
+function cachedLibraryQuery(videos: Video[], filters: Filters, search: string, duplicated: boolean): LibraryQuery {
+  let cache=libraryQueryCache.get(videos);
+  if(!cache){cache=new Map();libraryQueryCache.set(videos,cache);}
+  const key=JSON.stringify([filters,search,duplicated]);
+  const found=cache.get(key);
+  if(found)return found;
+  const filtered=videos.filter(v=>testFilter(v,filters,search));
+  if(duplicated)filtered.sort((a,b)=>a.hash.localeCompare(b.hash)||stamp(b)-stamp(a));
+  const result={filtered,grouped:groupVideos(filtered,duplicated?v=>v.hash:accountGroup)};
+  cache.set(key,result);
+  if(cache.size>4)cache.delete(cache.keys().next().value!);
+  return result;
+}
+
 function AccountSection({
   videos,
   hideHeading,
-  firstPaintLimit,
+  restoreTop,
   compact,
   expandedMatches,
   toggleMatch,
@@ -654,7 +679,7 @@ function AccountSection({
 }: {
   videos: Video[];
   hideHeading: boolean;
-  firstPaintLimit?: number;
+  restoreTop?: number;
   compact: boolean;
   expandedMatches: ReadonlySet<string>;
   toggleMatch: (key: string, items: Video[]) => void;
@@ -662,32 +687,24 @@ function AccountSection({
   lolMapPictures: LolMapPictures;
 }) {
   const [first] = videos;
-  const matches = useMemo(() => newestMatchGroups(videos), [videos]);
-  const dayCounts = new Map<number, { matches: number; loose: number }>();
-  for (const { orderTime, items } of matches) {
-    const key = dayKey(orderTime);
-    const n = dayCounts.get(key) ?? { matches: 0, loose: 0 };
-    if (matchIdentity(items[0])) n.matches++;
-    else n.loose += items.length;
-    dayCounts.set(key, n);
-  }
+  const matches = useMemo(() => cachedMatchGroups(videos), [videos]);
+  const dayCounts = useMemo(() => {
+    const dayCounts = new Map<number, { matches: number; loose: number }>();
+    for (const { orderTime, items } of matches) {
+      const key = dayKey(orderTime);
+      const n = dayCounts.get(key) ?? { matches: 0, loose: 0 };
+      if (matchIdentity(items[0])) n.matches++;
+      else n.loose += items.length;
+      dayCounts.set(key, n);
+    }
+    return dayCounts;
+  }, [matches]);
+  const windowRows = useMemo(() => matches.map(({key,items,orderTime},i)=>({key,clips:!compact || expandedMatches.has(key)?items.length:0,day:!i || dayKey(matches[i-1].orderTime)!==dayKey(orderTime)})),[matches,compact,expandedMatches]);
   const today = new Date(),
     yesterday = new Date();
   yesterday.setDate(today.getDate() - 1);
-  return (
-    <section
-      className="accountSection"
-      data-game={first.game}
-      aria-label={games[first.game] + " · " + account(first)}
-    >
-      <h2 className={hideHeading ? "sr-only" : undefined}>
-        <Glyph game={first.game} />
-        <span>
-          {games[first.game]} · {account(first)}
-        </span>
-        <small>{locale(videos.length)} 条</small>
-      </h2>
-      {(firstPaintLimit ? matches.slice(0, firstPaintLimit) : matches).map(({ key, items, orderTime }, index) => {
+  const renderRow = (index: number) => {
+        const {key,items,orderTime}=matches[index];
         const d = dayKey(orderTime),
           date = new Date(orderTime);
         const relative =
@@ -732,7 +749,21 @@ function AccountSection({
             />
           </Fragment>
         );
-      })}
+  };
+  return (
+    <section
+      className="accountSection"
+      data-game={first.game}
+      aria-label={games[first.game] + " · " + account(first)}
+    >
+      <h2 className={hideHeading ? "sr-only" : undefined}>
+        <Glyph game={first.game} />
+        <span>
+          {games[first.game]} · {account(first)}
+        </span>
+        <small>{locale(videos.length)} 条</small>
+      </h2>
+      {matches.length > 40 ? <VirtualMatchList rows={windowRows} render={renderRow} restoreTop={restoreTop}/> : matches.map((_,i)=>renderRow(i))}
     </section>
   );
 }
@@ -932,7 +963,6 @@ function App() {
     [batch, setBatch] = useState(false),
     [limit, setLimit] = useState(48);
   const [contextManagedId, setContextManagedId] = useState<number>();
-  const [firstPaint, setFirstPaint] = useState<{ rows: number }>();
   const [visibleLimit, setVisibleLimit] = useState(32);
   const working = useRef(false),
     searchBox = useRef<HTMLInputElement>(null),
@@ -980,10 +1010,8 @@ function App() {
     [pages, page],
   );
   const heading = sections[page]?.[0] || page.slice(2);
-  const gameScope = useMemo(
-    () => (game ? list.filter((v) => v.game === game) : list),
-    [game, list],
-  );
+  const gameLists = useMemo(() => ({lol:list.filter(v=>v.game==="lol"),val:list.filter(v=>v.game==="val")}),[list]);
+  const gameScope = game ? gameLists[game] : list;
   const activeLibraryAccount = page === "all" && game
     ? chooseLibraryAccount(gameScope, filterDraft.account || gameAccounts.current[game])
     : filterDraft.account;
@@ -999,12 +1027,9 @@ function App() {
     [filters.account, gameScope],
   );
   const duplicated = page === "dup";
-  const filtered = useMemo(() => {
-    const rows = gameScope.filter((v) => testFilter(v, filters, search));
-    if (duplicated)
-      rows.sort((a, b) => a.hash.localeCompare(b.hash) || stamp(b) - stamp(a));
-    return rows;
-  }, [gameScope, filters, search, duplicated]);
+  const {filtered,grouped} = useMemo(() => cachedLibraryQuery(gameScope,filters,search,duplicated),
+    [gameScope,filters,search,duplicated]);
+  const filteredMatchCount=useMemo(()=>new Set(filtered.filter(v=>matchIdentity(v)).map(matchGroup)).size,[filtered]);
   const current =
     !batch && !["settings", "storage", "hidden"].includes(page)
       ? filtered.find((v) => v.id === view)
@@ -1012,10 +1037,6 @@ function App() {
   useEffect(() => {
     if (view && !current && !batch) setView(0);
   }, [view, current, batch]);
-  const grouped = useMemo(
-    () => groupVideos(filtered, duplicated ? (v) => v.hash : accountGroup),
-    [filtered, duplicated],
-  );
   const setThemeBinding = (follow: boolean, trigger: HTMLElement) => {
     if (!follow) {
       savePreference(manualThemeKey, theme);
@@ -1059,10 +1080,9 @@ function App() {
     ? takeWholeGroups(grouped, limit)
     : undefined;
   const duplicateClips = duplicatePage?.clips ?? 0;
-  const batchClips =
-    compact && !duplicated
+  const batchClips = useMemo(()=>compact && !duplicated
       ? filtered.filter((v) => expandedMatches.has(matchGroup(v)))
-      : filtered;
+      : filtered,[compact,duplicated,filtered,expandedMatches]);
   const toggleMatch = (key: string, clips: Video[]) => {
     const wasOpen = expandedMatches.has(key);
     setExpandedMatches((prev) => {
@@ -1103,15 +1123,6 @@ function App() {
     pendingLibraryRestore.current = { page: p, game: targetGame, top: saved?.top ?? 0 };
     // Apply account, filters, expansion and render limit in a single navigation update.
     setLimit(saved?.limit ?? 48);
-    // On a game change paint the visible part (including any saved scroll
-    // offset) first. Mount the rest after that paint; all data still participates
-    // in search, counts and selection, and there is no page or fake spacer.
-    if (p === "all" && (page !== p || game !== targetGame) && scroll.current) {
-      const pane = scroll.current;
-      const currentRow = pane.querySelector<HTMLElement>('.accountMatch[data-expanded="false"]');
-      const safeHeight = Math.max(36, Math.min(84, (currentRow?.getBoundingClientRect().height || 78) - 14));
-      setFirstPaint({ rows: Math.ceil(((saved?.top ?? 0) + pane.clientHeight * 1.6) / safeHeight) + 12 });
-    } else setFirstPaint(undefined);
     setExpandedMatches(old => saved?.expanded ?? (old.size ? new Set() : old));
     if (p === "all" && targetGame) {
       lastLibraryGame.current = targetGame;
@@ -1128,6 +1139,38 @@ function App() {
     setGame(targetGame);
     if (p === "all" && targetGame && themeFollowsGame) setTheme(targetGame);
     setDialog("");
+  };
+  // Use quiet time after a hover/focus to warm the same bounded query cache.
+  // Never wait for this during a switch or change the selected account.
+  const warmGameTimer=useRef<number | undefined>(undefined);
+  const warmGameIdle=useRef<number | undefined>(undefined);
+  const cancelGameWarm=()=>{
+    if(warmGameTimer.current!==undefined)clearTimeout(warmGameTimer.current);
+    if(warmGameIdle.current!==undefined)window.cancelIdleCallback?.(warmGameIdle.current);
+    warmGameTimer.current=warmGameIdle.current=undefined;
+  };
+  useEffect(()=>cancelGameWarm,[list,page,game,lib.items]);
+  const warmGame=(target:Game)=>{
+    cancelGameWarm();
+    if(page!=="all"||game===target)return;
+    const videos=gameLists[target],saved=libraryTabs.current[target];
+    const draft=saved?.filters??{...prefs,account:gameAccounts.current[target]};
+    const chosen=chooseLibraryAccount(videos,draft.account||gameAccounts.current[target]);
+    const queryFilters={...draft,account:chosen};
+    const prepare=()=>{
+      const query=cachedLibraryQuery(videos,queryFilters,saved?.search??"",false);
+      // Only prepare the selected account's data; actual artwork requests keep
+      // the original fallback chain and are made from the mounted viewport.
+      if(query.grouped[0])cachedMatchGroups(query.grouped[0].items);
+    };
+    // A hover lasting 120ms indicates intent. Idle work is cancelled on leave.
+    warmGameTimer.current=window.setTimeout(()=>{
+      warmGameTimer.current=undefined;
+      if(window.requestIdleCallback)warmGameIdle.current=window.requestIdleCallback(deadline=>{
+        warmGameIdle.current=undefined;
+        if(videos.length<=2000 && deadline.timeRemaining()>8)prepare();
+      });
+    },120);
   };
   const openSources = () => {
     requestedSources.current = true;
@@ -1409,16 +1452,6 @@ function App() {
     setExpandedMatches(old => old.size ? new Set() : old);
   }, [search, page, game, filters, compact]);
   useEffect(() => {
-    if (!firstPaint) return;
-    let timer = 0;
-    const frame = requestAnimationFrame(() => {
-      timer = window.setTimeout(() => startTransition(() =>
-        setFirstPaint(value => value === firstPaint ? undefined : value)
-      ), 0);
-    });
-    return () => { cancelAnimationFrame(frame); clearTimeout(timer); };
-  }, [firstPaint]);
-  useEffect(() => {
     if (!openFirstOnStartup.current || page !== "all" || !grouped.length) return;
     openFirstOnStartup.current = false;
     if (search || Object.entries(filters).some(([k,v]) => k !== "account" && v)) return;
@@ -1584,8 +1617,8 @@ function App() {
     game || !filters.account
       ? [game ? games[game] : "全部游戏", accountLabel].join(" · ")
       : accountLabel;
-  const total = summary(visible);
-  const lolBytes = summary(visible.filter(v => v.game === "lol"));
+  const total = useMemo(() => summary(visible), [visible]);
+  const lolBytes = useMemo(() => summary(visible.filter(v => v.game === "lol")), [visible]);
   const canRecycle = (v: Video) => v.online && !v.hidden;
   const recycle = (v: Video) => {
     if (canRecycle(v)) void run("trash", [v.id]);
@@ -1847,12 +1880,13 @@ function App() {
                 aria-keyshortcuts="Alt+ArrowDown"
                 data-game-tab={g}
                 data-mm-context="game-switch"
-                onPointerEnter={(event) => aimTopGameSpotlight(event.currentTarget, event.clientX, event.clientY, event.pointerType)}
+                onPointerEnter={(event) => {aimTopGameSpotlight(event.currentTarget, event.clientX, event.clientY, event.pointerType);if(event.pointerType==="mouse")warmGame(g);}}
                 onPointerDown={(event) => showTopGamePressCircle(event.currentTarget, event.nativeEvent)}
                 onPointerMove={(event) => aimTopGameSpotlight(event.currentTarget, event.clientX, event.clientY, event.pointerType)}
-                onPointerLeave={(event) => releaseTopGameSpotlight(event.currentTarget)}
+                onPointerLeave={(event) => {releaseTopGameSpotlight(event.currentTarget);cancelGameWarm();}}
                 onPointerCancel={(event) => releaseTopGameSpotlight(event.currentTarget)}
                 onClick={(event) => {
+                  cancelGameWarm();
                   aimTopGameBottomReveal(event.currentTarget, event.detail > 0 ? event.clientX : undefined);
                   beginTopGameFade(event.currentTarget, themeFollowsGame ? g : undefined, () => go("all", g),gameMotion);
                 }}
@@ -1885,13 +1919,7 @@ function App() {
                 <>
                   {page === "all" ? (
                     <span className="libraryCounts">
-                      {locale(
-                        new Set(
-                          filtered
-                            .filter((v) => matchIdentity(v))
-                            .map(matchGroup),
-                        ).size,
-                      )}{" "}
+                      {locale(filteredMatchCount)}{" "}
                       局 · {locale(filtered.length)} 条
                     </span>
                   ) : (
@@ -2501,7 +2529,7 @@ function App() {
                           }
                           videos={items}
                           hideHeading={page === "all" && !!filters.account}
-                          firstPaintLimit={page === "all" ? firstPaint?.rows : undefined}
+                          restoreTop={pendingLibraryRestore.current?.top}
                           lolMapPictures={lolMapPictures}
                           compact={compact}
                           expandedMatches={expandedMatches}

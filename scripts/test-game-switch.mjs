@@ -10,8 +10,8 @@ export async function checkGameSwitch({ evaluate, send }) {
   });
   await evaluate(`(async()=>{
     const end=performance.now()+6000;
-    while((document.hidden||document.querySelectorAll(".accountMatch").length<100)&&performance.now()<end)await new Promise(r=>setTimeout(r,20));
-    if(document.hidden||document.querySelectorAll(".accountMatch").length<100)throw Error("Motion regression page did not finish loading");
+    while((document.hidden||!document.querySelector('[data-window-total="1200"]')||document.querySelectorAll(".accountMatch").length<5)&&performance.now()<end)await new Promise(r=>setTimeout(r,20));
+    if(document.hidden||!document.querySelector('[data-window-total="1200"]')||document.querySelectorAll(".accountMatch").length<5)throw Error("Motion regression page did not finish loading");
     localStorage.removeItem("mymoment.game-switch-motion.v1");
   })()`);
   const tabs = () =>

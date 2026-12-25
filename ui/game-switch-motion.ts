@@ -385,9 +385,10 @@ export function animateCards(
   const isRow = (n: Node) =>
     n instanceof Element &&
     (n.matches(".accountMatch") || !!n.querySelector(".accountMatch"));
+  let scanFrame=0;
   const observer = new MutationObserver((changes) => {
-    if (changes.some((change) => Array.from(change.addedNodes).some(isRow)))
-      scan();
+    if (!scanFrame && changes.some((change) => Array.from(change.addedNodes).some(isRow)))
+      scanFrame=requestAnimationFrame(()=>{scanFrame=0;scan();});
   });
   let timer = 0;
   const detach = new MutationObserver(() => {
@@ -401,12 +402,12 @@ export function animateCards(
     observer.disconnect();
     detach.disconnect();
     clearTimeout(timer);
+    cancelAnimationFrame(scanFrame);
     window.removeEventListener("pagehide", cleanup);
     reduce.removeEventListener("change", cleanup);
     document.removeEventListener("visibilitychange", visibility);
     for (const a of live) a.cancel();
     if (rowsActive.get(shell) === cleanup) {
-      delete shell.dataset.mmCardFrost;
       rowsActive.delete(shell);
     }
   }
@@ -431,6 +432,7 @@ export function animateCards(
       () => retire(a),
     );
   }
+  const frost = getComputedStyle(shell).getPropertyValue("--mm-panel-frost").trim();
   function scan() {
     if (!view || !shell.isConnected) return;
     const bounds = view.getBoundingClientRect();
@@ -446,13 +448,22 @@ export function animateCards(
       if (list[m].getBoundingClientRect().bottom <= bounds.top) lo = m + 1;
       else hi = m;
     }
-    const rows: HTMLElement[] = [];
+    const rows: { row: HTMLElement; gap: number }[] = [];
     for (let i = lo; i < list.length; i++) {
       const r = list[i].getBoundingClientRect();
       if (r.top >= bounds.bottom) break;
-      if (r.height > 0) rows.push(list[i]);
+      if (r.height > 0) rows.push({row:list[i],gap:Math.max(8,Math.ceil(r.left-bounds.left)+8)});
     }
-    rows.forEach((row, i) => {
+    // Collect all geometry before creating any animation, avoiding interleaved
+    // layout reads and compositor writes.
+    // Favor the first screen's real artwork over the overscan rows. The
+    // browser decodes asynchronously; the wallpaper clock is never blocked by
+    // individual hero assets or new provider requests.
+    for (const {row} of rows.slice(0,6)) {
+      const poster=row.querySelector<HTMLImageElement>(".matchHeroArt > img");
+      if(poster){poster.loading="eager";poster.decoding="async";}
+    }
+    rows.forEach(({row,gap}, i) => {
       if (seen.has(row)) return;
       seen.add(row);
       const delay = Math.max(
@@ -462,10 +473,7 @@ export function animateCards(
           bannerDelay(i, rows.length) -
           (start === undefined ? 0 : performance.now() - start),
       );
-      const gap = Math.max(
-        8,
-        Math.ceil(row.getBoundingClientRect().left - bounds.left) + 8,
-      );
+
       const frames =
         style === "blinds"
           ? [
@@ -499,24 +507,18 @@ export function animateCards(
           fill: "both",
         }),
       );
+      // Animate only the painted row's own blur surface rather than an
+      // inherited variable on the entire shell (which invalidates every row).
+      if (/^blur\([\d.]+px\)$/.test(frost)) {
+        const elapsed=start===undefined?0:performance.now()-start;
+        if(elapsed<slideMs+1150){
+          const a=row.animate([{backdropFilter:"blur(0px)"},{backdropFilter:frost}],
+            {delay:slideMs,duration:1150,easing:"ease-in-out",fill:"both"});
+          if(start!==undefined)a.currentTime=elapsed;
+          track(a);
+        }
+      }
     });
-  }
-  const frost = getComputedStyle(shell)
-    .getPropertyValue("--mm-panel-frost")
-    .trim();
-  if (/^blur\([\d.]+px\)$/.test(frost)) {
-    shell.dataset.mmCardFrost = "on";
-    const a = shell.animate(
-      [{ "--mm-card-frost": "0px" }, { "--mm-card-frost": frost.slice(5, -1) }],
-      { delay: slideMs, duration: 1150, easing: "ease-in-out", fill: "both" },
-    );
-    void a.finished.then(
-      () => {
-        if (rowsActive.get(shell) === cleanup) delete shell.dataset.mmCardFrost;
-      },
-      () => {},
-    );
-    track(a);
   }
   scan();
   observer.observe(view, { subtree: true, childList: true });
