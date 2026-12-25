@@ -127,3 +127,67 @@ fn truncated_corrupt_or_oversized_http_body_never_succeeds() {
         (corrupt,bytes.len(),false),(excess,bytes.len()+1,false),(bytes.clone(),bytes.len(),true)
     ] { assert!(download_fixture(&bytes,body,len,hash).0.is_err()); }
 }
+
+fn owned_notes(tag: &str, preview: bool, note: &str) -> serde_json::Value {
+    let mut r = fixture_release(tag, preview, b"zip");
+    r["body"] = note.into();
+    r
+}
+fn ok_json(path: &'static str, value: &serde_json::Value) -> (&'static str, &'static str, Vec<u8>, usize) {
+    let bytes = serde_json::to_vec(value).unwrap();
+    let len = bytes.len();
+    (path, "200 OK", bytes, len)
+}
+
+#[test]
+fn range_notes_preserve_stable_target_sort_and_deduplicate_numeric_versions() {
+    let latest = owned_notes("v999.0.0.40", false, "正式发布内容");
+    let mut draft = owned_notes("v999.0.0.39", true, "草稿不应显示");
+    draft["draft"] = true.into();
+    let list = serde_json::json!([
+        owned_notes("v999.0.0.9", true, "较早变更"),
+        owned_notes("v999.0.0.41", true, "比目标更新"),
+        owned_notes(&format!("v{BUILD_VERSION}"), false, "已安装，不应显示"),
+        owned_notes("v0.0.0", false, "更早，不应显示"),
+        owned_notes("not-a-version", false, "标签无效"),
+        owned_notes("v999.0.0.10", true, "较新变更"),
+        owned_notes("v999.0.0.10+duplicate", true, "同版本重复项"),
+        owned_notes("v999.0.0.40+other", true, "不是所选目标"),
+        owned_notes("v999.0.0.8", false, ""),
+        draft
+    ]);
+    let host = TestServer::new(); let base = host.base.clone();
+    let job = host.serve(vec![ok_json("/latest", &latest), ok_json("/releases", &list)]);
+    let info = fixture_discover(&base, false).unwrap(); job.join().unwrap();
+    assert_eq!(info.latest, "999.0.0.40");
+    assert!(info.available && !info.prerelease && info.install_error.is_none());
+    assert_eq!(info.notes,
+        "v999.0.0.40（正式版）\n正式发布内容\n\nv999.0.0.10（预览版）\n较新变更\n\nv999.0.0.9（预览版）\n较早变更\n\nv999.0.0.8（正式版）\n该版本未填写更新说明。");
+}
+
+#[test]
+fn optional_history_failure_does_not_block_stable_install_or_hide_target_notes() {
+    let latest = owned_notes("v999.0.0.40", false, "可安装正式版");
+    let host = TestServer::new(); let base = host.base.clone();
+    let job = host.serve(vec![ok_json("/latest", &latest), ("/releases", "429 Too Many Requests", vec![], 0)]);
+    let info = fixture_discover(&base, false).unwrap(); job.join().unwrap();
+    assert_eq!(info.latest, "999.0.0.40");
+    assert!(info.available && info.install_error.is_none());
+    assert!(info.notes.contains("部分历史版本") && info.notes.contains("可安装正式版"));
+}
+
+#[test]
+fn preview_reuses_first_page_and_shows_notes_from_second_page() {
+    let old = owned_notes(&format!("v{BUILD_VERSION}"), false, "已安装");
+    let mut page = vec![old; history::PER_PAGE];
+    page[0] = owned_notes("v999.0.0.40", true, "目标预览");
+    let next = serde_json::json!([owned_notes("v999.0.0.9", false, "第二页变更")]);
+    let host = TestServer::new(); let base = host.base.clone();
+    let job = host.serve(vec![
+        ok_json("/releases", &serde_json::Value::Array(page)),
+        ok_json("/releases?page=2", &next),
+    ]);
+    let info = fixture_discover(&base, true).unwrap(); job.join().unwrap();
+    assert!(info.prerelease && info.available);
+    assert_eq!(info.notes, "v999.0.0.40（预览版）\n目标预览\n\nv999.0.0.9（正式版）\n第二页变更");
+}
