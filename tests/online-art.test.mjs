@@ -1,3 +1,4 @@
+import { identifiedLolMap, changeLolMapPicture, parseLolMapPictures, selectedLolMapPictureKeys, selectedMapPresentation, lolMapPictureCatalog } from "../ui/lol-map-pictures.ts";
 import { isValDraftMatch, isValRangeMatch, rangeDuration, valTrainingDisplay, valAgentFields, valRangeResult } from "../ui/val-training-display.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -378,4 +379,64 @@ test("unknown robot sentinel never overrides a real agent, and standalone range 
   assert.deepEqual(valRangeResult(v),{ms:366000});
   assert.deepEqual(valRangeResult({...v,end:undefined}),{ms:undefined});
   assert.equal(valRangeResult({...v,mode:"competitive"}),undefined);
+});
+
+test("League map picture choices apply only to exact, linked League maps", () => {
+  const cases = [
+    ["rift",["11","Map11","召唤师峡谷（经典）","Summoner's Rift","召喚峽谷"]],
+    ["abyss",["嚎哭深渊","Howling Abyss","咆哮深淵"]],
+    ["butcher",["屠夫之桥","Butcher's Bridge"]],
+    ["koeshin",["莲华栈桥","绽灵桥","Koeshin's Crossing"]],
+  ];
+  for (const [expected, names] of cases) for (const name of names) {
+    assert.equal(identifiedLolMap("lol", name, true), expected);
+    assert.equal(identifiedLolMap("lol", name, false), undefined);
+    assert.equal(identifiedLolMap("val", name, true), undefined);
+  }
+  for (const map of [undefined, "", "12", "Map12", "ARAM", "普通大乱斗", "海克斯大乱斗", "地图未识别"]) {
+    assert.equal(identifiedLolMap("lol", map, true), undefined);
+  }
+});
+
+test("map picture choices persist independently and only fall back within the identified map", () => {
+  const next = changeLolMapPicture(changeLolMapPicture({}, "rift", "lol-map-picture-rift-scene"), "koeshin", "lol-map-picture-koeshin-scene");
+  assert.deepEqual(parseLolMapPictures(JSON.stringify({...next, butcher:"lol-map-12", val:"lol-map-11"})), next);
+  assert.equal(changeLolMapPicture(next, "rift", "lol-map-12"), next);
+  assert.deepEqual(changeLolMapPicture(next,"rift",""), {koeshin:"lol-map-picture-koeshin-scene"});
+  assert.deepEqual(parseLolMapPictures("["), {});
+  assert.deepEqual(selectedLolMapPictureKeys(next, "rift"), ["lol-map-picture-rift-scene", "lol-map-11"]);
+  assert.deepEqual(selectedLolMapPictureKeys(next, "koeshin"), ["lol-map-picture-koeshin-scene","lol-map-picture-koeshin-minimap"]);
+  assert.deepEqual(selectedLolMapPictureKeys(next, "abyss"), []);
+  assert.deepEqual(selectedLolMapPictureKeys(next, undefined), []);
+});
+
+test("all ten League map picture choices use the fixed native request route", () => {
+  const keys = Object.values(lolMapPictureCatalog).flatMap(entry => entry.choices.map(x => x.key));
+  assert.equal(new Set(keys).size,10);
+  for(const key of keys) {
+    assert.deepEqual(artworkRequest(artworkUrl(key, 9, false)), {key,version:9,localOnly:false});
+    assert.deepEqual(artworkRequest(artworkUrl(key, 9, true)), {key,version:9,localOnly:true});
+  }
+  for(const key of ["lol-map-picture-12", "lol-map-picture-rift-example.com", "lol-map-picture-../etc", "lol-map-03"]) {
+    assert.equal(artworkUrl(key, 9, false), undefined);
+  }
+});
+
+test("selected map image failures keep a same-map fallback and an explicit retry recovers the first choice", () => {
+  const keys = ["scene", "minimap"], initial = selectedMapPresentation(keys,new Set());
+  assert.deepEqual(initial,{preferred:"scene", shown:"scene", fallback:undefined});
+  const failed = new Set(["scene"]);
+  assert.deepEqual(selectedMapPresentation(keys,failed),{preferred:"scene",shown:"minimap",fallback:{label:"同地图备用图片",missed:"scene"}});
+  assert.equal(selectedMapPresentation(keys,failed,{input:"previous map",url:"stale"}).shown,"minimap");
+  assert.equal(selectedMapPresentation(keys,failed,{input:"scene",url:"scene-reloaded"}).shown,"scene-reloaded");
+  assert.equal(selectedMapPresentation(keys,new Set(["scene","scene-reloaded"]),{input:"scene",url:"scene-reloaded"}).shown,"minimap");
+  assert.equal(selectedMapPresentation(keys,new Set(keys)).shown,undefined);
+});
+
+test("explicit League map choices obey the existing map hide rules", () => {
+  const css=readFileSync(new URL("../ui/poster.css",import.meta.url),"utf8");
+  assert.match(css,/html\[data-poster-hidden~="mapArt"\] \.shell \.stripe \.matchStripeMapArt,/);
+  assert.doesNotMatch(css,/matchStripeMapArt:not\(\[data-selected-lol-map-picture/);
+  const inspect=readFileSync(new URL("../ui/artwork-inspection.css",import.meta.url),"utf8");
+  assert.match(inspect,/html\[data-poster-hidden~="mapArt"\] \.mmMapInspect \{display:none/);
 });

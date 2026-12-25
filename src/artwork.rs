@@ -1,6 +1,7 @@
 //! Cache only predefined public artwork keys, independently of recordings and accounts.
 pub mod queue;
 mod tencent;
+mod lol_maps;
 mod skin_labels;
 mod val_portrait_png;
 
@@ -311,6 +312,7 @@ fn accepted(key: &str) -> bool {
     key.len() < 80
         && (VAL.assets.contains_key(key)
             || val_community_agent(key).is_some()
+            || lol_maps::source(key).is_some()
             || matches!(key, "lol-map-11" | "lol-map-12" | "lol-badge-rift" | "lol-badge-aram")
             || key
                 .strip_prefix("lol-centered-")
@@ -933,6 +935,10 @@ impl ArtworkCache {
             let html = String::from_utf8(capped(response.into_reader(), 8_000_000)?)?;
             let image = official_val_page_image(&html).ok_or(Fault(Reason::Metadata))?;
             return fetch_image(&image);
+        }
+
+        if let Some(url) = lol_maps::source(key) {
+            return fetch_image(url);
         }
 
         // Centered artwork uses CommunityDragon's parent skin mapping, including chromas.

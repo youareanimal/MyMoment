@@ -115,6 +115,8 @@ import {PosterDock,usePosterLayout,bannerVisibility,setBannerVisibility} from ".
 import { applyPosterRightEdge } from "./poster-right-edge";
 import {centeredHero,centerPath,isFixtureMatch,matchLoLSkin} from "./centered-hero";
 import { matchMapView } from "./match-map";
+import { LolMapPictureSettings, SelectedLolMapPicture } from "./lol-map-picture-controls";
+import { identifiedLolMap, changeLolMapPicture, lolMapPictureStorageKey, parseLolMapPictures, selectedLolMapPictureKeys, type LolMapPictures, type LolMap } from "./lol-map-pictures";
 import { artworkUrl } from "./online-art";
 import {canonicalChampionCode,nationalChampionTitle} from "./champion-names";
 import type {CSSProperties} from "react";
@@ -315,12 +317,14 @@ function MatchSection({
   compact,
   expanded,
   toggle,
+  lolMapPictures,
 }: {
   items: Video[];
   card: (v: Video, grouped?: boolean) => React.ReactNode;
   compact: boolean;
   expanded: boolean;
   toggle: () => void;
+  lolMapPictures: LolMapPictures;
 }) {
   const clipListId = useId();
   const postLoader = useArtReload();
@@ -443,6 +447,11 @@ function MatchSection({
   } as CSSProperties : undefined;
   const { mapUnknown, aramIconOnly, inlineMapBadge, inlineMapLabel, mapLabel } =
     matchMapView(game, details?.map, details?.mode, !!identity);
+  const selectedMapSources = selectedLolMapPictureKeys(lolMapPictures, identifiedLolMap(game, details?.map, !!identity))
+    .flatMap(key => {
+      const url = artworkUrl(key, artworkEpoch, localOnlyArtwork());
+      return url ? [url] : [];
+    });
   // VAL uses the same reserved badge rail as LoL, not the mode text or landscape slot.
   const modeIcon = game === "val" ? valModeIcon(details?.mode) : undefined;
   const resultBadgeSrc = artworkUrl(inlineMapBadge ?? modeIcon?.key, artworkEpoch, localOnlyArtwork());
@@ -587,7 +596,9 @@ function MatchSection({
           </div>
         </div>
         <div className="mapStripe" data-map-unknown={mapUnknown||undefined}>
-          {!aramIconOnly && backdrop && <>
+          {selectedMapSources.length > 0 ? (
+            <SelectedLolMapPicture key={selectedMapSources.join("|")} sources={selectedMapSources} />
+          ) : !aramIconOnly && backdrop && <>
             <div className="matchStripeMapArt"><Art src={mapSrc} /></div>
             <ArtworkInspection label="地图素材" source={backdrop} shown={mapSrc} loader={mapLoader}
               className="mmMapInspect" selector=".matchStripeMapArt > img" banner />
@@ -638,6 +649,7 @@ function AccountSection({
   expandedMatches,
   toggleMatch,
   card,
+  lolMapPictures,
 }: {
   videos: Video[];
   hideHeading: boolean;
@@ -646,6 +658,7 @@ function AccountSection({
   expandedMatches: ReadonlySet<string>;
   toggleMatch: (key: string, items: Video[]) => void;
   card: (v: Video, grouped?: boolean) => React.ReactNode;
+  lolMapPictures: LolMapPictures;
 }) {
   const [first] = videos;
   const matches = useMemo(() => newestMatchGroups(videos), [videos]);
@@ -709,6 +722,7 @@ function AccountSection({
               </div>
             )}
             <MatchSection
+              lolMapPictures={lolMapPictures}
               items={items}
               compact={compact}
               expanded={expandedMatches.has(key)}
@@ -851,6 +865,7 @@ const settingsSections = [
   { id: "sources", label: "录像目录", detail: "添加目录、扫描状态", icon: FolderOpen },
   { id: "recording", label: "录制设置", detail: "查看游戏账号的录制配置", icon: Clapperboard },
   { id: "artwork", label: "游戏素材", detail: "下载与本地缓存", icon: Image },
+  { id: "map-pictures", label: "地图图片", detail: "仅英雄联盟录像", icon: Image },
   { id: "components", label: "额外组件", detail: "录像修复引擎与下载组件", icon: ArrowDownToLine },
   { id: "updates", label: "更新与关于", detail: "版本和更新说明", icon: ArrowDownToLine },
 ] as const;
@@ -897,6 +912,16 @@ function App() {
   const [startupExpand, setStartupExpand] = useState(readStartupExpand);
   const openFirstOnStartup = useRef(startupExpand);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("appearance");
+  const [lolMapPictures, setLolMapPictures] = useState<LolMapPictures>(() => {
+    try { return parseLolMapPictures(localStorage.getItem(lolMapPictureStorageKey)); }
+    catch { return {}; }
+  });
+  function selectLolMapPicture(map: LolMap, key: string) {
+    const next = changeLolMapPicture(lolMapPictures, map, key);
+    if (next === lolMapPictures) return;
+    setLolMapPictures(next);
+    savePreference(lolMapPictureStorageKey, JSON.stringify(next));
+  }
   const [filterDraft, setFilters] = useState(prefs),
     [filtersOpen, setFiltersOpen] = useState(false),
     [dialog, setDialog] = useState(""),
@@ -2034,6 +2059,8 @@ function App() {
                   </label>
                 </section>
                   </>}
+                  {settingsSection === "map-pictures" &&
+                    <LolMapPictureSettings pictures={lolMapPictures} onChange={selectLolMapPicture} />}
                   {settingsSection === "components" && <RepairEnginePanel desktop={!webPreview} busy={!!busy} revision={repairRevision} run={()=>void run("repairEngineRemove")} configure={()=>void run("repairEngineConfigure")} />}
                   {settingsSection === "updates" && <>
                     <UpdatePanel updates={updates} />
@@ -2474,6 +2501,7 @@ function App() {
                           videos={items}
                           hideHeading={page === "all" && !!filters.account}
                           firstPaintLimit={page === "all" ? firstPaint?.rows : undefined}
+                          lolMapPictures={lolMapPictures}
                           compact={compact}
                           expandedMatches={expandedMatches}
                           toggleMatch={toggleMatch}
