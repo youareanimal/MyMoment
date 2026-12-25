@@ -56,7 +56,7 @@ fn fixture_release(tag:&str, preview:bool, payload:&[u8])->serde_json::Value {
     })
 }
 fn fixture_discover(base:&str,preview:bool)->Result<UpdateInfo> {
-    discover(&client(),&format!("{base}/latest"),&format!("{base}/releases"),preview)
+    discover(&format!("{base}/latest"),&format!("{base}/releases"),preview)
 }
 #[test]
 fn stable_and_preview_selection_and_stale_version() {
@@ -278,4 +278,119 @@ fn history_limit_preserves_verified_target_and_explains_partial_notes() {
     let info = fixture_discover(&base, false).unwrap(); job.join().unwrap();
     assert!(info.available && info.install_error.is_none());
     assert!(info.notes.contains("部分历史版本") && info.notes.contains("额度已用完") && info.notes.contains("预计恢复时间") && info.notes.contains("目标正式版"), "{}", info.notes);
+}
+
+
+#[test]
+fn direct_checks_ignore_proxy_environment() {
+    // Isolate environment changes to a child process: never mutate the test
+    // runner's process-wide environment or the user's Windows registry.
+    const CHILD: &str = "MYMOMENT_TEST_DIRECT_CHECK_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        // These exact-entrypoint fixtures collectively check /latest, /releases,
+        // and history pagination with a configured but unusable proxy.
+        range_notes_preserve_stable_target_sort_and_deduplicate_numeric_versions();
+        preview_reuses_first_page_and_shows_notes_from_second_page();
+        exhausted_core_limit_reports_quota_and_future_reset_for_both_channels();
+        direct_query_failure_reports_manual_download_without_route_switch();
+        return;
+    }
+    let proxy = TcpListener::bind("127.0.0.1:0").unwrap();
+    proxy.set_nonblocking(true).unwrap();
+    let address = format!("http://{}", proxy.local_addr().unwrap());
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    command.args(["--exact", "upgrade::portable_release_http::direct_checks_ignore_proxy_environment", "--nocapture"])
+        .env(CHILD, "1").env_remove("NO_PROXY").env_remove("no_proxy");
+    for key in ["HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"] {
+        command.env(key, &address);
+    }
+    let output = command.output().unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success() && stdout.contains("running 1 test"),
+        "{stdout}\n{}", String::from_utf8_lossy(&output.stderr));
+    match proxy.accept() {
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {},
+        _ => panic!("metadata check unexpectedly attempted to use a configured proxy"),
+    }
+}
+
+#[test]
+fn direct_query_failure_reports_manual_download_without_route_switch() {
+    let host = TestServer::new(); let base = host.base.clone();
+    // A malformed initial response is a failure, not an invitation to retry
+    // through a proxy. The fixture only accepts one GET.
+    let job = host.serve(vec![("/latest", "invalid-status", vec![], 0)]);
+    let error = fixture_discover(&base, false).unwrap_err().to_string();
+    job.join().unwrap();
+    assert!(error.contains("直连 GitHub Releases 失败") && error.contains("手动下载完整便携包"), "{error}");
+
+    let host = TestServer::new(); let base = host.base.clone();
+    let job = host.serve(vec![("/releases", "503 Service Unavailable", vec![], 0)]);
+    let error = fixture_discover(&base, true).unwrap_err().to_string();
+    job.join().unwrap();
+    assert!(error.contains("直连 GitHub Releases 失败") && error.contains("HTTP 503"), "{error}");
+}
+
+fn local_connect_proxy(expected: &'static str) -> (String, thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    listener.set_nonblocking(true).unwrap();
+    let job = thread::spawn(move || {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let mut stream = loop {
+            match listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    assert!(std::time::Instant::now() < deadline, "download did not use its configured proxy");
+                    thread::sleep(Duration::from_millis(10));
+                }
+                Err(e) => panic!("proxy listener: {e}"),
+            }
+        };
+        stream.set_nonblocking(false).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let mut header = Vec::new();
+        while !header.ends_with(b"\r\n\r\n") {
+            let mut one = [0];
+            stream.read_exact(&mut one).unwrap();
+            header.push(one[0]);
+            assert!(header.len() < 16_384);
+        }
+        assert!(String::from_utf8_lossy(&header).starts_with(&format!("CONNECT {expected} HTTP/1.1\r\n")));
+        // Stop before TLS or an external connection; all host/redirect trust
+        // checks stay production-identical.
+        stream.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+    });
+    (address, job)
+}
+
+#[test]
+fn zip_download_system_route_is_used_and_recomputed_on_validated_redirect() {
+    let mut info = candidate(serde_json::from_value(fixture_release("v123.45.6.7", false, b"zip")).unwrap()).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let target = root.path().join("release.zip");
+    let (proxy, job) = local_connect_proxy("github.com:443");
+    let system_client = |url: &str| agent_for_route(Duration::from_secs(5), system_proxy::route(true, &proxy, "", url)?);
+    assert!(download_with_client(system_client, &info, &target, &|_| {}).is_err());
+    job.join().unwrap();
+    assert!(!target.exists());
+
+    let host = TestServer::new();
+    let base = host.base.clone();
+    let (proxy, job) = local_connect_proxy("release-assets.githubusercontent.com:443");
+    let first = format!("{base}/package.zip");
+    let redirected = "https://release-assets.githubusercontent.com/package.zip";
+    let redirect_server = host.serve_headers(vec![
+        ("/package.zip", "302 Found", vec![], 0, format!("Location: {redirected}\r\n")),
+    ]);
+    info.download_url = first.clone();
+    let calls = Mutex::new(Vec::new());
+    assert!(download_with_client(|url| {
+        calls.lock().unwrap().push(url.to_owned());
+        // The first URL is bypassed, the allowed GitHub CDN redirect is proxied.
+        agent_for_route(Duration::from_secs(5), system_proxy::route(true, &proxy, "127.0.0.1", url)?)
+    }, &info, &target, &|_| {}).is_err());
+    redirect_server.join().unwrap(); job.join().unwrap();
+    assert_eq!(calls.into_inner().unwrap(), vec![first, redirected.to_owned()]);
+    assert!(!target.exists());
 }

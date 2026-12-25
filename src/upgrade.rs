@@ -217,6 +217,54 @@ pub(crate) fn agent(timeout: Duration, _url: &str) -> Result<ureq::Agent> {
     { Ok(agent_builder(timeout).try_proxy_from_env(true).build()) }
 }
 
+// Release metadata is deliberately independent of the ZIP/component download
+// agent above. Do not read Windows proxy settings or environment proxies, and
+// never switch routes after a failed/limited check.
+fn check_agent() -> ureq::Agent {
+    agent_builder(Duration::from_secs(25))
+        .try_proxy_from_env(false)
+        .build()
+}
+
+#[derive(Debug)]
+struct DirectQueryError(String);
+impl std::fmt::Display for DirectQueryError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str(&self.0) }
+}
+impl std::error::Error for DirectQueryError {}
+
+fn direct_query_error(reason: impl std::fmt::Display) -> DirectQueryError {
+    DirectQueryError(format!(
+        "直连 GitHub Releases 失败：{reason}。请检查直连网络，或在手动下载完整便携包中查看 GitHub Releases。"
+    ))
+}
+fn io_reason(kind: std::io::ErrorKind) -> &'static str {
+    use std::io::ErrorKind::*;
+    match kind {
+        TimedOut | WouldBlock => "网络连接或读取超时",
+        ConnectionRefused => "网络连接被拒绝",
+        ConnectionReset | ConnectionAborted | UnexpectedEof | BrokenPipe => "网络连接中断",
+        _ => "网络读写失败",
+    }
+}
+fn transport_reason(error: &ureq::Transport) -> &'static str {
+    use ureq::ErrorKind;
+    if error.kind() == ErrorKind::Dns { return "DNS 域名解析失败"; }
+    let mut source = std::error::Error::source(error);
+    while let Some(cause) = source {
+        if let Some(io) = cause.downcast_ref::<std::io::Error>() {
+            return io_reason(io.kind());
+        }
+        source = cause.source();
+    }
+    match error.kind() {
+        ErrorKind::ConnectionFailed => "无法建立网络连接（连接或 TLS 握手失败）",
+        ErrorKind::Io => "网络读写失败或超时",
+        ErrorKind::BadStatus | ErrorKind::BadHeader => "服务端 HTTP 响应格式异常",
+        _ => "网络连接或协议错误",
+    }
+}
+
 fn api<T: serde::de::DeserializeOwned>(client: &ureq::Agent, url: &str) -> Result<Option<T>> {
     api_with_timeout(client, url, None)
 }
@@ -234,8 +282,9 @@ fn api_with_timeout<T: serde::de::DeserializeOwned>(client: &ureq::Agent, url: &
         Err(ureq::Error::Status(code @ (403 | 429), response)) => {
             return Err(rate_limit::explain(code, &response).into());
         },
-        Err(e) => return Err(e).context("无法访问 GitHub Releases"),
-        Ok(_) => bail!("GitHub Releases 返回异常状态"),
+        Err(ureq::Error::Transport(error)) => return Err(direct_query_error(transport_reason(&error)).into()),
+        Err(ureq::Error::Status(code, _)) => return Err(direct_query_error(format!("HTTP {code}")).into()),
+        Ok(r) => return Err(direct_query_error(format!("异常 HTTP {}", r.status())).into()),
     };
     const LIMIT: u64 = 8 * 1024 * 1024;
     let mut body = Vec::new();
@@ -243,7 +292,7 @@ fn api_with_timeout<T: serde::de::DeserializeOwned>(client: &ureq::Agent, url: &
         .into_reader()
         .take(LIMIT + 1)
         .read_to_end(&mut body)
-        .context("无法读取 GitHub Releases")?;
+        .map_err(|error| direct_query_error(io_reason(error.kind())))?;
     ensure!(body.len() as u64 <= LIMIT, "GitHub Releases 返回内容过大");
     Ok(Some(
         serde_json::from_slice(&body).context("无法解析 GitHub Releases 返回内容")?,
@@ -251,12 +300,13 @@ fn api_with_timeout<T: serde::de::DeserializeOwned>(client: &ureq::Agent, url: &
 }
 
 // Production endpoints are fixed. Tests can exercise the exact parser using loopback.
-fn discover(client: &ureq::Agent, latest_url: &str, release_list_url: &str, include_preview: bool) -> Result<UpdateInfo> {
+fn discover(latest_url: &str, release_list_url: &str, include_preview: bool) -> Result<UpdateInfo> {
+    let client = check_agent();
     let mut notes = history::History::default();
     let mut next_page = 1;
     let mut more = true;
     let mut target = if include_preview {
-        let releases: Vec<Release> = api(client, release_list_url)?.context("找不到 GitHub Releases 发行列表")?;
+        let releases: Vec<Release> = api(&client, release_list_url)?.context("找不到 GitHub Releases 发行列表")?;
         for r in &releases {
             notes.add(&r.tag_name, r.draft, r.prerelease, r.body.as_deref().unwrap_or(""), BUILD_VERSION);
         }
@@ -264,7 +314,7 @@ fn discover(client: &ureq::Agent, latest_url: &str, release_list_url: &str, incl
         next_page = 2;
         select(releases)?
     } else {
-        let latest: Release = api(client, latest_url)?.context("仓库尚无正式版；可启用「包括预览版」后再检查")?;
+        let latest: Release = api(&client, latest_url)?.context("仓库尚无正式版；可启用「包括预览版」后再检查")?;
         ensure!(!latest.draft && !latest.prerelease, "正式渠道未返回正式版");
         select([latest])?
     };
@@ -281,11 +331,12 @@ fn discover(client: &ureq::Agent, latest_url: &str, release_list_url: &str, incl
             let sep = if release_list_url.contains('?') { '&' } else { '?' };
             format!("{release_list_url}{sep}page={next_page}")
         };
-        let page = match api_with_timeout::<Vec<Release>>(client, &url, Some(left)) {
+        let page = match api_with_timeout::<Vec<Release>>(&client, &url, Some(left)) {
             Ok(Some(page)) => page,
             Ok(None) => break,
             Err(error) => {
-                blocked = error.downcast_ref::<rate_limit::Rejection>().map(ToString::to_string);
+                blocked = error.downcast_ref::<rate_limit::Rejection>().map(ToString::to_string)
+                    .or_else(|| error.downcast_ref::<DirectQueryError>().map(ToString::to_string));
                 break;
             }
         };
@@ -301,8 +352,7 @@ fn discover(client: &ureq::Agent, latest_url: &str, release_list_url: &str, incl
     Ok(target)
 }
 pub fn check(include_preview: bool) -> Result<UpdateInfo> {
-    let endpoint = if include_preview { RELEASES } else { LATEST };
-    let mut update = discover(&agent(Duration::from_secs(25), endpoint)?, LATEST, RELEASES, include_preview)?;
+    let mut update = discover(LATEST, RELEASES, include_preview)?;
     if update.available && update.install_error.is_none() {
         update.install_error = crate::portable_update::support_error();
     }

@@ -130,12 +130,12 @@ pub(super) fn current_route(url: &str) -> Result<Route> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const API: &str = "https://api.github.com/repos/youareanimal/MyMoment/releases/latest";
+    const ZIP: &str = "https://github.com/youareanimal/MyMoment/releases/download/v0.2.9.45/MyMoment-0.2.9.45-win64-portable.zip";
     const ASSET: &str = "https://release-assets.githubusercontent.com/package.zip";
 
     #[test]
-    fn shared_proxy_is_used_for_api_and_asset() {
-        for url in [API, ASSET] {
+    fn shared_proxy_is_used_for_zip_and_asset() {
+        for url in [ZIP, ASSET] {
             assert_eq!(route(true, "127.0.0.1:7897", "<local>;localhost", url).unwrap(),
                 Route::Proxy("http://127.0.0.1:7897".into()));
         }
@@ -144,7 +144,7 @@ mod tests {
     #[test]
     fn explicit_system_proxy_receives_https_connect_for_both_hosts() {
         use std::{io::{Read, Write}, net::TcpListener, thread, time::{Duration, Instant}};
-        for (url, expected) in [(API, "api.github.com:443"), (ASSET, "release-assets.githubusercontent.com:443")] {
+        for (url, expected) in [(ZIP, "github.com:443"), (ASSET, "release-assets.githubusercontent.com:443")] {
             let proxy = TcpListener::bind("127.0.0.1:0").unwrap();
             let server = proxy.local_addr().unwrap().to_string();
             proxy.set_nonblocking(true).unwrap();
@@ -184,18 +184,18 @@ mod tests {
     #[test]
     fn protocol_specific_proxy_and_bypass() {
         let server = "http=127.0.0.1:7890;https=127.0.0.1:7897";
-        assert_eq!(route(true, server, "", API).unwrap(), Route::Proxy("http://127.0.0.1:7897".into()));
+        assert_eq!(route(true, server, "", ZIP).unwrap(), Route::Proxy("http://127.0.0.1:7897".into()));
         assert_eq!(route(true, server, "HTTPS://*.GITHUBUSERCONTENT.COM:443", ASSET).unwrap(), Route::Direct);
-        assert_eq!(route(true, server, "*.githubusercontent.com", API).unwrap(), Route::Proxy("http://127.0.0.1:7897".into()));
-        assert_eq!(route(true, "http=127.0.0.1:7890", "", API).unwrap(), Route::Direct);
+        assert_eq!(route(true, server, "*.githubusercontent.com", ZIP).unwrap(), Route::Proxy("http://127.0.0.1:7897".into()));
+        assert_eq!(route(true, "http=127.0.0.1:7890", "", ZIP).unwrap(), Route::Direct);
     }
 
     #[test]
     fn disabled_proxy_preserves_environment_and_invalid_proxy_fails() {
-        assert_eq!(route(false, "127.0.0.1:7897", "", API).unwrap(), Route::Environment);
-        assert!(route(true, "", "", API).is_err());
-        assert!(route(true, "socks5://127.0.0.1:1080", "", API).is_err());
-        assert!(route(true, "https=", "", API).is_err());
-        assert!(route(true, "http://127.0.0.1:invalid", "", API).is_err());
+        assert_eq!(route(false, "127.0.0.1:7897", "", ZIP).unwrap(), Route::Environment);
+        assert!(route(true, "", "", ZIP).is_err());
+        assert!(route(true, "socks5://127.0.0.1:1080", "", ZIP).is_err());
+        assert!(route(true, "https=", "", ZIP).is_err());
+        assert!(route(true, "http://127.0.0.1:invalid", "", ZIP).is_err());
     }
 }
