@@ -15,9 +15,16 @@ impl TestServer {
             (route, status, data, declared, String::new())).collect())
     }
     fn serve_headers(self, replies: Vec<(&'static str, &'static str, Vec<u8>, usize, String)>) -> thread::JoinHandle<()> {
+        let replies = replies.into_iter().map(|(route, status, data, declared, headers)| {
+            let head = format!("HTTP/1.1 {status}\r\nContent-Length: {declared}\r\nConnection: close\r\n{headers}\r\n");
+            (route, head, data)
+        }).collect();
+        self.serve_wire(replies)
+    }
+    fn serve_wire(self, replies: Vec<(&'static str, String, Vec<u8>)>) -> thread::JoinHandle<()> {
         thread::spawn(move || {
             self.listener.set_nonblocking(true).unwrap();
-            for (route,status,data,declared,headers) in replies {
+            for (route, head, data) in replies {
                 let deadline = std::time::Instant::now()+Duration::from_secs(10);
                 let mut stream = loop { match self.listener.accept() {
                     Ok((stream,_)) => break stream,
@@ -37,7 +44,7 @@ impl TestServer {
                 }
                 let request=String::from_utf8(request).unwrap();
                 assert!(request.starts_with(&format!("GET {route} HTTP/1.1\r\n")),"unexpected request: {request}");
-                write!(stream,"HTTP/1.1 {status}\r\nContent-Length: {declared}\r\nConnection: close\r\n{headers}\r\n").unwrap();
+                stream.write_all(head.as_bytes()).unwrap();
                 for chunk in data.chunks(16_384) { if stream.write_all(chunk).is_err() { break; } }
             }
         })
@@ -316,13 +323,23 @@ fn direct_checks_ignore_proxy_environment() {
 
 #[test]
 fn direct_query_failure_reports_manual_download_without_route_switch() {
-    let host = TestServer::new(); let base = host.base.clone();
-    // A malformed initial response is a failure, not an invitation to retry
-    // through a proxy. The fixture only accepts one GET.
-    let job = host.serve(vec![("/latest", "invalid-status", vec![], 0)]);
-    let error = fixture_discover(&base, false).unwrap_err().to_string();
-    job.join().unwrap();
-    assert!(error.contains("直连 GitHub Releases 失败") && error.contains("手动下载完整便携包"), "{error}");
+    // ureq parses the completed status line before reading any headers. For
+    // invalid status it may immediately close the socket. Send only the line,
+    // without separate writes of headers the client will never read (on
+    // Windows those later writes can fail with WSAECONNRESET).
+    // Exercise the same fault repeatedly, including under the poisoned proxy
+    // environment in direct_checks_ignore_proxy_environment. Server writes
+    // and joins must still succeed, and each check must report the protocol
+    // error rather than a generic transport failure or stale install offer.
+    for _ in 0..16 {
+        let host = TestServer::new(); let base = host.base.clone();
+        let job = host.serve_wire(vec![("/latest", "HTTP/1.1 XYZ Invalid\r\n".to_owned(), vec![])]);
+        let error = fixture_discover(&base, false).unwrap_err().to_string();
+        job.join().unwrap();
+        assert!(error.contains("直连 GitHub Releases 失败")
+            && error.contains("服务端 HTTP 响应格式异常")
+            && error.contains("手动下载完整便携包"), "{error}");
+    }
 
     let host = TestServer::new(); let base = host.base.clone();
     let job = host.serve(vec![("/releases", "503 Service Unavailable", vec![], 0)]);
