@@ -1,30 +1,53 @@
-$ErrorActionPreference='Stop'
+$ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
-$bmp=[System.Drawing.Bitmap]::new(256,256)
-$g=[System.Drawing.Graphics]::FromImage($bmp)
-$g.SmoothingMode='AntiAlias'
-$brush=[System.Drawing.Drawing2D.LinearGradientBrush]::new([System.Drawing.Rectangle]::new(0,0,256,256),[System.Drawing.Color]::FromArgb(113,247,207),[System.Drawing.Color]::FromArgb(30,200,187),60.0)
-$p=[System.Drawing.Drawing2D.GraphicsPath]::new()
-$p.AddArc(6,6,110,110,180,90)
-$p.AddArc(140,6,110,110,270,90)
-$p.AddArc(140,140,110,110,0,90)
-$p.AddArc(6,140,110,110,90,90)
-$p.CloseFigure()
-$g.FillPath($brush,$p)
-$ink=[System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(12,25,34))
-function Draw-MomentShape($coords){
-  $points=for($i=0;$i -lt $coords.Length;$i+=2){[System.Drawing.Point]::new($coords[$i],$coords[$i+1])}
-  $g.FillPolygon($ink,[System.Drawing.Point[]]$points)
+
+# Keep the Windows icon in sync with the logo displayed in the application.
+$source = Join-Path $PSScriptRoot '../public/brand/mymoment-vault-c-192.png'
+$image = [System.Drawing.Image]::FromFile($source)
+$sizes = @(16, 24, 32, 40, 48, 64, 128, 256)
+$frames = @()
+try {
+    foreach ($size in $sizes) {
+        $bitmap = [System.Drawing.Bitmap]::new($size, $size, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+        $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+        $stream = [System.IO.MemoryStream]::new()
+        try {
+            $graphics.CompositingMode = [System.Drawing.Drawing2D.CompositingMode]::SourceCopy
+            $graphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+            $graphics.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+            $graphics.DrawImage($image, 0, 0, $size, $size)
+            $bitmap.Save($stream, [System.Drawing.Imaging.ImageFormat]::Png)
+            $frames += ,$stream.ToArray()
+        } finally {
+            $stream.Dispose()
+            $graphics.Dispose()
+            $bitmap.Dispose()
+        }
+    }
+} finally {
+    $image.Dispose()
 }
-Draw-MomentShape @(50,191,50,65,78,65,121,123,99,151,80,125,80,191)
-Draw-MomentShape @(95,191,187,65,207,65,207,191,176,191,176,131,132,191)
-$bmp.Save("$PSScriptRoot/icon.png",[System.Drawing.Imaging.ImageFormat]::Png)
-$g.Dispose()
-$bmp.Dispose()
-$b=[IO.File]::ReadAllBytes("$PSScriptRoot/icon.png")
-$w=[IO.BinaryWriter]::new([IO.File]::Create("$PSScriptRoot/icon.ico"))
-$w.Write([byte[]](0,0,1,0,1,0,0,0,0,0,1,0,32,0))
-$w.Write([int]$b.Length)
-$w.Write([int]22)
-$w.Write($b)
-$w.Dispose()
+
+[System.IO.File]::WriteAllBytes((Join-Path $PSScriptRoot 'icon.png'), $frames[-1])
+$writer = [System.IO.BinaryWriter]::new([System.IO.File]::Create((Join-Path $PSScriptRoot 'icon.ico')))
+try {
+    $writer.Write([uint16]0)
+    $writer.Write([uint16]1)
+    $writer.Write([uint16]$sizes.Count)
+    $offset = 6 + 16 * $sizes.Count
+    for ($i = 0; $i -lt $sizes.Count; $i++) {
+        $dimension = if ($sizes[$i] -eq 256) { 0 } else { $sizes[$i] }
+        $writer.Write([byte]$dimension)
+        $writer.Write([byte]$dimension)
+        $writer.Write([byte]0)
+        $writer.Write([byte]0)
+        $writer.Write([uint16]1)
+        $writer.Write([uint16]32)
+        $writer.Write([uint32]$frames[$i].Length)
+        $writer.Write([uint32]$offset)
+        $offset += $frames[$i].Length
+    }
+    foreach ($frame in $frames) { $writer.Write([byte[]]$frame) }
+} finally {
+    $writer.Dispose()
+}
