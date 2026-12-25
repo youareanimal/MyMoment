@@ -29,3 +29,14 @@ test("failed update checks clear the previous install offer on both sides of the
   assert.match(panel, /info\?\.available && \(/);
   assert.match(read("src/desktop.rs"), /\*selected = None;\s*let info = upgrade::check\(/);
 });
+
+
+test("update metadata uses one explicit direct agent while zip downloads retain system-proxy routing", () => {
+  const upgrade = read("src/upgrade.rs");
+  assert.match(upgrade, /fn check_agent\(\) -> ureq::Agent \{[\s\S]*?\.try_proxy_from_env\(false\)[\s\S]*?\.build\(\)/);
+  assert.match(upgrade, /fn discover\([^)]*\) -> Result<UpdateInfo> \{\s*let client = check_agent\(\);/);
+  assert.match(upgrade, /let mut update = discover\(LATEST, RELEASES, include_preview\)\?/);
+  assert.match(upgrade, /download_with_client\(\|url\| agent\(Duration::from_secs\(600\), url\), info, zip, progress\)/);
+  assert.match(upgrade, /let client = client_for_url\(&url\)\?/);
+  assert.match(upgrade, /agent_for_route\(timeout, system_proxy::current_route\(_url\)\?\)/);
+});
