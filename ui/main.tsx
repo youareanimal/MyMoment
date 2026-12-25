@@ -110,6 +110,7 @@ import "./clean-surfaces.css";
 import "./disclosure-motion.css";
 import "./square-corners.css";
 import "./menu-surfaces.css";
+import "./repair-dialogs.css";
 import { useDisclosurePresence, useTriggerDisclosureMotion } from "./disclosure-motion";
 import {PosterDock,usePosterLayout,bannerVisibility,setBannerVisibility} from "./poster-desktop";
 import { applyPosterRightEdge } from "./poster-right-edge";
@@ -2505,38 +2506,38 @@ function App() {
             run={run} />}
         </FloatingPlayerWindow>
       )}
-      {duplicatePlan && <Modal name="审核重复录像清理计划" wide close={()=>{if(!busy){setDuplicatePlan(undefined);void call("duplicateCancel").catch(()=>{});}}}>
+      {duplicatePlan && <Modal name="审核重复录像清理计划" taskDialog="cleanup-plan" close={()=>{if(!busy){setDuplicatePlan(undefined);void call("duplicateCancel").catch(()=>{});}}}>
         <DuplicatePlanView plan={duplicatePlan}/>
         <div className="actions">
           <Button disabled={!!busy} onClick={()=>{setDuplicatePlan(undefined);void call("duplicateCancel").catch(()=>{});}}>取消</Button>
           <Button variant="danger" disabled={!!busy||duplicatePlan.files===0} onClick={()=>void run("duplicateExecute")}>确认移到回收站 ({duplicatePlan.files})</Button>
         </div>
       </Modal>}
-      {cleanupResult && <Modal name="录像清理结果" wide close={()=>setCleanupResult(undefined)}>
+      {cleanupResult && <Modal name="录像清理结果" taskDialog="cleanup-results" close={()=>setCleanupResult(undefined)}>
         <CleanupResults items={cleanupResult}/>
         <div className="actions"><Button onClick={()=>setCleanupResult(undefined)}>完成</Button></div>
       </Modal>}
-      {repairReport && <Modal name="录像修复结果" close={()=>{if(!busy)setRepairReport(undefined)}} wide>
+      {repairReport && <Modal name="录像修复结果" close={()=>{if(!busy)setRepairReport(undefined)}} taskDialog="repair-results">
         <RepairResults report={repairReport} selected={repairSelection} busy={!!busy}
           toggle={id=>setRepairSelection(previous=>{const next=new Set(previous);if(next.has(id))next.delete(id);else next.add(id);return next;})}
           preview={id=>{
             const selected=repairResultSelection(repairReport.items,new Set([id]));
             if(selected.length)void call("repairPreview",[id],JSON.stringify(selected)).catch(e=>setToast(String(e)));
           }}/>
-        <p>默认保留原件。可先预览修复副本，再选择是否加入录像库或替换原文件。</p>
+        <p className="mm-task-note-section">默认另存新文件并保留原件。结构与多处视频帧抽样检查不代表整段已完整恢复；请先预览，再考虑收录或经备份确认后替换。</p>
         <div className="actions">
           <Button disabled={!!busy||!repairReport.items.some(canUseRepairResult)} onClick={()=>{
             const first=repairReport.items.find(canUseRepairResult);
             if(first)void call("repairOutputDir",[first.id],JSON.stringify(repairResultSelection(repairReport.items,new Set([first.id])))).catch(e=>setToast(String(e)));
           }}>打开输出目录</Button>
-          <Button disabled={!!busy||!repairSelection.size} onClick={()=>{
+          <Button disabled={!!busy||!repairResultSelection(repairReport.items,repairSelection).length} onClick={()=>{
             const selected=repairResultSelection(repairReport.items,repairSelection);
             if(selected.length)void run("repairImport",selected.map(item=>item.id),JSON.stringify(selected));
           }}>加入录像库</Button>
-          <Button variant="danger" disabled={!!busy||!repairSelection.size} onClick={()=>{
+          <Button variant="danger" disabled={!!busy||!repairResultSelection(repairReport.items,repairSelection).length} onClick={()=>{
             const selected=repairResultSelection(repairReport.items,repairSelection);
             if(selected.length)void run("repairReplace",selected.map(item=>item.id),JSON.stringify(selected));
-          }}>替换选中的原文件 ({repairSelection.size})</Button>
+          }}>替换原文件 ({repairResultSelection(repairReport.items,repairSelection).length})</Button>
           <Button disabled={!!busy} onClick={()=>setRepairReport(undefined)}>完成</Button>
         </div>
       </Modal>}

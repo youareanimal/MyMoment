@@ -85,11 +85,13 @@ export function Modal({
   children,
   close,
   wide = false,
+  taskDialog,
 }: {
   name: string;
   children: ReactNode;
   close: () => void;
   wide?: boolean;
+  taskDialog?: "cleanup-plan" | "cleanup-results" | "repair-results";
 }) {
   return (
     <Dialog.Root
@@ -99,9 +101,9 @@ export function Modal({
       }}
     >
       <Dialog.Portal>
-        <Dialog.Overlay className="overlay" />
+        <Dialog.Overlay className={"overlay"+(taskDialog?" mm-task-overlay":"")} />
         <Dialog.Content
-          className={"modal " + (wide ? "wide" : "")}
+          className={"modal " + (wide ? "wide" : "")+(taskDialog?` mm-task-dialog mm-task-dialog--${taskDialog}`:"")}
           aria-describedby={undefined}
         >
           <div className="flex items-center justify-between modalHead">

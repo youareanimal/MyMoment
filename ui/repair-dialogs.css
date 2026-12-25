@@ -1,0 +1,89 @@
+/* Repair and cleanup dialogs use the same per-game window tint and blur as
+ * the player and context menus. No extra scrim opacity or appearance setting. */
+.overlay.mm-task-overlay { background:transparent; -webkit-backdrop-filter:none; backdrop-filter:none; }
+.modal.mm-task-dialog {
+  --mm-task-width:720px;
+  box-sizing:border-box; width:min(var(--mm-task-width),calc(100vw - 32px));
+  max-width:none; max-height:calc(100dvh - 32px);
+  padding:24px; overflow-y:auto; overflow-x:hidden;
+  display:flex; flex-direction:column; gap:16px;
+  background:rgb(var(--mm-mask-rgb,var(--mm-base-rgb,20 25 31)) / var(--mm-mask-opacity,0)) !important;
+  -webkit-backdrop-filter:var(--mm-panel-frost,blur(12px));
+  backdrop-filter:var(--mm-panel-frost,blur(12px));
+  border:0; border-radius:0; color:var(--ink);
+  box-shadow:0 16px 62px rgb(0 0 0 / .45), inset 0 0 0 1px rgb(var(--mm-accent-rgb,194 208 223) / .24);
+}
+.modal.mm-task-dialog--repair-results { --mm-task-width:780px; }
+.modal.mm-task-dialog .modalHead { flex:none; margin:0; padding:0; min-height:34px; }
+.modal.mm-task-dialog .modalHead h2 { font-size:20px; line-height:1.35; }
+.modal.mm-task-dialog .modalHead button { margin:0; }
+.mm-task-body { display:flex; flex-direction:column; gap:12px; min-height:0; min-width:0; }
+.mm-task-summary { display:grid; margin:0; gap:10px; }
+.mm-task-summary--three { grid-template-columns:repeat(3,minmax(0,1fr)); }
+.mm-task-summary--four { grid-template-columns:repeat(4,minmax(0,1fr)); }
+.mm-task-summary > div {
+  padding:12px 10px; min-width:0;
+  border-top:1px solid rgb(var(--mm-accent-rgb,194 208 223) / .42);
+  border-bottom:1px solid rgb(var(--mm-accent-rgb,194 208 223) / .14);
+}
+.mm-task-summary dt { font-size:12px; color:var(--sub); }
+.mm-task-summary dd {
+  margin:4px 0 0; font-weight:650; font-size:24px; font-variant-numeric:tabular-nums;
+  color:var(--mm-text-accent,var(--accent)); overflow-wrap:anywhere;
+}
+.mm-task-dialog p,.mm-task-body p { margin:0; line-height:1.55; }
+.mm-task-note { font-size:12px; color:var(--sub); overflow-wrap:anywhere; }
+.mm-task-empty { padding:28px 12px; text-align:center; color:var(--soft); }
+.mm-task-list {
+  min-height:0; max-height:min(40vh,400px); overflow:auto; scrollbar-width:thin;
+  overscroll-behavior:contain; padding-right:6px;
+  overflow-wrap:anywhere;
+}
+.mm-task-group { padding:11px 0; border-bottom:1px solid rgb(var(--mm-accent-rgb,194 208 223) / .16); }
+.mm-task-group h3 { display:flex; justify-content:space-between; font-size:13px; color:var(--soft); margin:0 0 7px; }
+.mm-task-group h3 span { color:var(--sub); font-weight:400; }
+.mm-task-file { display:grid; grid-template-columns:90px minmax(0,1fr); gap:12px; align-items:start; padding:6px 0; font-size:12px; }
+.mm-task-file small,.mm-task-repair-name small { display:block; color:var(--sub); font-size:11px; line-height:1.45; margin-top:4px; overflow-wrap:anywhere; }
+.mm-task-keep { color:var(--soft); }
+.mm-task-recycle { color:#f0ae91; }
+.mm-task-note-section {
+  padding:10px 0 0; border-top:1px solid rgb(var(--mm-accent-rgb,194 208 223) / .22);
+  color:var(--sub); font-size:12px;
+}
+.mm-task-note-section > strong { color:var(--soft); display:block; margin-bottom:4px; font-size:12px; }
+.mm-task-repair-row {
+  display:grid; grid-template-columns:24px minmax(66px,auto) minmax(0,1fr) auto;
+  gap:12px; align-items:start; padding:11px 0;
+  border-bottom:1px solid rgb(var(--mm-accent-rgb,194 208 223) / .16);
+}
+.mm-task-select-slot { min-height:20px; display:flex; align-items:center; }
+.mm-task-select-slot input { margin:0; width:16px; height:16px; accent-color:var(--accent); }
+.mm-task-repair-status { color:var(--soft); font-size:12px; line-height:1.5; }
+.mm-task-repair-status[data-status="failed"] { color:#f0a0a0; }
+.mm-task-repair-status[data-status="exported"] { color:#efd3a4; }
+.mm-task-repair-name { min-width:0; font-size:13px; line-height:1.4; overflow-wrap:anywhere; }
+.mm-task-repair-name small > span { color:var(--soft); }
+.mm-task-preview { white-space:nowrap; }
+.modal.mm-task-dialog .actions {
+  flex:none; margin:0; padding-top:14px; gap:10px; flex-wrap:wrap;
+  border-top:1px solid rgb(var(--mm-accent-rgb,194 208 223) / .22);
+  align-items:center; justify-content:flex-end;
+}
+.modal.mm-task-dialog .actions .button { min-height:34px; }
+.mm-repair-progress {
+  background:rgb(var(--mm-mask-rgb,var(--mm-base-rgb,20 25 31)) / var(--mm-mask-opacity,0)) !important;
+  -webkit-backdrop-filter:var(--mm-panel-frost,blur(12px)); backdrop-filter:var(--mm-panel-frost,blur(12px));
+}
+@media(max-width:520px) {
+  .modal.mm-task-dialog { width:calc(100vw - 16px); max-height:calc(100dvh - 16px); padding:16px; gap:12px; }
+  .mm-task-summary--four { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .mm-task-summary dd { font-size:20px; }
+  .mm-task-repair-row { grid-template-columns:20px minmax(0,1fr) auto; gap:8px; }
+  .mm-task-repair-status { grid-column:2; grid-row:1; }
+  .mm-task-repair-name { grid-column:2; grid-row:2; }
+  .mm-task-preview { grid-column:3; grid-row:1 / span 2; }
+  .mm-task-file { grid-template-columns:74px minmax(0,1fr); gap:6px; }
+}
+@media(forced-colors:active) {
+  .modal.mm-task-dialog,.mm-repair-progress { background:Canvas !important; color:CanvasText; border:1px solid CanvasText; }
+}

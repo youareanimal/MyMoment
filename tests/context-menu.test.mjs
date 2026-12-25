@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { repairableRecordingIds, canRepairRecording, canPlayRecording, menuFocusIndex, menuPosition, recordingActions } from "../ui/context-menu-model.ts";
 
-import { canUseRepairResult, repairResultSelection } from "../ui/repair-result-model.ts";
+import { canUseRepairResult, repairResultSelection, repairResultCounts } from "../ui/repair-result-model.ts";
 
 const recording = { online: true, hidden: false, issue: "", star: false };
 
@@ -128,6 +128,33 @@ test("only a registered, currently displayed repair result has a selectable iden
   assert.deepEqual(repairResultSelection([base,unregistered,missingToken,replaced,failed],new Set([1,2,3,4,5])),[{id:1,token:base.resultToken}]);
 });
 
+test("repair result counts include unregistered outputs without granting actions",()=>{
+  const base={id:1,name:"record.mp4",detail:"validated",status:"success",resultToken:"a".repeat(64),outputPath:"record_repaired.mp4"};
+  const items=[base,{...base,id:2,status:"exported",resultToken:undefined},{...base,id:3,status:"failed"},{...base,id:4,status:"skipped"}];
+  assert.deepEqual(repairResultCounts(items),{success:1,exported:1,failed:1,skipped:1});
+  assert.deepEqual(repairResultSelection(items,new Set([1,2,3,4])),[{id:1,token:base.resultToken}]);
+});
+test("cleanup and repair task dialogs reuse existing game-specific mask, geometry, and guarded actions",async()=>{
+  const {readFile}=await import("node:fs/promises");
+  const css=await readFile(new URL("../ui/repair-dialogs.css",import.meta.url),"utf8");
+  const main=await readFile(new URL("../ui/main.tsx",import.meta.url),"utf8");
+  const duplicate=await readFile(new URL("../ui/duplicate-panel.tsx",import.meta.url),"utf8");
+  const repair=await readFile(new URL("../ui/repair-panel.tsx",import.meta.url),"utf8");
+  assert.match(css,/--mm-task-width:720px/);
+  assert.match(css,/--mm-task-width:780px/);
+  assert.match(css,/padding:24px/);
+  assert.match(css,/--mm-mask-rgb[\s\S]*?--mm-mask-opacity,0/);
+  assert.match(css,/backdrop-filter:var\(--mm-panel-frost/);
+  assert.match(css,/\.mm-task-list\s*\{[^}]*overflow:auto/);
+  assert.match(duplicate,/plan.files===0/);
+  assert.match(duplicate,/group.extra_keep.map/);
+  assert.match(duplicate,/group.remove.map/);
+  assert.match(main,/disabled=\{!!busy\|\|duplicatePlan.files===0\}/);
+  assert.match(main,/disabled=\{!!busy\|\|!repairResultSelection\(repairReport.items,repairSelection\).length\}/);
+  assert.match(repair,/item.outputPath/);
+  assert.match(repair,/canUseRepairResult\(item\)/);
+});
+
 test("game-switch defaults, independent choices and invalid stored values",async()=>{
   const {parseOptions,cards,papers,bannerDelay}=await import("../ui/game-switch-options.ts");
   const initial={enabled:true,paper:"parallax",card:"blinds"};
@@ -140,4 +167,17 @@ test("game-switch defaults, independent choices and invalid stored values",async
   assert.equal(times[0],0);assert.equal(times[5],475);
   for(let i=1;i<gaps.length;i++)assert.ok(gaps[i]<gaps[i-1] && gaps[i]>=79);
   assert.equal(bannerDelay(0,1),0);
+});
+
+test("repair progress exposes cancellation during preflight and distinguishes sampled validation",async()=>{
+  const {readFile}=await import("node:fs/promises");
+  const ui=await readFile(new URL("../ui/repair-panel.tsx",import.meta.url),"utf8");
+  const backend=await readFile(new URL("../src/repair_ui.rs",import.meta.url),"utf8");
+  const native=await readFile(new URL("../src/clip_covers/native.rs",import.meta.url),"utf8");
+  assert.match(ui,/preflight:"正在核对参考录像及输出位置"/);
+  assert.match(ui,/onClick=\{cancel\}/);
+  assert.match(backend,/publish\(repair::Progress::new\("preflight"\)/);
+  assert.match(backend,/ensure!\(!batch,"需手动参考录像/);
+  assert.match(backend,/ensure!\(!batch,"需手动选择输出目录/);
+  assert.match(native,/clip_ticks\/10,clip_ticks\/2,clip_ticks-clip_ticks\/10-1/);
 });

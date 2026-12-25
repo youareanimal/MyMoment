@@ -153,38 +153,73 @@ pub fn validate_reference(source:&Path,reference:&Path)->Result<()> {
     compatible(source,reference).map(|_|())
 }
 
-/// The damaged file no longer contains track parameters. Matching the container
-/// brand, game, native account, clip kind, and nearby timestamp is ONLY a
-/// recommendation; the user must still confirm matching resolution/codec/FPS.
-pub fn recommend(db: &Connection, id: i64, source: &Path) -> Result<Option<PathBuf>> {
-    recommend_inner(db,id,source,false)
+/// An automatic candidate is tied to the current scanned file and its actual
+/// track configuration. The original still has no moov; matching evidence is
+/// sufficient for a conservative attempt, not proof of full recoverability.
+#[derive(Debug)]
+pub struct RepairReference {
+    pub path:PathBuf,
+    indexed_id:Option<i64>,
+    profile:Option<Vec<u8>>,
 }
-pub fn recommend_batch(db: &Connection, id: i64, source: &Path) -> Result<Option<PathBuf>> {
-    recommend_inner(db,id,source,true)
+impl RepairReference {
+    pub fn automatic(&self)->bool { self.indexed_id.is_some() }
+    pub fn manual(damaged:&Path,path:PathBuf)->Result<Self>{
+        compatible(damaged,&path)?;
+        Ok(Self{path,indexed_id:None,profile:None})
+    }
+    fn validate(&self,db:&Connection,damaged:&Path)->Result<()>{
+        compatible(damaged,&self.path)?;
+        if let Some(id)=self.indexed_id {
+            ensure!(crate::verified(db,id)?==self.path,"自动参考录像已发生变化，请重新选择");
+        }
+        if let Some(profile)=&self.profile {
+            ensure!(crate::media::repair_track_profile(&self.path)?==*profile,"自动参考的编码配置已变化");
+        }
+        Ok(())
+    }
 }
-fn recommend_inner(db: &Connection, id: i64, source: &Path, strict: bool) -> Result<Option<PathBuf>> {
-    let (game, account, kind, stamp): (String, String, String, i64) = db.query_row(
-        "SELECT game,coalesce(account,''),coalesce(kind,''),stamp FROM videos WHERE id=?1",
-        [id], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)),
-    )?;
-    if strict && (account.trim().is_empty() || kind.trim().is_empty()) { return Ok(None); }
-    let mut stmt = db.prepare(
-        "SELECT id FROM videos WHERE game=?1 AND online AND NOT hidden AND id<>?2
-         AND issue='' AND duration>0 AND width>0 AND height>0
-         AND lower(path) LIKE '%.mp4'
-         AND (NOT ?6 OR (coalesce(account,'')=?3 AND coalesce(kind,'')=?4 AND abs(stamp-?5)<=86400000000000))
-         ORDER BY coalesce(account,'')<>?3, coalesce(kind,'')<>?4, abs(stamp-?5) LIMIT 32"
-    )?;
-    let candidates: Vec<i64> = stmt.query_map(rusqlite::params![game,id,account,kind,stamp,strict], |r| r.get(0))?
+pub fn recommend_auto(db:&Connection,id:i64,source:&Path,decode:&dyn Fn(&Path)->Result<()>)->Result<RepairReference>{
+    recommend_auto_cancellable(db,id,source,decode,&||false)
+}
+pub fn recommend_auto_cancellable(db:&Connection,id:i64,source:&Path,decode:&dyn Fn(&Path)->Result<()>,cancel:&dyn Fn()->bool)->Result<RepairReference>{
+    checkpoint(cancel)?;
+    ensure!(crate::verified(db,id)?==source,"原始录像已发生变化");
+    let brand=crate::media::missing_moov_brand(source)?;
+    ensure!(crate::media::explicit_repair_codec(&brand).is_some(),"损坏录像容器没有唯一明确的视频编码标识");
+    let (game,account,kind,root,stamp):(String,String,String,String,i64)=db.query_row(
+        "SELECT game,coalesce(account,''),coalesce(kind,''),coalesce(source,''),stamp FROM videos WHERE id=?1",
+        [id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)))?;
+    ensure!(!account.trim().is_empty()&&!kind.trim().is_empty()&&!root.trim().is_empty(),
+        "缺少可确认的账号、录像类型或录像来源");
+    let mut stmt=db.prepare(
+        "SELECT v.id FROM videos v WHERE v.game=?1 AND v.online AND NOT v.hidden AND v.id<>?2
+         AND v.issue='' AND v.duration>0 AND v.width>0 AND v.height>0
+         AND lower(v.path) LIKE '%.mp4' AND v.account=?3 COLLATE NOCASE AND v.kind=?4
+         AND v.source=?5 COLLATE NOCASE AND abs(v.stamp-?6)<=86400000000000
+         AND NOT EXISTS(SELECT 1 FROM moov_repair_artifacts a WHERE a.key=v.key AND a.size=v.size AND a.stamp=v.stamp AND a.identity=v.identity)
+         ORDER BY abs(v.stamp-?6),v.id LIMIT 129")?;
+    let candidates:Vec<i64>=stmt.query_map(rusqlite::params![game,id,account,kind,root,stamp],|r|r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
+    ensure!(candidates.len()<=128,"同一时间范围内参考录像过多，无法安全确认录制配置");
+    let mut configuration:Option<Vec<u8>>=None;
+    let mut choice:Option<RepairReference>=None;
     for candidate in candidates {
-        if let Ok(path) = crate::verified(db, candidate) {
-            if compatible(source, &path).is_ok() {
-                return Ok(Some(path));
-            }
+        checkpoint(cancel)?;
+        let Ok(path)=crate::verified(db,candidate)else{continue;};
+        if compatible(source,&path).is_err(){continue;}
+        // A matching brand with unreadable or ambiguous track settings is not
+        // sufficient evidence to silently select a different candidate.
+        let profile=crate::media::repair_track_profile(&path).context("同容器参考录像的实际编码配置无法确认")?;
+        if let Some(first)=&configuration{
+            ensure!(first==&profile,"同一录制范围内存在不同编码配置，请手动选择同参数录像");
+        }else{configuration=Some(profile.clone());}
+        if choice.is_none() && decode(&path).is_ok() {
+            choice=Some(RepairReference{path,indexed_id:Some(candidate),profile:Some(profile)});
         }
     }
-    Ok(None)
+    checkpoint(cancel)?;
+    choice.context("没有找到同游戏、账号、类型、来源及实际编码容器、采样时序均可核对的健康参考录像")
 }
 
 fn cache_path(home: &Path) -> PathBuf {
@@ -484,10 +519,11 @@ pub fn prepare_engine(home: &Path, db:&Connection, allow_download: bool, progres
 }
 
 pub fn repair(
-    db: &Connection, id: i64, reference: &Path, destination: &Path,
+    db: &Connection, id: i64, reference: &RepairReference, destination: &Path,
     engine: &PreparedEngine, progress: &dyn Fn(Progress), decode: &dyn Fn(&Path) -> Result<()>,cancel:&dyn Fn()->bool,
 ) -> Result<PathBuf> {
-    repair_with(db, id, reference, destination, progress, decode, cancel, &|work| {
+    reference.validate(db,&source(db,id)?)?;
+    repair_with_profile(db, id, &reference.path, destination, progress, decode, cancel, reference.profile.as_deref(), &|work| {
         progress(Progress::new("repair"));
         run_engine(&engine.executable, work,cancel)
     })
@@ -513,10 +549,33 @@ fn check_space(destination: &Path, damaged: &Path, reference: &Path) -> Result<(
     Ok(())
 }
 
+// Safe destination preflight before asking for an alternative. Recheck before
+// every actual copy: space, directory permissions and protection can change.
+pub fn destination_ready(destination:&Path,damaged:&Path,reference:&Path)->Result<()>{
+    ensure!(crate::output_directory(destination),"原目录属于受保护或不可安全访问的位置");
+    check_space(destination,damaged,reference)?;
+    let test=tempfile::Builder::new().prefix(".mymoment-repair-check-").tempdir_in(destination)
+        .context("目录不可写，无法创建独立的修复临时目录")?;
+    test.close().context("无法安全移除临时目录")?;
+    Ok(())
+}
+pub fn default_destination(damaged:&Path,reference:&Path)->Result<PathBuf>{
+    let directory=damaged.parent().context("无法确定原始录像目录")?;
+    destination_ready(directory,damaged,reference)?;
+    Ok(directory.to_owned())
+}
+#[cfg(test)]
 fn repair_with(
     db: &Connection, id: i64, reference: &Path, destination: &Path,
     progress: &dyn Fn(Progress), decode: &dyn Fn(&Path) -> Result<()>,cancel:&dyn Fn()->bool,
     engine: &dyn Fn(&Path) -> Result<()>,
+) -> Result<PathBuf> {
+    repair_with_profile(db,id,reference,destination,progress,decode,cancel,None,engine)
+}
+fn repair_with_profile(
+    db: &Connection, id: i64, reference: &Path, destination: &Path,
+    progress: &dyn Fn(Progress), decode: &dyn Fn(&Path) -> Result<()>,cancel:&dyn Fn()->bool,
+    expected_profile:Option<&[u8]>, engine: &dyn Fn(&Path) -> Result<()>,
 ) -> Result<PathBuf> {
     checkpoint(cancel)?;
     let damaged = source(db, id)?;
@@ -530,6 +589,10 @@ fn repair_with(
     copy_input(reference, &job.path().join("reference.mp4"),cancel)?;
     // Repeat the checks on the actual copies used by the engine.
     compatible(&job.path().join("damaged.mp4"), &job.path().join("reference.mp4"))?;
+    if let Some(expected)=expected_profile {
+        ensure!(crate::media::repair_track_profile(&job.path().join("reference.mp4"))?.as_slice()==expected,
+            "参考录像编码配置在准备副本期间发生变化");
+    }
     checkpoint(cancel)?;
     engine(job.path())?;
     checkpoint(cancel)?;
@@ -538,6 +601,10 @@ fn repair_with(
     mp4(&recovered).context("引擎没有生成有效录像")?;
     let info = crate::media::probe(&recovered).context("修复结果未通过 MP4 结构校验")?;
     ensure!(info.width == reference_info.width && info.height == reference_info.height, "修复录像与参考分辨率不符");
+    if let Some(expected)=expected_profile {
+        ensure!(crate::media::repair_track_profile(&recovered)?.as_slice()==expected,
+            "修复结果的编码配置或采样时序与自动参考不一致，请手动选择同参数录像");
+    }
     decode(&recovered).context("修复结果未能通过视频帧解码校验；请换用同录制参数的参考录像")?;
     checkpoint(cancel)?;
     ensure!(source(db,id)? == damaged, "原始录像已变化，请刷新后重试");
@@ -560,6 +627,37 @@ mod tests {
         let mut stsd=vec![0;44];stsd[40..42].copy_from_slice(&1920u16.to_be_bytes());stsd[42..44].copy_from_slice(&1080u16.to_be_bytes());
         [ftyp,mdat,atom(b"moov",[atom(b"mvhd",mvhd),atom(b"trak",atom(b"mdia",[atom(b"hdlr",hdlr),atom(b"minf",atom(b"stbl",atom(b"stsd",stsd)))].concat()))].concat())].concat()
     }
+    fn encoded_fixture(config:u8) -> Vec<u8> {
+        encoded_fixture_clock(config,30_000,&[(240,1000)])
+    }
+    fn encoded_fixture_clock(config:u8,scale:u32,runs:&[(u32,u32)]) -> Vec<u8> {
+        let ftyp=atom(b"ftyp",b"isom\0\0\0\0avc1".to_vec());
+        let mdat=atom(b"mdat",vec![1;128]);
+        let mut mvhd=vec![0;20];
+        mvhd[12..16].copy_from_slice(&1000u32.to_be_bytes());
+        mvhd[16..20].copy_from_slice(&8000u32.to_be_bytes());
+        let mut hdlr=vec![0;12];hdlr[8..12].copy_from_slice(b"vide");
+        let mut visual=vec![0;78];
+        visual[24..26].copy_from_slice(&1920u16.to_be_bytes());
+        visual[26..28].copy_from_slice(&1080u16.to_be_bytes());
+        visual.extend(atom(b"avcC",vec![1,100,0,config]));
+        let mut stsd=vec![0;8];
+        stsd[4..8].copy_from_slice(&1u32.to_be_bytes());
+        stsd.extend(atom(b"avc1",visual));
+        let mut mdhd=vec![0;24];
+        mdhd[12..16].copy_from_slice(&scale.to_be_bytes());
+        let ticks:u32=runs.iter().map(|&(n,d)|n*d).sum();
+        mdhd[16..20].copy_from_slice(&ticks.to_be_bytes());
+        let mut stts=vec![0;4];
+        stts.extend((runs.len() as u32).to_be_bytes());
+        for &(n,d) in runs { stts.extend(n.to_be_bytes());stts.extend(d.to_be_bytes()); }
+        let mut stsz=vec![0;4];
+        stsz.extend(1u32.to_be_bytes());
+        stsz.extend(runs.iter().map(|&(n,_)|n).sum::<u32>().to_be_bytes());
+        let trak=atom(b"trak",atom(b"mdia",[atom(b"mdhd",mdhd),atom(b"hdlr",hdlr),
+            atom(b"minf",atom(b"stbl",[atom(b"stsd",stsd),atom(b"stts",stts),atom(b"stsz",stsz)].concat()))].concat()));
+        [ftyp,mdat,atom(b"moov",[atom(b"mvhd",mvhd),trak].concat())].concat()
+    }
     fn insert(db: &Connection, id: i64, path: &Path, issue: &str) {
         fs::File::options().write(true).open(path).unwrap()
             .set_modified(std::time::UNIX_EPOCH+Duration::from_secs(1_700_000_000)).unwrap();
@@ -575,7 +673,7 @@ mod tests {
         fs::write(&damaged,fixture(true)).unwrap();fs::write(&reference,fixture(false)).unwrap();
         let db=Connection::open_in_memory().unwrap();db.execute_batch(include_str!("schema.sql")).unwrap();
         insert(&db,1,&damaged,"缺少 moov");insert(&db,2,&reference,"");
-        assert_eq!(recommend(&db,1,&damaged).unwrap(),Some(reference.clone()));
+        assert!(recommend_auto(&db,1,&damaged,&|_|Ok(())).is_err(),"missing source and a synthetic incomplete track must not trigger automatic repair");
         assert!(source(&db,2).is_err());
         fs::write(dest.join("damage_repaired.mp4"),b"existing").unwrap();
         let result=repair_with(&db,1,&reference,&dest,&|_|{},&|p| {
@@ -596,6 +694,87 @@ mod tests {
         fs::write(&result,b"changed").unwrap();
         assert!(already_repaired(&db,1).is_none());
         assert_eq!(db.query_row::<String,_,_>("SELECT issue FROM videos WHERE id=1",[],|r|r.get(0)).unwrap(),"缺少 moov");
+    }
+    #[test]
+    fn automatic_reference_and_default_output_preserve_safety_with_ambiguous_candidates() {
+        let root=tempfile::tempdir().unwrap();
+        let damaged=root.path().join("damage.mp4");
+        let healthy=root.path().join("same.mp4");
+        let alternative=root.path().join("same-alternative.mp4");
+        let other_account=root.path().join("other-account.mp4");
+        let other_game=root.path().join("other-game.mp4");
+        let other_kind=root.path().join("other-kind.mp4");
+        let other_root=root.path().join("other-root.mp4");
+        let ambiguous=root.path().join("ambiguous.mp4");
+        fs::write(&damaged,fixture(true)).unwrap();
+        fs::write(&healthy,encoded_fixture(31)).unwrap();
+        fs::write(&alternative,encoded_fixture(31)).unwrap();
+        for p in [&other_account,&other_game,&other_kind,&other_root,&ambiguous]{
+            fs::write(p,encoded_fixture(42)).unwrap();
+        }
+        let db=Connection::open_in_memory().unwrap();db.execute_batch(include_str!("schema.sql")).unwrap();
+        insert(&db,1,&damaged,"缺少 moov");
+        for (id,p) in [(2,&healthy),(3,&other_account),(4,&other_game),(5,&other_kind),(6,&other_root),(7,&ambiguous),(8,&alternative)]{
+            insert(&db,id,p,"");
+        }
+        db.execute("UPDATE videos SET source=?1",[root.path().to_string_lossy()]).unwrap();
+        db.execute("UPDATE videos SET account='other' WHERE id=3",[]).unwrap();
+        db.execute("UPDATE videos SET game='val' WHERE id=4",[]).unwrap();
+        db.execute("UPDATE videos SET kind='other' WHERE id=5",[]).unwrap();
+        db.execute("UPDATE videos SET source='other' WHERE id=6",[]).unwrap();
+        assert!(recommend_auto(&db,1,&damaged,&|_|Ok(())).unwrap_err().to_string().contains("不同编码配置"));
+        // The same codec/sample description and resolution are insufficient:
+        // 15 FPS and 30 FPS must not be silently treated as the same profile.
+        fs::write(&ambiguous,encoded_fixture_clock(31,30_000,&[(120,2000)])).unwrap();
+        db.execute("DELETE FROM videos WHERE id=7",[]).unwrap();
+        insert(&db,7,&ambiguous,"");
+        db.execute("UPDATE videos SET source=?1 WHERE id=7",[root.path().to_string_lossy()]).unwrap();
+        assert_ne!(crate::media::repair_track_profile(&healthy).unwrap(),crate::media::repair_track_profile(&ambiguous).unwrap());
+        assert!(recommend_auto(&db,1,&damaged,&|_|Ok(())).unwrap_err().to_string().contains("不同编码配置"));
+        fs::write(&ambiguous,encoded_fixture_clock(31,30_000,&[(119,1000),(1,2000)])).unwrap();
+        assert!(crate::media::repair_track_profile(&ambiguous).is_err(),"variable frame duration is not safe for automatic matching");
+        db.execute("UPDATE videos SET hidden=1 WHERE id=7",[]).unwrap();
+        let cancelled=std::cell::Cell::new(false);
+        assert!(recommend_auto_cancellable(&db,1,&damaged,&|_|{cancelled.set(true);Ok(())},&||cancelled.get()).is_err());
+        let reference=recommend_auto(&db,1,&damaged,&|_|Ok(())).unwrap();
+        assert!(reference.automatic());
+        assert_eq!(reference.path,healthy);
+        let next=recommend_auto(&db,1,&damaged,&|p|if p==healthy.as_path(){bail!("first cannot decode")}else{Ok(())}).unwrap();
+        assert_eq!(next.path,alternative);
+        assert!(recommend_auto(&db,1,&damaged,&|_|bail!("none can decode")).is_err());
+        reference.validate(&db,&damaged).unwrap();
+        let destination=default_destination(&damaged,&reference.path).unwrap();
+        assert_eq!(destination,root.path());
+        assert_eq!(root.path().read_dir().unwrap().count(),8,"preflight must not leave a temp directory");
+        fs::write(destination.join("damage_repaired.mp4"),b"existing").unwrap();
+        let exported=repair_with_profile(&db,1,&reference.path,&destination,&|_|{},&|_|Ok(()),&||false,reference.profile.as_deref(),&|job|{
+            fs::write(job.join("recovered.mp4"),encoded_fixture(31))?;Ok(())
+        }).unwrap();
+        assert_eq!(exported,destination.join("damage_repaired_2.mp4"));
+        assert_eq!(fs::read(&damaged).unwrap(),fixture(true));
+        assert_eq!(fs::read(destination.join("damage_repaired.mp4")).unwrap(),b"existing");
+        assert!(repair_with_profile(&db,1,&reference.path,&destination,&|_|{},&|_|Ok(()),&||false,
+            reference.profile.as_deref(),&|job|{fs::write(job.join("recovered.mp4"),encoded_fixture_clock(31,30_000,&[(120,2000)]))?;Ok(())}).is_err());
+        assert!(!destination.join("damage_repaired_3.mp4").exists(),"a mismatched clock must not be exported");
+        let protected=root.path().join("ACLOS");
+        fs::create_dir(&protected).unwrap();
+        let protected_file=protected.join("bad.mp4");
+        fs::write(&protected_file,fixture(true)).unwrap();
+        assert!(default_destination(&protected_file,&reference.path).is_err());
+        assert_eq!(protected.read_dir().unwrap().count(),1);
+        // Failure to identify the exact codec in a generic brand requires the
+        // manual path even if all library metadata and time are the same.
+        assert!(crate::media::explicit_repair_codec(b"isom\0\0\0\0mp42").is_none());
+        assert!(crate::media::explicit_repair_codec(b"isom\0\0\0\0avc1hvc1").is_none());
+        db.execute("UPDATE videos SET account='' WHERE id=1",[]).unwrap();
+        assert!(recommend_auto(&db,1,&damaged,&|_|Ok(())).is_err());
+        assert!(RepairReference::manual(&damaged,healthy.clone()).is_ok());
+        // The reference fingerprint can change after selection; neither the
+        // previously selected live file nor its different copied profile is used.
+        fs::write(&healthy,encoded_fixture(42)).unwrap();
+        assert!(reference.validate(&db,&damaged).is_err());
+        assert!(repair_with_profile(&db,1,&healthy,&destination,&|_|{},&|_|Ok(()),&||false,reference.profile.as_deref(),&|_|panic!("changed profile must not reach engine")).is_err());
+        assert_eq!(fs::read(&damaged).unwrap(),fixture(true));
     }
     #[test]
     fn result_token_cannot_reuse_an_earlier_export_after_registration_failure_or_new_export() {
