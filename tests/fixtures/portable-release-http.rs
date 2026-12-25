@@ -11,9 +11,13 @@ impl TestServer {
         Self { listener, base }
     }
     fn serve(self, replies: Vec<(&'static str, &'static str, Vec<u8>, usize)>) -> thread::JoinHandle<()> {
+        self.serve_headers(replies.into_iter().map(|(route, status, data, declared)|
+            (route, status, data, declared, String::new())).collect())
+    }
+    fn serve_headers(self, replies: Vec<(&'static str, &'static str, Vec<u8>, usize, String)>) -> thread::JoinHandle<()> {
         thread::spawn(move || {
             self.listener.set_nonblocking(true).unwrap();
-            for (route,status,data,declared) in replies {
+            for (route,status,data,declared,headers) in replies {
                 let deadline = std::time::Instant::now()+Duration::from_secs(10);
                 let mut stream = loop { match self.listener.accept() {
                     Ok((stream,_)) => break stream,
@@ -33,7 +37,7 @@ impl TestServer {
                 }
                 let request=String::from_utf8(request).unwrap();
                 assert!(request.starts_with(&format!("GET {route} HTTP/1.1\r\n")),"unexpected request: {request}");
-                write!(stream,"HTTP/1.1 {status}\r\nContent-Length: {declared}\r\nConnection: close\r\n\r\n").unwrap();
+                write!(stream,"HTTP/1.1 {status}\r\nContent-Length: {declared}\r\nConnection: close\r\n{headers}\r\n").unwrap();
                 for chunk in data.chunks(16_384) { if stream.write_all(chunk).is_err() { break; } }
             }
         })
@@ -126,4 +130,152 @@ fn truncated_corrupt_or_oversized_http_body_never_succeeds() {
         (bytes[..bytes.len()/2].to_vec(),bytes.len()/2,false),
         (corrupt,bytes.len(),false),(excess,bytes.len()+1,false),(bytes.clone(),bytes.len(),true)
     ] { assert!(download_fixture(&bytes,body,len,hash).0.is_err()); }
+}
+
+fn owned_notes(tag: &str, preview: bool, note: &str) -> serde_json::Value {
+    let mut r = fixture_release(tag, preview, b"zip");
+    r["body"] = note.into();
+    r
+}
+fn ok_json(path: &'static str, value: &serde_json::Value) -> (&'static str, &'static str, Vec<u8>, usize) {
+    let bytes = serde_json::to_vec(value).unwrap();
+    let len = bytes.len();
+    (path, "200 OK", bytes, len)
+}
+
+#[test]
+fn range_notes_preserve_stable_target_sort_and_deduplicate_numeric_versions() {
+    let latest = owned_notes("v999.0.0.40", false, "正式发布内容");
+    let mut draft = owned_notes("v999.0.0.39", true, "草稿不应显示");
+    draft["draft"] = true.into();
+    let list = serde_json::json!([
+        owned_notes("v999.0.0.9", true, "较早变更"),
+        owned_notes("v999.0.0.41", true, "比目标更新"),
+        owned_notes(&format!("v{BUILD_VERSION}"), false, "已安装，不应显示"),
+        owned_notes("v0.0.0", false, "更早，不应显示"),
+        owned_notes("not-a-version", false, "标签无效"),
+        owned_notes("v999.0.0.10", true, "较新变更"),
+        owned_notes("v999.0.0.10+duplicate", true, "同版本重复项"),
+        owned_notes("v999.0.0.40+other", true, "不是所选目标"),
+        owned_notes("v999.0.0.8", false, ""),
+        draft
+    ]);
+    let host = TestServer::new(); let base = host.base.clone();
+    let job = host.serve(vec![ok_json("/latest", &latest), ok_json("/releases", &list)]);
+    let info = fixture_discover(&base, false).unwrap(); job.join().unwrap();
+    assert_eq!(info.latest, "999.0.0.40");
+    assert!(info.available && !info.prerelease && info.install_error.is_none());
+    assert_eq!(info.notes,
+        "v999.0.0.40（正式版）\n正式发布内容\n\nv999.0.0.10（预览版）\n较新变更\n\nv999.0.0.9（预览版）\n较早变更\n\nv999.0.0.8（正式版）\n该版本未填写更新说明。");
+}
+
+#[test]
+fn optional_history_failure_does_not_block_stable_install_or_hide_target_notes() {
+    let latest = owned_notes("v999.0.0.40", false, "可安装正式版");
+    let host = TestServer::new(); let base = host.base.clone();
+    let job = host.serve(vec![ok_json("/latest", &latest), ("/releases", "429 Too Many Requests", vec![], 0)]);
+    let info = fixture_discover(&base, false).unwrap(); job.join().unwrap();
+    assert_eq!(info.latest, "999.0.0.40");
+    assert!(info.available && info.install_error.is_none());
+    assert!(info.notes.contains("部分历史版本") && info.notes.contains("可安装正式版"));
+}
+
+#[test]
+fn preview_reuses_first_page_and_shows_notes_from_second_page() {
+    let old = owned_notes(&format!("v{BUILD_VERSION}"), false, "已安装");
+    let mut page = vec![old; history::PER_PAGE];
+    page[0] = owned_notes("v999.0.0.40", true, "目标预览");
+    let next = serde_json::json!([owned_notes("v999.0.0.9", false, "第二页变更")]);
+    let host = TestServer::new(); let base = host.base.clone();
+    let job = host.serve(vec![
+        ok_json("/releases", &serde_json::Value::Array(page)),
+        ok_json("/releases?page=2", &next),
+    ]);
+    let info = fixture_discover(&base, true).unwrap(); job.join().unwrap();
+    assert!(info.prerelease && info.available);
+    assert_eq!(info.notes, "v999.0.0.40（预览版）\n目标预览\n\nv999.0.0.9（正式版）\n第二页变更");
+}
+
+fn future_reset(seconds: u64) -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() + seconds
+}
+fn rejection(status: &'static str, headers: String, preview: bool) -> String {
+    // Error bodies can contain IPs, authentication details and request IDs.
+    // None should appear in the UI, even when a response itself is valid HTTP.
+    let payload = b"rate limit exceeded for 192.0.2.42; token=never-display-this".to_vec();
+    let len = payload.len();
+    let host = TestServer::new(); let base = host.base.clone();
+    let route = if preview { "/releases" } else { "/latest" };
+    let job = host.serve_headers(vec![(route, status, payload, len, headers)]);
+    let error = fixture_discover(&base, preview).unwrap_err().to_string();
+    job.join().unwrap();
+    assert!(!error.contains("192.0.2.42") && !error.contains("never-display-this"));
+    error
+}
+
+#[test]
+fn exhausted_core_limit_reports_quota_and_future_reset_for_both_channels() {
+    for preview in [false, true] {
+        let error = rejection("403 Forbidden", format!(
+            "X-RateLimit-Limit: 60\r\nX-RateLimit-Remaining: 0\r\nX-RateLimit-Resource: core\r\nX-RateLimit-Reset: {}\r\n",
+            future_reset(1200)
+        ), preview);
+        assert!(error.contains("HTTP 403") && error.contains("额度已用完") && error.contains("0/60"), "{error}");
+        assert!(error.contains("预计恢复时间") && error.contains("本机时间") && error.contains("手动检查"), "{error}");
+    }
+}
+
+#[test]
+fn ordinary_forbidden_does_not_claim_quota_exhaustion_or_reset() {
+    let error = rejection("403 Forbidden", format!(
+        "X-RateLimit-Limit: 60\r\nX-RateLimit-Remaining: 17\r\nX-RateLimit-Reset: {}\r\n",
+        future_reset(1200)
+    ), false);
+    assert!(error.contains("访问被拒绝") && error.contains("17/60"), "{error}");
+    assert!(!error.contains("额度已用完") && !error.contains("预计恢复时间"), "{error}");
+}
+
+#[test]
+fn requests_with_retry_after_report_temporary_limit_not_false_primary_exhaustion() {
+    for status in ["403 Forbidden", "429 Too Many Requests"] {
+        let error = rejection(status, "Retry-After: 120\r\nX-RateLimit-Limit: 60\r\nX-RateLimit-Remaining: 23\r\n".to_owned(), false);
+        assert!(error.contains("频率限制") && error.contains("23/60") && error.contains("预计恢复时间"), "{error}");
+        assert!(!error.contains("额度已用完"), "{error}");
+    }
+}
+
+#[test]
+fn malformed_or_missing_quota_and_reset_headers_are_not_trusted() {
+    for headers in [
+        "",
+        "X-RateLimit-Remaining: 0\r\n",
+        "X-RateLimit-Limit: invalid\r\nX-RateLimit-Remaining: 0\r\n",
+        "X-RateLimit-Limit: 0\r\nX-RateLimit-Remaining: 0\r\n",
+        "X-RateLimit-Limit: 60\r\nX-RateLimit-Limit: 61\r\nX-RateLimit-Remaining: 0\r\n",
+        "X-RateLimit-Limit: 60\r\nX-RateLimit-Remaining: 61\r\n",
+        "X-RateLimit-Limit: 60\r\nX-RateLimit-Remaining: 0\r\nX-RateLimit-Resource: search\r\n",
+        "Retry-After: invalid\r\n"
+    ] {
+        let error = rejection("403 Forbidden", headers.to_owned(), false);
+        assert!(error.contains("访问被拒绝") && !error.contains("额度已用完") && !error.contains("预计恢复时间"), "{headers}: {error}");
+    }
+    let error = rejection("403 Forbidden", "X-RateLimit-Limit: 60\r\nX-RateLimit-Remaining: 0\r\nX-RateLimit-Reset: 1\r\n".to_owned(), false);
+    assert!(error.contains("额度已用完") && error.contains("无法确认恢复时间"), "{error}");
+    let error = rejection("429 Too Many Requests", "Retry-After: 18446744073709551615\r\n".to_owned(), false);
+    assert!(error.contains("频率限制") && error.contains("无法确认恢复时间") && !error.contains("额度已用完"), "{error}");
+}
+
+#[test]
+fn history_limit_preserves_verified_target_and_explains_partial_notes() {
+    let latest = owned_notes("v999.0.0.40", false, "目标正式版");
+    let (route, status, data, len) = ok_json("/latest", &latest);
+    let host = TestServer::new(); let base = host.base.clone();
+    let job = host.serve_headers(vec![
+        (route, status, data, len, String::new()),
+        ("/releases", "403 Forbidden", vec![], 0, format!("X-RateLimit-Limit: 60\r\nX-RateLimit-Remaining: 0\r\nX-RateLimit-Reset: {}\r\n", future_reset(1200)))
+    ]);
+    let info = fixture_discover(&base, false).unwrap(); job.join().unwrap();
+    assert!(info.available && info.install_error.is_none());
+    assert!(info.notes.contains("部分历史版本") && info.notes.contains("额度已用完") && info.notes.contains("预计恢复时间") && info.notes.contains("目标正式版"), "{}", info.notes);
 }

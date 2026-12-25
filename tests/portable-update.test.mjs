@@ -21,3 +21,11 @@ test("preview releases and PR artifacts package the Windows helper", () => {
   assert.match(read(".github/workflows/ci.yml"), /Copy-Item[^\n]+target\/release\/updater\.exe/);
   assert.match(read("Cargo.toml"), /\[\[bin\]\]\s+name = "updater"\s+path = "src\/updater\.rs"/);
 });
+
+test("failed update checks clear the previous install offer on both sides of the bridge", () => {
+  const panel = read("ui/update-panel.tsx");
+  assert.match(panel, /setInfo\(undefined\);\s*try \{\s*const result = await call<UpdateInfo>\("updateCheck"/);
+  assert.match(panel, /\} catch \(error\) \{\s*setInfo\(undefined\);\s*setMessage\("检查更新失败：" \+ errorText\(error\)\)/);
+  assert.match(panel, /info\?\.available && \(/);
+  assert.match(read("src/desktop.rs"), /\*selected = None;\s*let info = upgrade::check\(/);
+});

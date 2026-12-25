@@ -16,6 +16,8 @@ use {
 
 #[cfg(any(windows, test))]
 mod system_proxy;
+mod history;
+mod rate_limit;
 
 const LATEST: &str = "https://api.github.com/repos/youareanimal/MyMoment/releases/latest";
 const RELEASES: &str = "https://api.github.com/repos/youareanimal/MyMoment/releases?per_page=100";
@@ -168,7 +170,7 @@ fn candidate(r: Release) -> Option<UpdateInfo> {
         latest,
         prerelease: r.prerelease,
         install_error,
-        notes: r.body.unwrap_or_default().chars().take(4_000).collect(),
+        notes: history::body(r.body.as_deref().unwrap_or_default()),
         size: a.size,
         download_url: a.browser_download_url,
         digest,
@@ -216,16 +218,22 @@ pub(crate) fn agent(timeout: Duration, _url: &str) -> Result<ureq::Agent> {
 }
 
 fn api<T: serde::de::DeserializeOwned>(client: &ureq::Agent, url: &str) -> Result<Option<T>> {
+    api_with_timeout(client, url, None)
+}
+
+fn api_with_timeout<T: serde::de::DeserializeOwned>(client: &ureq::Agent, url: &str, timeout: Option<Duration>) -> Result<Option<T>> {
     use std::io::Read;
-    let response = match client
+    let request = client
         .get(url)
         .set("Accept", "application/vnd.github+json")
-        .set("X-GitHub-Api-Version", "2022-11-28")
-        .call()
-    {
+        .set("X-GitHub-Api-Version", "2022-11-28");
+    let request = match timeout { Some(t) => request.timeout(t), None => request };
+    let response = match request.call() {
         Ok(r) if r.status() == 200 => r,
         Err(ureq::Error::Status(404, _)) => return Ok(None),
-        Err(ureq::Error::Status(403 | 429, _)) => bail!("GitHub 暂时拒绝更新请求，请稍后再试"),
+        Err(ureq::Error::Status(code @ (403 | 429), response)) => {
+            return Err(rate_limit::explain(code, &response).into());
+        },
         Err(e) => return Err(e).context("无法访问 GitHub Releases"),
         Ok(_) => bail!("GitHub Releases 返回异常状态"),
     };
@@ -244,14 +252,53 @@ fn api<T: serde::de::DeserializeOwned>(client: &ureq::Agent, url: &str) -> Resul
 
 // Production endpoints are fixed. Tests can exercise the exact parser using loopback.
 fn discover(client: &ureq::Agent, latest_url: &str, release_list_url: &str, include_preview: bool) -> Result<UpdateInfo> {
-    if include_preview {
+    let mut notes = history::History::default();
+    let mut next_page = 1;
+    let mut more = true;
+    let mut target = if include_preview {
         let releases: Vec<Release> = api(client, release_list_url)?.context("找不到 GitHub Releases 发行列表")?;
-        select(releases)
+        for r in &releases {
+            notes.add(&r.tag_name, r.draft, r.prerelease, r.body.as_deref().unwrap_or(""), BUILD_VERSION);
+        }
+        more = releases.len() >= history::PER_PAGE;
+        next_page = 2;
+        select(releases)?
     } else {
         let latest: Release = api(client, latest_url)?.context("仓库尚无正式版；可启用「包括预览版」后再检查")?;
         ensure!(!latest.draft && !latest.prerelease, "正式渠道未返回正式版");
-        select([latest])
+        select([latest])?
+    };
+    if !target.available { return Ok(target); }
+
+    // This separate, best-effort phase cannot change the target, its digest,
+    // or installability. Reuse preview's first page; bound optional network I/O.
+    let started = std::time::Instant::now();
+    let mut blocked = None;
+    while more && next_page <= history::MAX_PAGES {
+        let Some(left) = Duration::from_secs(12).checked_sub(started.elapsed()) else { break };
+        if left.is_zero() { break; }
+        let url = if next_page == 1 { release_list_url.to_owned() } else {
+            let sep = if release_list_url.contains('?') { '&' } else { '?' };
+            format!("{release_list_url}{sep}page={next_page}")
+        };
+        let page = match api_with_timeout::<Vec<Release>>(client, &url, Some(left)) {
+            Ok(Some(page)) => page,
+            Ok(None) => break,
+            Err(error) => {
+                blocked = error.downcast_ref::<rate_limit::Rejection>().map(ToString::to_string);
+                break;
+            }
+        };
+        more = page.len() >= history::PER_PAGE;
+        for r in page {
+            if !is_newer(&r.tag_name, &target.latest) {
+                notes.add(&r.tag_name, r.draft, r.prerelease, r.body.as_deref().unwrap_or(""), BUILD_VERSION);
+            }
+        }
+        next_page += 1;
     }
+    target.notes = notes.render(&target.latest, target.prerelease, &target.notes, more, blocked.as_deref());
+    Ok(target)
 }
 pub fn check(include_preview: bool) -> Result<UpdateInfo> {
     let endpoint = if include_preview { RELEASES } else { LATEST };
