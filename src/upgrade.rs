@@ -17,6 +17,7 @@ use {
 #[cfg(any(windows, test))]
 mod system_proxy;
 mod history;
+mod rate_limit;
 
 const LATEST: &str = "https://api.github.com/repos/youareanimal/MyMoment/releases/latest";
 const RELEASES: &str = "https://api.github.com/repos/youareanimal/MyMoment/releases?per_page=100";
@@ -230,7 +231,9 @@ fn api_with_timeout<T: serde::de::DeserializeOwned>(client: &ureq::Agent, url: &
     let response = match request.call() {
         Ok(r) if r.status() == 200 => r,
         Err(ureq::Error::Status(404, _)) => return Ok(None),
-        Err(ureq::Error::Status(403 | 429, _)) => bail!("GitHub 暂时拒绝更新请求，请稍后再试"),
+        Err(ureq::Error::Status(code @ (403 | 429), response)) => {
+            return Err(rate_limit::explain(code, &response).into());
+        },
         Err(e) => return Err(e).context("无法访问 GitHub Releases"),
         Ok(_) => bail!("GitHub Releases 返回异常状态"),
     };
@@ -270,6 +273,7 @@ fn discover(client: &ureq::Agent, latest_url: &str, release_list_url: &str, incl
     // This separate, best-effort phase cannot change the target, its digest,
     // or installability. Reuse preview's first page; bound optional network I/O.
     let started = std::time::Instant::now();
+    let mut blocked = None;
     while more && next_page <= history::MAX_PAGES {
         let Some(left) = Duration::from_secs(12).checked_sub(started.elapsed()) else { break };
         if left.is_zero() { break; }
@@ -277,7 +281,14 @@ fn discover(client: &ureq::Agent, latest_url: &str, release_list_url: &str, incl
             let sep = if release_list_url.contains('?') { '&' } else { '?' };
             format!("{release_list_url}{sep}page={next_page}")
         };
-        let Ok(Some(page)) = api_with_timeout::<Vec<Release>>(client, &url, Some(left)) else { break };
+        let page = match api_with_timeout::<Vec<Release>>(client, &url, Some(left)) {
+            Ok(Some(page)) => page,
+            Ok(None) => break,
+            Err(error) => {
+                blocked = error.downcast_ref::<rate_limit::Rejection>().map(ToString::to_string);
+                break;
+            }
+        };
         more = page.len() >= history::PER_PAGE;
         for r in page {
             if !is_newer(&r.tag_name, &target.latest) {
@@ -286,7 +297,7 @@ fn discover(client: &ureq::Agent, latest_url: &str, release_list_url: &str, incl
         }
         next_page += 1;
     }
-    target.notes = notes.render(&target.latest, target.prerelease, &target.notes, more);
+    target.notes = notes.render(&target.latest, target.prerelease, &target.notes, more, blocked.as_deref());
     Ok(target)
 }
 pub fn check(include_preview: bool) -> Result<UpdateInfo> {

@@ -26,7 +26,7 @@ impl History {
         }
     }
 
-    pub(super) fn render(mut self, target: &str, preview: bool, target_notes: &str, partial: bool) -> String {
+    pub(super) fn render(mut self, target: &str, preview: bool, target_notes: &str, partial: bool, blocked: Option<&str>) -> String {
         // Always use the *chosen* release's notes at the top, even when the list
         // moves during pagination or a different tag compares equal numerically.
         self.0.retain(|(v, _, _)| compare(v, target) == Some(Ordering::Less));
@@ -34,7 +34,8 @@ impl History {
         self.0.dedup_by(|a, b| compare(&a.0, &b.0) == Some(Ordering::Equal));
         let mut sections = Vec::new();
         if partial {
-            sections.push("部分历史版本的更新说明未能载入；可在 GitHub Releases 查看完整历史。".to_owned());
+            sections.push(format!("部分历史版本的更新说明未能载入；可在 GitHub Releases 查看完整历史。{}",
+                blocked.map(|reason| format!("\n{reason}")).unwrap_or_default()));
         }
         for (v, p, text) in std::iter::once((target.to_owned(), preview, target_notes.to_owned())).chain(self.0) {
             let kind = if p { "预览版" } else { "正式版" };
