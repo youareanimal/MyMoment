@@ -180,6 +180,10 @@ impl RepairReference {
     }
 }
 pub fn recommend_auto(db:&Connection,id:i64,source:&Path,decode:&dyn Fn(&Path)->Result<()>)->Result<RepairReference>{
+    recommend_auto_cancellable(db,id,source,decode,&||false)
+}
+pub fn recommend_auto_cancellable(db:&Connection,id:i64,source:&Path,decode:&dyn Fn(&Path)->Result<()>,cancel:&dyn Fn()->bool)->Result<RepairReference>{
+    checkpoint(cancel)?;
     ensure!(crate::verified(db,id)?==source,"原始录像已发生变化");
     let brand=crate::media::missing_moov_brand(source)?;
     ensure!(crate::media::explicit_repair_codec(&brand).is_some(),"损坏录像容器没有唯一明确的视频编码标识");
@@ -201,6 +205,7 @@ pub fn recommend_auto(db:&Connection,id:i64,source:&Path,decode:&dyn Fn(&Path)->
     let mut configuration:Option<Vec<u8>>=None;
     let mut choice:Option<RepairReference>=None;
     for candidate in candidates {
+        checkpoint(cancel)?;
         let Ok(path)=crate::verified(db,candidate)else{continue;};
         if compatible(source,&path).is_err(){continue;}
         // A matching brand with unreadable or ambiguous track settings is not
@@ -213,7 +218,8 @@ pub fn recommend_auto(db:&Connection,id:i64,source:&Path,decode:&dyn Fn(&Path)->
             choice=Some(RepairReference{path,indexed_id:Some(candidate),profile:Some(profile)});
         }
     }
-    choice.context("没有找到同游戏、账号、类型、来源及实际编码容器均可核对的健康参考录像")
+    checkpoint(cancel)?;
+    choice.context("没有找到同游戏、账号、类型、来源及实际编码容器、采样时序均可核对的健康参考录像")
 }
 
 fn cache_path(home: &Path) -> PathBuf {
@@ -595,6 +601,10 @@ fn repair_with_profile(
     mp4(&recovered).context("引擎没有生成有效录像")?;
     let info = crate::media::probe(&recovered).context("修复结果未通过 MP4 结构校验")?;
     ensure!(info.width == reference_info.width && info.height == reference_info.height, "修复录像与参考分辨率不符");
+    if let Some(expected)=expected_profile {
+        ensure!(crate::media::repair_track_profile(&recovered)?.as_slice()==expected,
+            "修复结果的编码配置或采样时序与自动参考不一致，请手动选择同参数录像");
+    }
     decode(&recovered).context("修复结果未能通过视频帧解码校验；请换用同录制参数的参考录像")?;
     checkpoint(cancel)?;
     ensure!(source(db,id)? == damaged, "原始录像已变化，请刷新后重试");
@@ -618,6 +628,9 @@ mod tests {
         [ftyp,mdat,atom(b"moov",[atom(b"mvhd",mvhd),atom(b"trak",atom(b"mdia",[atom(b"hdlr",hdlr),atom(b"minf",atom(b"stbl",atom(b"stsd",stsd)))].concat()))].concat())].concat()
     }
     fn encoded_fixture(config:u8) -> Vec<u8> {
+        encoded_fixture_clock(config,30_000,&[(240,1000)])
+    }
+    fn encoded_fixture_clock(config:u8,scale:u32,runs:&[(u32,u32)]) -> Vec<u8> {
         let ftyp=atom(b"ftyp",b"isom\0\0\0\0avc1".to_vec());
         let mdat=atom(b"mdat",vec![1;128]);
         let mut mvhd=vec![0;20];
@@ -631,7 +644,18 @@ mod tests {
         let mut stsd=vec![0;8];
         stsd[4..8].copy_from_slice(&1u32.to_be_bytes());
         stsd.extend(atom(b"avc1",visual));
-        let trak=atom(b"trak",atom(b"mdia",[atom(b"hdlr",hdlr),atom(b"minf",atom(b"stbl",atom(b"stsd",stsd)))].concat()));
+        let mut mdhd=vec![0;24];
+        mdhd[12..16].copy_from_slice(&scale.to_be_bytes());
+        let ticks:u32=runs.iter().map(|&(n,d)|n*d).sum();
+        mdhd[16..20].copy_from_slice(&ticks.to_be_bytes());
+        let mut stts=vec![0;4];
+        stts.extend((runs.len() as u32).to_be_bytes());
+        for &(n,d) in runs { stts.extend(n.to_be_bytes());stts.extend(d.to_be_bytes()); }
+        let mut stsz=vec![0;4];
+        stsz.extend(1u32.to_be_bytes());
+        stsz.extend(runs.iter().map(|&(n,_)|n).sum::<u32>().to_be_bytes());
+        let trak=atom(b"trak",atom(b"mdia",[atom(b"mdhd",mdhd),atom(b"hdlr",hdlr),
+            atom(b"minf",atom(b"stbl",[atom(b"stsd",stsd),atom(b"stts",stts),atom(b"stsz",stsz)].concat()))].concat()));
         [ftyp,mdat,atom(b"moov",[atom(b"mvhd",mvhd),trak].concat())].concat()
     }
     fn insert(db: &Connection, id: i64, path: &Path, issue: &str) {
@@ -699,7 +723,19 @@ mod tests {
         db.execute("UPDATE videos SET kind='other' WHERE id=5",[]).unwrap();
         db.execute("UPDATE videos SET source='other' WHERE id=6",[]).unwrap();
         assert!(recommend_auto(&db,1,&damaged,&|_|Ok(())).unwrap_err().to_string().contains("不同编码配置"));
+        // The same codec/sample description and resolution are insufficient:
+        // 15 FPS and 30 FPS must not be silently treated as the same profile.
+        fs::write(&ambiguous,encoded_fixture_clock(31,30_000,&[(120,2000)])).unwrap();
+        db.execute("DELETE FROM videos WHERE id=7",[]).unwrap();
+        insert(&db,7,&ambiguous,"");
+        db.execute("UPDATE videos SET source=?1 WHERE id=7",[root.path().to_string_lossy()]).unwrap();
+        assert_ne!(crate::media::repair_track_profile(&healthy).unwrap(),crate::media::repair_track_profile(&ambiguous).unwrap());
+        assert!(recommend_auto(&db,1,&damaged,&|_|Ok(())).unwrap_err().to_string().contains("不同编码配置"));
+        fs::write(&ambiguous,encoded_fixture_clock(31,30_000,&[(119,1000),(1,2000)])).unwrap();
+        assert!(crate::media::repair_track_profile(&ambiguous).is_err(),"variable frame duration is not safe for automatic matching");
         db.execute("UPDATE videos SET hidden=1 WHERE id=7",[]).unwrap();
+        let cancelled=std::cell::Cell::new(false);
+        assert!(recommend_auto_cancellable(&db,1,&damaged,&|_|{cancelled.set(true);Ok(())},&||cancelled.get()).is_err());
         let reference=recommend_auto(&db,1,&damaged,&|_|Ok(())).unwrap();
         assert!(reference.automatic());
         assert_eq!(reference.path,healthy);
@@ -717,6 +753,9 @@ mod tests {
         assert_eq!(exported,destination.join("damage_repaired_2.mp4"));
         assert_eq!(fs::read(&damaged).unwrap(),fixture(true));
         assert_eq!(fs::read(destination.join("damage_repaired.mp4")).unwrap(),b"existing");
+        assert!(repair_with_profile(&db,1,&reference.path,&destination,&|_|{},&|_|Ok(()),&||false,
+            reference.profile.as_deref(),&|job|{fs::write(job.join("recovered.mp4"),encoded_fixture_clock(31,30_000,&[(120,2000)]))?;Ok(())}).is_err());
+        assert!(!destination.join("damage_repaired_3.mp4").exists(),"a mismatched clock must not be exported");
         let protected=root.path().join("ACLOS");
         fs::create_dir(&protected).unwrap();
         let protected_file=protected.join("bad.mp4");

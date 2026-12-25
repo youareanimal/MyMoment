@@ -86,6 +86,48 @@ pub(crate) fn explicit_repair_codec(brand:&[u8])->Option<[u8;4]> {
     }
     found
 }
+// Compare cadence, not the total number of frames (each clip has a different
+// duration). Conservative auto matching requires a complete, constant video
+// sample clock; audio may have one shorter final packet. Reject variable-rate,
+// missing, fragmented or inconsistent timing tables rather than guessing FPS.
+fn repair_sample_clock(f:&mut File,mdia:&[Atom],stbl:&[Atom],is_audio:bool)->Result<(u32,u32)> {
+    let mdhd=find(mdia,b"mdhd")?;
+    ensure!(mdhd.2-mdhd.1>=24,"媒体轨时基不完整");
+    let version=bytes::<1>(f,mdhd.1)?[0];
+    ensure!(version<=1&&mdhd.2-mdhd.1>=24+12*version as u64,"未知或不完整的媒体轨时基");
+    let offset=mdhd.1+12+8*version as u64;
+    let scale=u32::from_be_bytes(bytes(f,offset)?);
+    let duration=if version==1 {u64::from_be_bytes(bytes(f,offset+4)?)}else{u32::from_be_bytes(bytes(f,offset+4)?) as u64};
+    ensure!(scale>0&&duration>0,"媒体轨时基或时长无效");
+    let stts=find(stbl,b"stts")?;
+    ensure!(stts.2-stts.1>=16&&bytes::<4>(f,stts.1)?==[0;4],"无效的采样时序表");
+    let entries=u32::from_be_bytes(bytes(f,stts.1+4)?) as u64;
+    ensure!((1..=4096).contains(&entries)&&stts.2-stts.1==8+8*entries,"采样时序表不完整或过多");
+    let mut count=0u64;
+    let mut ticks=0u64;
+    let mut cadence=0u32;
+    for i in 0..entries {
+        let at=stts.1+8+8*i;
+        let samples=u32::from_be_bytes(bytes(f,at)?);
+        let delta=u32::from_be_bytes(bytes(f,at+4)?);
+        ensure!(samples>0&&delta>0,"无效的媒体采样时序");
+        if i==0 {cadence=delta;}
+        ensure!(delta==cadence||(is_audio&&i+1==entries&&samples==1&&delta<cadence),
+            "媒体轨存在不一致的采样周期，需手动选择参考");
+        count=count.checked_add(samples as u64).context("采样计数过大")?;
+        ticks=ticks.checked_add(samples as u64*delta as u64).context("采样时序溢出")?;
+    }
+    let stsz=find(stbl,b"stsz")?;
+    ensure!(stsz.2-stsz.1>=12&&bytes::<4>(f,stsz.1)?==[0;4],"无效的样本大小表");
+    let fixed=u32::from_be_bytes(bytes(f,stsz.1+4)?);
+    let total=u32::from_be_bytes(bytes(f,stsz.1+8)?) as u64;
+    ensure!(total==count&&ticks==duration
+        &&stsz.2-stsz.1==12+if fixed==0 {4*total}else{0},
+        "媒体采样时序、样本计数或时长不一致");
+    // Keep the exact clock and cadence instead of rounding to an integer FPS.
+    Ok((scale,cadence))
+}
+
 // Compare actual video sample-entry encoding configuration and frame size,
 // plus audio sample descriptions. Read only bounded metadata, never mdat.
 pub(crate) fn repair_track_profile(path:&Path)->Result<Vec<u8>> {
@@ -94,6 +136,8 @@ pub(crate) fn repair_track_profile(path:&Path)->Result<Vec<u8>> {
     let size=f.metadata()?.len();
     let top=children(&mut f,Atom([0;4],0,size))?;
     let moov=children(&mut f,find(&top,b"moov")?)?;
+    ensure!(!top.iter().any(|a|a.0==*b"moof")&&!moov.iter().any(|a|a.0==*b"mvex"),
+        "分片录像的完整采样时序需要手动核对");
     let mut profile=Vec::new();
     let mut video_count=0;
     for tr in moov.iter().filter(|a|a.0==*b"trak"){
@@ -139,6 +183,9 @@ pub(crate) fn repair_track_profile(path:&Path)->Result<Vec<u8>> {
             f.seek(SeekFrom::Start(entry.1))?;
             f.read_exact(&mut description)?;
         }
+        let (scale,cadence)=repair_sample_clock(&mut f,&mdia,&stbl,handler==*b"soun")?;
+        profile.extend_from_slice(&scale.to_le_bytes());
+        profile.extend_from_slice(&cadence.to_le_bytes());
         profile.extend_from_slice(&(description.len() as u32).to_le_bytes());
         profile.extend_from_slice(&description);
         ensure!(profile.len()<=256*1024,"参考录像轨道配置过多");

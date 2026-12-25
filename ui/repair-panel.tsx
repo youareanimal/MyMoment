@@ -10,9 +10,9 @@ export type RepairProgress = {
 };
 type EngineInfo = { name:string; build:string; installed:boolean; cacheInstalled:boolean; source:"cached"|"external"|"unverified"|"missing"; size:number; location:string };
 const stages: Record<string,string> = {
-  engine:"正在检查修复引擎", download:"正在下载 untrunc", "verify-engine":"正在核对引擎 SHA-256",
+  preflight:"正在核对参考录像及输出位置", engine:"正在检查修复引擎", download:"正在下载 untrunc", "verify-engine":"正在核对引擎 SHA-256",
   "extract-engine":"正在准备修复引擎", copy:"正在建立安全副本", repair:"正在重建 MP4 媒体索引",
-  validate:"正在检查媒体结构和视频帧", export:"正在另存修复结果",
+  validate:"正在检查媒体结构和多处视频帧", export:"正在另存修复结果",
 };
 export function repairProgressLabel(value:RepairProgress):string {
   const label=stages[value.stage]??"正在准备录像修复";
@@ -57,7 +57,7 @@ export function RepairProgressPanel({ progress, cancel }: { progress:RepairProgr
     <strong>{repairProgressLabel(progress)}</strong> <Button onClick={cancel}>取消修复</Button>
     {progress.name&&<p style={{overflowWrap:"anywhere"}}>{progress.name}</p>}
     {p!==null&&<progress max={100} value={p}/>}
-    <p>修复阶段无法获得准确百分比，请等待。原文件不会被修改。</p>
+    <p>{progress.stage==="preflight"?"正在预检；批量中需手选参考或输出目录的录像会跳过，可单条重试。":"修复阶段无法获得准确百分比，请等待。"} 原文件不会被修改。</p>
     {progress.completed.length>0&&<RepairResults report={{message:"已处理",items:progress.completed}}/>}
   </section>;
 }

@@ -154,3 +154,30 @@ test("cleanup and repair task dialogs reuse existing game-specific mask, geometr
   assert.match(repair,/item.outputPath/);
   assert.match(repair,/canUseRepairResult\(item\)/);
 });
+
+test("game-switch defaults, independent choices and invalid stored values",async()=>{
+  const {parseOptions,cards,papers,bannerDelay}=await import("../ui/game-switch-options.ts");
+  const initial={enabled:true,paper:"parallax",card:"blinds"};
+  for(const raw of [null,"garbage","null",'{"paper":"toString","card":"moved"}'])assert.deepEqual(parseOptions(raw),initial);
+  for(const paper in papers)for(const card in cards){
+    const expected={enabled:false,paper,card};assert.deepEqual(parseOptions(JSON.stringify(expected)),expected);
+  }
+  const times=Array.from({length:6},(_,i)=>bannerDelay(i,6));
+  const gaps=times.slice(1).map((v,i)=>v-times[i]);
+  assert.equal(times[0],0);assert.equal(times[5],475);
+  for(let i=1;i<gaps.length;i++)assert.ok(gaps[i]<gaps[i-1] && gaps[i]>=79);
+  assert.equal(bannerDelay(0,1),0);
+});
+
+test("repair progress exposes cancellation during preflight and distinguishes sampled validation",async()=>{
+  const {readFile}=await import("node:fs/promises");
+  const ui=await readFile(new URL("../ui/repair-panel.tsx",import.meta.url),"utf8");
+  const backend=await readFile(new URL("../src/repair_ui.rs",import.meta.url),"utf8");
+  const native=await readFile(new URL("../src/clip_covers/native.rs",import.meta.url),"utf8");
+  assert.match(ui,/preflight:"正在核对参考录像及输出位置"/);
+  assert.match(ui,/onClick=\{cancel\}/);
+  assert.match(backend,/publish\(repair::Progress::new\("preflight"\)/);
+  assert.match(backend,/ensure!\(!batch,"需手动参考录像/);
+  assert.match(backend,/ensure!\(!batch,"需手动选择输出目录/);
+  assert.match(native,/clip_ticks\/10,clip_ticks\/2,clip_ticks-clip_ticks\/10-1/);
+});

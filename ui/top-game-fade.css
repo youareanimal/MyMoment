@@ -99,3 +99,46 @@ html[data-motion-comparison] .mm-top-game-spotlight-crop { display: none; }
   opacity: calc(var(--mm-game-tab-glow-alpha,.35) * var(--mm-tab-press-opacity-multiplier,1.2));
   transition-duration: 120ms;
 }
+
+/* No transforms on the real scrollport or text; only the wallpaper surfaces move. */
+.mm-motion-wallpapers, .mm-motion-frame, .mm-motion-photo {
+  position:absolute; inset:0; display:block; pointer-events:none;
+}
+.mm-motion-wallpapers { z-index:-1; overflow:hidden; }
+.shell:has(> .mm-motion-wallpapers) > .mm-wallpaper,
+.shell > .mm-wallpaper[data-mm-motion-unavailable] {visibility:hidden;}
+.mm-motion-frame { overflow:hidden; }
+@property --mm-feather-edge {syntax:"<percentage>"; inherits:false; initial-value:0%;}
+@property --mm-card-frost {syntax:"<length>"; inherits:true; initial-value:0px;}
+@media(prefers-reduced-motion:no-preference){
+  #root .shell[data-mm-card-frost] .accountMatch {backdrop-filter:blur(var(--mm-card-frost));}
+}
+
+/* One highlight travels between the two equal-width tab buttons. */
+@property --mm-tab-travel-ink {
+ syntax:"<color>";
+ inherits:false;
+ initial-value:#d2ae72;
+}
+html:not([data-motion-comparison]) .shell>.workspace>header .gameTabs>button[data-game-tab]::after{content:none!important}
+html:not([data-motion-comparison]) .shell>.workspace>header .gameTabs::after{
+ content:"";position:absolute;bottom:0;left:6px;
+ width:calc(50% - 6px);height:var(--mm-tab-bottom-height,16%);
+ pointer-events:none;z-index:0;opacity:0;
+ --mm-tab-travel-ink:rgb(var(--mm-lol-tab-rgb,210 174 114));
+ background:
+   radial-gradient(ellipse 44% 96% at 50% 100%,color-mix(in srgb,var(--mm-tab-travel-ink) 53%,transparent) 0%,color-mix(in srgb,var(--mm-tab-travel-ink) 20%,transparent) 43%,transparent 100%) center bottom / var(--mm-tab-bottom-width,100%) 100% no-repeat,
+   linear-gradient(90deg,transparent 6%,color-mix(in srgb,var(--mm-tab-travel-ink) 78%,transparent) 50%,transparent 94%) center bottom / var(--mm-tab-bottom-width,100%) 1px no-repeat;
+ transition:left 400ms cubic-bezier(.42,0,.25,1),--mm-tab-travel-ink 400ms cubic-bezier(.42,0,.25,1),opacity 240ms ease-out;
+}
+html:not([data-motion-comparison]) .shell>.workspace>header .gameTabs:has(>button[aria-pressed=true])::after{
+ opacity:var(--mm-tab-bottom-alpha,.56);
+}
+html:not([data-motion-comparison]) .shell>.workspace>header .gameTabs:has(>button[data-game-tab="val"][aria-pressed=true])::after{
+ left:50%;--mm-tab-travel-ink:rgb(var(--mm-val-tab-rgb,240 77 97));
+}
+html .shell[data-game-motion="off"]>.workspace>header .gameTabs::after{transition:none!important}
+@media(prefers-reduced-motion:reduce){
+ .shell>.workspace>header .gameTabs::after{transition:none!important}
+}
+@media(forced-colors:active){.shell>.workspace>header .gameTabs::after{forced-color-adjust:none;background:Highlight}}

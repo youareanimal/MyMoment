@@ -19,9 +19,9 @@ use tauri::{
 mod native;
 
 #[cfg(windows)]
-pub(super) fn verify_recovered_frame(path: &Path) -> Result<()> {
-    // The same actual Windows decoder used for local video covers.
-    native::frame(path).map(|_| ())
+pub(super) fn verify_recovered_frames(path: &Path) -> Result<()> {
+    // Decode multiple points with the same actual Windows video decoder.
+    native::verify_frames(path)
 }
 
 const CACHE_LIMIT: u64 = 2_000_000;

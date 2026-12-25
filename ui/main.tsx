@@ -10,6 +10,8 @@ import { RecordingUsage } from "./recording-usage";
 import { SidebarRail, SidebarCollapseToggle, sidebarNavLogoMode, setSidebarNavLogoMode } from "./sidebar-rail";
 import { FloatingPlayerWindow } from "./floating-player";
 import { TabIconSettings, TopTabIcon } from "./tab-icons";
+import {cards, papers, preferenceKey, readOptions, type GameSwitchOptions} from "./game-switch-options";
+import {stopWallpaper,stopCards} from "./game-switch-motion";
 import { aimTopGameBottomReveal, aimTopGameSpotlight, beginTopGameFade, releaseTopGameSpotlight, showTopGamePressCircle } from "./top-game-fade";
 import { Fragment, startTransition, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
@@ -857,6 +859,14 @@ type SettingsSection = (typeof settingsSections)[number]["id"];
 
 function App() {
   usePosterLayout();
+  const [gameMotion,setGameMotion]=useState(readOptions);
+  function changeGameMotion(patch:Partial<GameSwitchOptions>,owner:HTMLElement) {
+    const next={...gameMotion,...patch};
+    setGameMotion(next);
+    try {localStorage.setItem(preferenceKey,JSON.stringify(next))} catch { /* still applies for this session */ }
+    const shell=owner.closest<HTMLElement>(".shell");
+    if(!next.enabled && shell){stopCards(shell);stopWallpaper(shell)}
+  }
   const [attempt,setAttempt]=useState<SyncAttempt>(),[lastGood,setLastGood]=useState<SyncAttempt>();
   const syncResult=(r:Report)=>{const v=finishSync(r,Date.now());setAttempt(v);if(v.state==="success")setLastGood(v)};
   const artworkEpoch = useArtworkEpoch();
@@ -1572,6 +1582,16 @@ function App() {
   const desktopMenu = !webPreview && "__TAURI_INTERNALS__" in window;
   const contextActions = (owner: HTMLElement): ContextAction[] => {
     const kind = owner.dataset.mmContext;
+    if(kind==="game-switch") {
+      const choices=<K extends "paper"|"card">(key:K,labels:Record<GameSwitchOptions[K],string>)=>
+        (Object.keys(labels) as GameSwitchOptions[K][]).map(value=>({id:key+"-"+value,label:labels[value],
+          checked:gameMotion[key]===value,run:()=>changeGameMotion({[key]:value},owner)}));
+      return [
+        {id:"game-motion",label:"启用切换动画",checked:gameMotion.enabled,run:()=>changeGameMotion({enabled:!gameMotion.enabled},owner)},
+        {id:"wallpaper-motion",label:"壁纸切换动效",children:choices("paper",papers)},
+        {id:"banner-motion",label:"横幅加载动效",children:choices("card",cards)},
+      ];
+    }
     const id = owner.dataset.contextId ?? "";
     const navLogoAction: ContextAction = {id:"sidebar-nav-logo",label:"侧栏图标",children:([
       {mode:"always",label:"始终显示"},
@@ -1752,7 +1772,7 @@ function App() {
     </Button>
   );
   return (
-    <div className="shell" data-theme={theme}>
+    <div className="shell" data-theme={theme} data-game-motion={gameMotion.enabled?"on":"off"}>
       <AppContextMenu nativeEditing={desktopMenu} resolve={contextActions}
         scope={JSON.stringify([page, game, dialog, search, filters, filtersOpen, batch])} />
       {appearance.image && <div className="mm-wallpaper" aria-hidden="true"
@@ -1801,6 +1821,7 @@ function App() {
                 aria-label={games[g]}
                 aria-keyshortcuts="Alt+ArrowDown"
                 data-game-tab={g}
+                data-mm-context="game-switch"
                 onPointerEnter={(event) => aimTopGameSpotlight(event.currentTarget, event.clientX, event.clientY, event.pointerType)}
                 onPointerDown={(event) => showTopGamePressCircle(event.currentTarget, event.nativeEvent)}
                 onPointerMove={(event) => aimTopGameSpotlight(event.currentTarget, event.clientX, event.clientY, event.pointerType)}
@@ -1808,7 +1829,7 @@ function App() {
                 onPointerCancel={(event) => releaseTopGameSpotlight(event.currentTarget)}
                 onClick={(event) => {
                   aimTopGameBottomReveal(event.currentTarget, event.detail > 0 ? event.clientX : undefined);
-                  beginTopGameFade(event.currentTarget, themeFollowsGame ? g : undefined, () => go("all", g));
+                  beginTopGameFade(event.currentTarget, themeFollowsGame ? g : undefined, () => go("all", g),gameMotion);
                 }}
               >
                 <span className="mm-top-game-spotlight-crop" aria-hidden="true"><span className="mm-top-game-spotlight" /></span>
@@ -2503,7 +2524,7 @@ function App() {
             const selected=repairResultSelection(repairReport.items,new Set([id]));
             if(selected.length)void call("repairPreview",[id],JSON.stringify(selected)).catch(e=>setToast(String(e)));
           }}/>
-        <p className="mm-task-note-section">默认另存新文件并保留原件。结构与单帧检查不代表整段已完整恢复；请先预览，再考虑收录或经备份确认后替换。</p>
+        <p className="mm-task-note-section">默认另存新文件并保留原件。结构与多处视频帧抽样检查不代表整段已完整恢复；请先预览，再考虑收录或经备份确认后替换。</p>
         <div className="actions">
           <Button disabled={!!busy||!repairReport.items.some(canUseRepairResult)} onClick={()=>{
             const first=repairReport.items.find(canUseRepairResult);

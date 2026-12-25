@@ -18,6 +18,12 @@ use windows::{
 };
 
 pub(super) fn frame(path: &Path) -> Result<Vec<u8>> {
+    sample_frames(path,false)
+}
+pub(super) fn verify_frames(path:&Path)->Result<()>{
+    sample_frames(path,true).map(|_|())
+}
+fn sample_frames(path:&Path,verify:bool) -> Result<Vec<u8>> {
     // Runs on a blocking worker, never the WebView thread. Balance even S_FALSE.
     unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
     struct Apartment;
@@ -27,7 +33,7 @@ pub(super) fn frame(path: &Path) -> Result<Vec<u8>> {
         }
     }
     let _apartment = Apartment;
-    let deadline = Instant::now() + Duration::from_secs(12);
+    let deadline = Instant::now() + Duration::from_secs(if verify {30}else{12});
     macro_rules! wait {
         ($start:expr) => {{
             let op = $start?;
@@ -54,45 +60,51 @@ pub(super) fn frame(path: &Path) -> Result<Vec<u8>> {
     composition.Clips()?.Append(&clip)?;
     // Request one constrained dimension so Windows preserves the aspect ratio.
     let (width, height) = if w >= h { (480, 0) } else { (0, 480) };
-    let time = TimeSpan {
-        Duration: (clip_ticks / 4).min(10_000_000),
-    };
-    let frame = wait!(composition.GetThumbnailAsync(
-        time,
-        width,
-        height,
-        VideoFramePrecision::NearestFrame
-    ));
-    ensure!(frame.Size()? <= 4 * 1024 * 1024, "缩略图过大");
-    let decoder = wait!(BitmapDecoder::CreateAsync(&frame));
-    let (width, height) = (decoder.PixelWidth()?, decoder.PixelHeight()?);
-    ensure!(
-        (1..=480).contains(&width) && (1..=480).contains(&height),
-        "缩略图尺寸无效"
-    );
-    let transform = BitmapTransform::new()?;
-    let pixels = wait!(decoder.GetPixelDataTransformedAsync(
-        BitmapPixelFormat::Rgba8,
-        BitmapAlphaMode::Ignore,
-        &transform,
-        ExifOrientationMode::IgnoreExifOrientation,
-        ColorManagementMode::DoNotColorManage
-    ))
-    .DetachPixelData()?;
-    ensure!(
-        pixels.len() == width as usize * height as usize * 4,
-        "缩略图像素数不符"
-    );
-    let rgb: Vec<_> = pixels
-        .chunks_exact(4)
-        .flat_map(|p| [p[0], p[1], p[2]])
-        .collect();
-    let mut bytes = Vec::new();
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 82).encode(
-        &rgb,
-        width,
-        height,
-        image::ExtendedColorType::Rgb8,
-    )?;
-    Ok(bytes)
+    // Recovery requires decodable frames across the clip, not just a
+    // convenient thumbnail near the start. This is still sampling, not a
+    // guarantee of complete video/audio integrity.
+    let moments=if verify {
+        vec![clip_ticks/10,clip_ticks/2,clip_ticks-clip_ticks/10-1]
+    }else{vec![(clip_ticks/4).min(10_000_000)]};
+    let mut output=Vec::new();
+    for moment in moments {
+        let time = TimeSpan {
+            Duration: moment,
+        };
+        let frame = wait!(composition.GetThumbnailAsync(
+            time,
+            width,
+            height,
+            VideoFramePrecision::NearestFrame
+        ));
+        ensure!(frame.Size()? <= 4 * 1024 * 1024, "缩略图过大");
+        let decoder = wait!(BitmapDecoder::CreateAsync(&frame));
+        let (width, height) = (decoder.PixelWidth()?, decoder.PixelHeight()?);
+        ensure!(
+            (1..=480).contains(&width) && (1..=480).contains(&height),
+            "缩略图尺寸无效"
+        );
+        let transform = BitmapTransform::new()?;
+        let pixels = wait!(decoder.GetPixelDataTransformedAsync(
+            BitmapPixelFormat::Rgba8,
+            BitmapAlphaMode::Ignore,
+            &transform,
+            ExifOrientationMode::IgnoreExifOrientation,
+            ColorManagementMode::DoNotColorManage
+        ))
+        .DetachPixelData()?;
+        ensure!(
+            pixels.len() == width as usize * height as usize * 4,
+            "缩略图像素数不符"
+        );
+        if verify {continue;}
+        let rgb: Vec<_> = pixels
+            .chunks_exact(4)
+            .flat_map(|p| [p[0], p[1], p[2]])
+            .collect();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut output,82).encode(
+            &rgb,width,height,image::ExtendedColorType::Rgb8
+        )?;
+    }
+    Ok(output)
 }
