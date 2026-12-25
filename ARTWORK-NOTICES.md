@@ -25,3 +25,7 @@
 胜负和模式两行文字共同左侧的徽标是游戏纹理，不是地图徽标、特工图或段位图。公开便携包只带模式标识和路径，不包含徽标图片。国服官网[资料库](https://val.qq.com/game-data.html)目前公开索引主要是英雄、武器和地图；未核实到这些模式徽标的腾讯直链，因此采用 CommunityDragon 的[模式纹理](https://explore.communitydragon.org/val/latest/shootergame/content/ui/shared/icons/modes/)和[扩展模式纹理](https://explore.communitydragon.org/val/latest/shootergame/content/ui/textures/icons/gamemodes/)，沿用 VAL 本地缓存和仅缓存选项。
 
 模式/队列名称和图标用中文[游戏模式表](https://valorant-api.com/v1/gamemodes?language=zh-CN)及[队列表](https://valorant-api.com/v1/gamemodes/queues?language=zh-CN)交叉核对。这些是第三方整理的客户端资源，并非腾讯官方 CDN。普通队列与标准爆破规则可以共用同一张纹理，但只有命中普通队列身份才显示“普通模式”，单凭标准规则不会推断队列；靶场条目的 displayIcon 与 `ui_icon_modes_bot.png` 的轮廓一致。没有匹配项时只显示原模式名，未从地图名或特工占位名推测模式。
+
+### 英雄联盟录像地图可选图片
+
+设置中的四种地图选图使用 [Data Dragon](https://developer.riotgames.com/docs/lol#data-dragon)、[CommunityDragon 客户端地图素材](https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/content/src/leagueclient/gamemodeassets/)与 Riot 官方新闻图（cmsassets.rgpub.io）的固定地址。此类原图未核实到同款腾讯 CDN 链接；沿用原 512 MiB 缓存预算和仅本地选项。不会因泛称“大乱斗”或 map12 而猜测具体图片，也不打包原图。

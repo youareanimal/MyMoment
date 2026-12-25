@@ -9,6 +9,7 @@ const sources = [
       ["英雄 / 皮肤海报", "腾讯国服 Center IMG → CommunityDragon（PBE → 正式版本）", "炫彩匹配父皮肤；失败时使用原皮或头像"],
       ["英雄头像", "腾讯国服 CDN → Riot Data Dragon", "窗口收窄时的头像也使用此顺序"],
       ["地图缩略图", "Riot Data Dragon", "召唤师峡谷、嚎哭深渊模式徽标来自 CommunityDragon"],
+      ["可选地图图片", "所选图片对应的 Data Dragon / CommunityDragon / Riot 官方素材", "未核实到同款腾讯 CDN；选图失败仅回退到同地图的备用图片"],
     ],
   },
   {
