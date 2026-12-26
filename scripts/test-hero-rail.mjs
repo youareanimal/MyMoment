@@ -99,6 +99,14 @@ try {
       assert.ok(maxDrift<1,game+' profile change: first-paint text moved '+maxDrift+'px');
       console.log(game,'profile',shared,x,samples+' recorded jumps, max drift '+maxDrift.toFixed(2)+'px');
     }
+    // Match wrappers in the mounted window must remain adjacent on EVERY
+    // animation frame, not just after the ResizeObserver settles.
+    const expansion=await evaluate(`(${verifyExpansionFlow})()`);
+    assert.ok(expansion.maxGap<1,game+' expansion gaps/overlap: '+JSON.stringify(expansion));
+    assert.ok(expansion.openHeight>expansion.closedHeight+50,game+' failed to expand: '+JSON.stringify(expansion));
+    assert.ok(Math.abs(expansion.finalHeight-expansion.closedHeight)<1,game+' failed to collapse: '+JSON.stringify(expansion));
+    assert.ok(expansion.samples>=8 && expansion.maxMounted<40,JSON.stringify(expansion));
+    console.log(game,'expansion frame continuity:',JSON.stringify(expansion));
     const computed=await evaluate(`(${verifyContainment})()`);
     assert.equal(computed.skipped,computed.groups,'all groups must still skip offscreen layout');
     assert.equal(computed.clips,'auto',game+' expanded clip grids must keep offscreen skipping');
@@ -197,4 +205,34 @@ async function verifyContainment(){
   const groups=[...document.querySelectorAll('.accountMatch')];
   const styles={groups:groups.length,skipped:groups.filter(r=>getComputedStyle(r).contentVisibility==='auto').length,clips:getComputedStyle(area).contentVisibility};
   if(closed)toggle.click();return styles;
+}
+
+async function verifyExpansionFlow(){
+  const main=document.querySelector('.stage > main'),tick=()=>new Promise(requestAnimationFrame);
+  main.scrollTop=0;for(let i=0;i<8;i++)await tick();
+  const row=main.querySelectorAll('.virtualMatchRow')[1];
+  const index=Number(row.dataset.windowIndex),button=row.querySelector('.matchExpand');
+  let maxGap=0,samples=0,maxMounted=0;
+  function sample(){
+    if(!row.isConnected)throw Error('expanded row remounted');
+    const next=main.querySelector('[data-window-index="'+(index+1)+'"]');
+    if(!next)throw Error('adjacent row disappeared while visible');
+    const a=row.getBoundingClientRect(),b=next.getBoundingClientRect();
+    maxGap=Math.max(maxGap,Math.abs(b.top-a.bottom));
+    maxMounted=Math.max(maxMounted,main.querySelectorAll('.virtualMatchRow').length);
+    samples++;
+  }
+  async function observe(ms){
+    const end=performance.now()+ms;
+    do{await tick();sample();}while(performance.now()<end);
+  }
+  const closedHeight=row.getBoundingClientRect().height;
+  button.click();await observe(400);
+  const openHeight=row.getBoundingClientRect().height;
+  button.click();await observe(400);
+  const finalHeight=row.getBoundingClientRect().height;
+  // Rapid reversal must also preserve the DOM and continuous flow.
+  button.click();await observe(70);button.click();await observe(400);
+  if(Math.abs(row.getBoundingClientRect().height-closedHeight)>=1)throw Error('rapid reversal did not collapse');
+  return {closedHeight,openHeight,finalHeight,maxGap,samples,maxMounted};
 }
