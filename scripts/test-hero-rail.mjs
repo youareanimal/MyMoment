@@ -33,6 +33,36 @@ try {
   const send=(method,params={})=>new Promise((ok,fail)=>{const id=++next;const t=setTimeout(()=>{pending.delete(id);fail(Error('Timed out: '+method));},30000);pending.set(id,m=>{clearTimeout(t);m.error?fail(Error(m.error.message)):ok(m.result);});ws.send(JSON.stringify({id,method,params}));});
   const evaluate=async expression=>{const r=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error(r.exceptionDetails.exception?.description||r.exceptionDetails.text);return r.result.value;};
   await send('Page.enable');await send('Network.enable');await send('Network.setBlockedURLs',{urls:['https://*','http://moment.localhost/*']});
+  // Page.navigate returns before the new document has necessarily committed.
+  // In particular, navigating twice to the same URL can leave a Runtime.evaluate
+  // polling the old execution context, which Edge may destroy during reload.
+  // Give each fixture a distinct URL and wait outside the page via CDP.
+  async function navigateFixture(url){
+    const navigation=await send('Page.navigate',{url});
+    assert.ok(!navigation.errorText && navigation.loaderId,'Expected a new fixture document: '+JSON.stringify(navigation));
+    await send('Page.bringToFront');
+    const deadline=Date.now()+15000;
+    let state,contextError;
+    while(Date.now()<deadline){
+      try{
+        state=await evaluate(`({url:location.href,ready:document.readyState,hidden:document.hidden,
+          theme:document.querySelector('.shell')?.dataset.theme,
+          total:document.querySelector('[data-window-total]')?.dataset.windowTotal,
+          mounted:document.querySelectorAll('.accountMatch').length})`);
+        if(state.url===url && state.ready==='complete' && !state.hidden &&
+            state.total==='1200' && state.mounted>=5 && state.mounted<40){
+          console.log('Fixture ready:',JSON.stringify(state));return;
+        }
+      }catch(error){
+        // Only retry destruction/absence of the execution context while the
+        // browser is navigating. Other exceptions still fail the regression.
+        if(!/execution context|context (?:was )?destroyed|cannot find context|inspected target navigated/i.test(String(error)))throw error;
+        contextError=String(error);
+      }
+      await delay(100);
+    }
+    throw Error('Fixture navigation did not settle: '+JSON.stringify({url,state,contextError}));
+  }
   const viewport=width=>send('Emulation.setDeviceMetricsOverride',{width,height:850,deviceScaleFactor:1,mobile:false});
   // Let the real library render, not an approximation of the banner's CSS.
   for(const game of ['lol','val']){
@@ -75,11 +105,7 @@ try {
   }
   // Reset the previous deep scroll/profile test: async scroll events dismiss
   // an open native menu by design, so start the menu test in a fresh document.
-  await send('Page.navigate',{url:origin+'/?preview&test=game-switch'});
-  for(let i=0;i<120;i++){
-    await delay(100);
-    if(await evaluate('document.readyState==="complete" && !!document.querySelector(".accountMatch")'))break;
-  }
+  await navigateFixture(origin+'/?preview&test=deep-restore');
   await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
   const restore=await evaluate(`(async()=>{
     const main=document.querySelector('.stage > main'), tick=()=>new Promise(requestAnimationFrame);
@@ -100,7 +126,7 @@ try {
   })()`);
   assert.ok(Math.abs(restore.restoredTop-restore.savedTop)<150, JSON.stringify(restore));
   assert.ok(restore.mounted<40); console.log('Deep game/expansion restoration:', JSON.stringify(restore));
-  await send('Page.navigate',{url:origin+'/?preview&test=game-switch'});
+  await navigateFixture(origin+'/?preview&test=game-switch');
   await checkGameSwitch({evaluate,send});
 }finally{
   ws?.close();if(browser&&browser.exitCode===null&&!browser.killed){browser.kill();await Promise.race([new Promise(r=>browser.once('exit',r)),delay(1500)]);}
