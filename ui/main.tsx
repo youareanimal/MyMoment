@@ -12,7 +12,9 @@ import { SidebarRail, SidebarCollapseToggle, sidebarNavLogoMode, setSidebarNavLo
 import { FloatingPlayerWindow } from "./floating-player";
 import { TabIconSettings, TopTabIcon } from "./tab-icons";
 import {cards, papers, preferenceKey, readOptions, type GameSwitchOptions} from "./game-switch-options";
-import {stopWallpaper,stopCards} from "./game-switch-motion";
+import {stopWallpaper,stopCards,animateCards} from "./game-switch-motion";
+import {BannerTimingEditor} from "./banner-timing-editor";
+import {flushSync} from "react-dom";
 import { aimTopGameBottomReveal, aimTopGameSpotlight, beginTopGameFade, releaseTopGameSpotlight, showTopGamePressCircle } from "./top-game-fade";
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
@@ -893,6 +895,7 @@ function LibraryAccountHeading({ entries, selected, onSelect }: {
 
 const settingsSections = [
   { id: "appearance", label: "外观", detail: "主题、布局和游戏图标", icon: Palette },
+  { id: "motion", label: "动画曲线", detail: "横幅节奏与预览", icon: GripHorizontal },
   { id: "startup", label: "启动", detail: "默认游戏、对局展开", icon: LayoutGrid },
   { id: "sources", label: "录像目录", detail: "添加目录、扫描状态", icon: FolderOpen },
   { id: "recording", label: "录制设置", detail: "查看游戏账号的录制配置", icon: Clapperboard },
@@ -906,12 +909,12 @@ type SettingsSection = (typeof settingsSections)[number]["id"];
 function App() {
   usePosterLayout();
   const [gameMotion,setGameMotion]=useState(readOptions);
-  function changeGameMotion(patch:Partial<GameSwitchOptions>,owner:HTMLElement) {
-    const next={...gameMotion,...patch};
-    setGameMotion(next);
-    try {localStorage.setItem(preferenceKey,JSON.stringify(next))} catch { /* still applies for this session */ }
-    const shell=owner.closest<HTMLElement>(".shell");
-    if(!next.enabled && shell){stopCards(shell);stopWallpaper(shell)}
+  function changeGameMotion(patch:Partial<GameSwitchOptions>,owner?:HTMLElement) {
+    setGameMotion(previous=>{const next={...previous,...patch};
+      try {localStorage.setItem(preferenceKey,JSON.stringify(next))} catch { /* still applies for this session */ }
+      return next;});
+    const shell=owner?.closest<HTMLElement>(".shell")??document.querySelector<HTMLElement>(".shell");
+    if(patch.enabled===false && shell){stopCards(shell);stopWallpaper(shell)}
   }
   const [attempt,setAttempt]=useState<SyncAttempt>(),[lastGood,setLastGood]=useState<SyncAttempt>();
   const syncResult=(r:Report)=>{const v=finishSync(r,Date.now());setAttempt(v);if(v.state==="success")setLastGood(v)};
@@ -1648,6 +1651,8 @@ function App() {
         {id:"game-motion",label:"启用切换动画",checked:gameMotion.enabled,run:()=>changeGameMotion({enabled:!gameMotion.enabled},owner)},
         {id:"wallpaper-motion",label:"壁纸切换动效",children:choices("paper",papers)},
         {id:"banner-motion",label:"横幅加载动效",children:choices("card",cards)},
+        {id:"banner-timing",label:"调节动画曲线",run:()=>{go("settings");setSettingsSection("motion");}},
+        {id:"banner-replay",label:"重播横幅",run:()=>{const shell=owner.closest<HTMLElement>(".shell");if(shell&&gameMotion.enabled&&game)animateCards(shell,game,gameMotion.card,false,gameMotion.timing,true);}},
       ];
     }
     const id = owner.dataset.contextId ?? "";
@@ -2068,6 +2073,9 @@ function App() {
                       </label>
                     </section>
                   )}
+                  {settingsSection === "motion" && <BannerTimingEditor timing={gameMotion.timing} enabled={gameMotion.enabled}
+                    onChange={timing=>changeGameMotion({timing})}
+                    onReplay={()=>{const target=game||lastLibraryGame.current;flushSync(()=>go("all",target));const shell=document.querySelector<HTMLElement>(".shell");if(shell)animateCards(shell,target,gameMotion.card,false,gameMotion.timing,true);}} />}
                   {settingsSection === "recording" && <RecordingSettings records={records} />}
                   {settingsSection === "appearance" && <>
                 <AppearancePanel game={palette} appearance={appearance}

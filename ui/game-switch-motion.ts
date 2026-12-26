@@ -1,5 +1,6 @@
 import type { Game } from "./model";
-import { bannerDelay, type GameSwitchOptions } from "./game-switch-options";
+import { type GameSwitchOptions } from "./game-switch-options";
+import {bannerTimeline,bannerFrames,slotTiming,timingDefaults,type BannerPlan,type BannerTiming} from "./banner-timeline";
 
 const slideMs = 400,
   settleMs = 850,
@@ -419,6 +420,8 @@ export function animateCards(
   game: Game,
   style: GameSwitchOptions["card"],
   defer = false,
+  timing: BannerTiming = timingDefaults,
+  immediate = false,
 ): (() => void) | undefined {
   stopCards(shell);
   const view = shell.querySelector<HTMLElement>(".stage > main");
@@ -427,7 +430,9 @@ export function animateCards(
   if (reduce.matches || document.hidden) return;
   const seen = new WeakSet<HTMLElement>(),
     live = new Set<Animation>();
-  let start: number | undefined;
+  let start: number | undefined, epoch: number | undefined;
+  let plan:BannerPlan|undefined;
+  const intro=immediate?0:slideMs+80;
   // Bound late-mount observation, not animation playback. Tall windows may
   // need well over 2200ms for the last visible card to finish.
   const watchForMounts = 2200;
@@ -474,7 +479,8 @@ export function animateCards(
     if (start === undefined) {
       a.pause();
       a.currentTime = 0;
-    }
+    } else if(epoch!==undefined) a.startTime=epoch;
+    else a.currentTime=performance.now()-start;
     void a.finished.then(
       () => {
         a.cancel();
@@ -514,50 +520,18 @@ export function animateCards(
       const poster=row.querySelector<HTMLImageElement>(".matchHeroArt > img");
       if(poster){poster.loading="eager";poster.decoding="async";}
     }
+    if(!plan&&rows.length){plan=bannerTimeline(rows.length,timing);if(start!==undefined)armObservation();}
+    if(!plan)return;
+    const fixedPlan=plan;
+    const elapsed=start===undefined?0:performance.now()-start;
     rows.forEach(({row,gap}, i) => {
       if (seen.has(row)) return;
       seen.add(row);
-      const delay = Math.max(
-        0,
-        slideMs +
-          80 +
-          bannerDelay(i, rows.length) -
-          (start === undefined ? 0 : performance.now() - start),
-      );
-
-      const frames =
-        style === "blinds"
-          ? [
-              { transform: "perspective(850px) rotateX(88deg)", opacity: 0 },
-              {
-                transform: "perspective(850px) rotateX(80deg)",
-                opacity: 1,
-                offset: 0.09,
-              },
-              { transform: "perspective(850px) rotateX(0deg)", opacity: 1 },
-            ]
-          : [
-              {
-                transform:
-                  style === "fly"
-                    ? "translateX(calc(-100% - " + gap + "px))"
-                    : style === "rise"
-                      ? "translateY(18px)"
-                      : style === "slide"
-                        ? "translateX(" + (game === "lol" ? 30 : -30) + "px)"
-                        : "scale(.94)",
-                opacity: 0,
-              },
-              { transform: "none", opacity: 1 },
-            ];
-      track(
-        row.animate(frames, {
-          delay,
-          duration: 540,
-          easing: "cubic-bezier(.24,.67,.33,1)",
-          fill: "both",
-        }),
-      );
+      const slot=slotTiming(i,fixedPlan);
+      if(intro+slot.realEnd>elapsed)track(row.animate(
+        bannerFrames(style,game,gap,fixedPlan,i),{
+          delay:intro+slot.realStart,duration:slot.duration,easing:"linear",fill:"both"
+        }));
       // Animate only the painted row's own blur surface rather than an
       // inherited variable on the entire shell (which invalidates every row).
       if (/^blur\([\d.]+px\)$/.test(frost)) {
@@ -565,7 +539,6 @@ export function animateCards(
         if(elapsed<slideMs+1150){
           const a=row.animate([{backdropFilter:"blur(0px)"},{backdropFilter:frost}],
             {delay:slideMs,duration:1150,easing:"ease-in-out",fill:"both"});
-          if(start!==undefined)a.currentTime=elapsed;
           track(a);
         }
       }
@@ -579,14 +552,20 @@ export function animateCards(
   function resume() {
     if (cancelled || start !== undefined) return;
     start = performance.now();
-    for (const a of live) a.play();
-    timer = window.setTimeout(() => {
-      observer.disconnect();
-      observing = false;
-      if (!live.size) cleanup();
+    const now=document.timeline.currentTime;
+    epoch=typeof now==="number"?now:undefined;
+    for (const a of live) {a.play();if(epoch!==undefined)a.startTime=epoch;}
+    armObservation();
+  }
+  function armObservation(){
+    clearTimeout(timer);
+    const elapsed=start===undefined?0:performance.now()-start;
+    const cutoff=Math.max(watchForMounts,intro+(plan?.realTotal??0)+70);
+    timer=window.setTimeout(()=>{
+      observer.disconnect();observing=false;
+      if(!live.size)cleanup();
       // Each registered animation retires after its *actual* finish.
-      // Reduced motion, a hidden window, and a new switch still cancel now.
-    }, watchForMounts);
+    },Math.max(0,cutoff-elapsed));
   }
   if (!defer) resume();
   return resume;

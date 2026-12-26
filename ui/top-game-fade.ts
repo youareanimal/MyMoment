@@ -98,13 +98,13 @@ export function beginTopGameFade(trigger:HTMLElement,next:Game|undefined,change:
   }
   if(!next || shell.dataset.theme===next) {
     flushSync(change);
-    if(switchingCards)animateCards(shell,destination!,options.card);
+    if(switchingCards)animateCards(shell,destination!,options.card,false,options.timing);
     return;
   }
   fades.get(shell)?.finish();
   const wall=prepareWallpaper(shell,next,options.paper);
   try {flushSync(change)} catch(error) {wall.finish();throw error}
-  const resumeCards=switchingCards?animateCards(shell,destination!,options.card,true):undefined;
+  const resumeCards=switchingCards?animateCards(shell,destination!,options.card,true,options.timing):undefined;
   wall.start(resumeCards);
 }
 
