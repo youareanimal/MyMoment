@@ -1,3 +1,4 @@
+import {parseTiming,type BannerTiming} from "./banner-timeline.ts";
 export const papers = {
   parallax: "视差淡入淡出",
   reveal: "软边滑动揭幕",
@@ -13,6 +14,7 @@ export type GameSwitchOptions = {
   enabled: boolean;
   paper: keyof typeof papers;
   card: keyof typeof cards;
+  timing: BannerTiming;
 };
 export const preferenceKey = "mymoment.game-switch-motion.v1";
 export function parseOptions(raw: string | null): GameSwitchOptions {
@@ -30,6 +32,7 @@ export function parseOptions(raw: string | null): GameSwitchOptions {
         : "parallax",
     card:
       input.card && Object.hasOwn(cards, input.card) ? input.card : "blinds",
+    timing:parseTiming(input.timing),
   };
 }
 export function readOptions() {
@@ -38,19 +41,4 @@ export function readOptions() {
   } catch {
     return parseOptions(null);
   }
-}
-export function bannerDelay(index: number, count: number) {
-  const slots = Math.max(0, count - 1);
-  if (!slots || index <= 0) return 0;
-  if (index >= slots) return slots * 95;
-  const cubic = (t: number, a: number, b: number) =>
-    3 * (1 - t) ** 2 * t * a + 3 * (1 - t) * t * t * b + t ** 3;
-  let lo = 0,
-    hi = 1;
-  for (let i = 0; i < 18; i++) {
-    const mid = (lo + hi) / 2;
-    if (cubic(mid, 0.33, 0.67) < index / slots) lo = mid;
-    else hi = mid;
-  }
-  return slots * 95 * cubic((lo + hi) / 2, 0.4, 0.721);
 }

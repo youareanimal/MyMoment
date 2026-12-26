@@ -156,17 +156,36 @@ test("cleanup and repair task dialogs reuse existing game-specific mask, geometr
 });
 
 test("game-switch defaults, independent choices and invalid stored values",async()=>{
-  const {parseOptions,cards,papers,bannerDelay}=await import("../ui/game-switch-options.ts");
-  const initial={enabled:true,paper:"parallax",card:"blinds"};
+  const {parseOptions,cards,papers}=await import("../ui/game-switch-options.ts");
+  const {timingDefaults,bannerTimeline,slotTiming,spatialControls,bannerFrames,warpTime,validTiming}=await import("../ui/banner-timeline.ts");
+  const initial={enabled:true,paper:"parallax",card:"blinds",timing:{...timingDefaults}};
   for(const raw of [null,"garbage","null",'{"paper":"toString","card":"moved"}'])assert.deepEqual(parseOptions(raw),initial);
   for(const paper in papers)for(const card in cards){
-    const expected={enabled:false,paper,card};assert.deepEqual(parseOptions(JSON.stringify(expected)),expected);
+    const expected={enabled:false,paper,card,timing:{...timingDefaults}};assert.deepEqual(parseOptions(JSON.stringify(expected)),expected);
   }
-  const times=Array.from({length:6},(_,i)=>bannerDelay(i,6));
-  const gaps=times.slice(1).map((v,i)=>v-times[i]);
-  assert.equal(times[0],0);assert.equal(times[5],475);
-  for(let i=1;i<gaps.length;i++)assert.ok(gaps[i]<gaps[i-1] && gaps[i]>=79);
-  assert.equal(bannerDelay(0,1),0);
+  const parsed=parseOptions('{"timing":{"stretch":99,"step":1,"duration":"bad","tail":-1}}');
+  assert.equal(parsed.timing.stretch,.8);assert.equal(parsed.timing.step,45);assert.equal(parsed.timing.duration,540);assert.equal(parsed.timing.tail,0);
+  for(const invalid of [null,[],{}, {stretch:.2}, {...timingDefaults,accel:9}, {...timingDefaults,step:"95"}])assert.equal(validTiming(invalid),false);
+  assert.equal(validTiming({...timingDefaults}),true);
+  const plan=bannerTimeline(6);
+  assert.equal(plan.realTotal,1218);
+  assert.deepEqual(Array.from({length:6},(_,i)=>Math.round(slotTiming(i,plan).duration)),[583,592,624,671,706,719]);
+  assert.deepEqual(Array.from({length:6},(_,i)=>Math.round(slotTiming(i,plan).realStart)),[0,115,208,288,382,499]);
+  assert.notDeepEqual(spatialControls(0,plan),spatialControls(2,plan));
+  assert.notDeepEqual(spatialControls(2,plan),spatialControls(5,plan));
+  const full=bannerTimeline(100);assert.equal(full.slots,24);assert.equal(full.realTotal,2725);
+  assert.equal(slotTiming(99,full).slot,23);assert.equal(slotTiming(99,full).realEnd,2725);
+  assert.equal(slotTiming(0,bannerTimeline(1)).realStart,0);
+  for(const count of [1,6,10,15,24,30,100,1200])for(const cfg of [timingDefaults,{stretch:.8,step:175,duration:950,accel:.65,tail:.7,variation:1.15}]){
+    const p=bannerTimeline(count,cfg);let previous=-1;
+    for(let i=0;i<=100;i++){const t=warpTime(p.total*i/100,p);assert.ok(t>previous);previous=t}
+    for(const style of Object.keys(cards)){
+      const frames=bannerFrames(style,"lol",12,p,count-1);
+      assert.equal(frames[0].offset,0);assert.equal(frames.at(-1).offset,1);
+      assert.equal(frames[0].opacity,0);assert.equal(frames.at(-1).opacity,1);
+      assert.ok(frames.every((f,i)=>i===0||f.offset>=frames[i-1].offset&&f.opacity>=frames[i-1].opacity));
+    }
+  }
 });
 
 test("repair progress exposes cancellation during preflight and distinguishes sampled validation",async()=>{

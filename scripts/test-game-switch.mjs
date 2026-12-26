@@ -478,6 +478,46 @@ export async function checkGameSwitch({ evaluate, send }) {
   console.log(
     "Unreadable wallpaper: graceful cleanup and recordings access passed.",
   );
+  // The real settings page shares the same persisted timing as the library,
+  // and replays actual mounted match groups rather than mock cards.
+  await menu("调节动画曲线");
+  const editor=await evaluate(`(async()=>{
+    const deadline=performance.now()+6000;
+    while(!document.querySelector(".mmBannerTiming")&&performance.now()<deadline)
+      await new Promise(r=>setTimeout(r,20));
+    const panel=document.querySelector(".mmBannerTiming");
+    if(!panel)throw Error("Missing timing editor");
+    const sliders=[...panel.querySelectorAll("input[type=range]")];
+    // Drive React's real controlled input, not localStorage directly.
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(sliders[0],"30");
+    sliders[0].dispatchEvent(new Event("input",{bubbles:true}));
+    await new Promise(requestAnimationFrame);
+    const probe=document.createElement("span");probe.style.color="var(--accent)";panel.append(probe);
+    const themed=getComputedStyle(sliders[0]).accentColor===getComputedStyle(probe).color;probe.remove();
+    const textarea=panel.querySelector("textarea");
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(textarea,'{"v":28,"params":null}');
+    textarea.dispatchEvent(new Event("input",{bubbles:true}));
+    await new Promise(requestAnimationFrame);
+    [...panel.querySelectorAll("button")].find(b=>b.textContent.trim()==="应用参数").click();
+    await new Promise(requestAnimationFrame);
+    const chart=panel.querySelector(".mmTimingPlot svg").getBoundingClientRect();
+    return {sliders:sliders.length,plot:!!panel.querySelector("svg path"),chartSized:chart.width>200&&chart.height>80,themed,
+      rejected:panel.querySelector('[role="status"]').textContent.includes("请输入"),
+      value:JSON.parse(localStorage.getItem("mymoment.game-switch-motion.v1")).timing.stretch};
+  })()`);
+  assert.deepEqual(editor,{sliders:6,plot:true,chartSized:true,themed:true,rejected:true,value:.3});
+  const replay=await evaluate(`(async()=>{
+    const panel=document.querySelector(".mmBannerTiming");
+    [...panel.querySelectorAll("button")].find(b=>b.textContent.trim()==="恢复默认").click();
+    await new Promise(requestAnimationFrame);
+    [...document.querySelectorAll(".mmBannerTiming button")].find(b=>b.textContent.trim()==="在录像库重播").click();
+    const stage=document.querySelector(".stage > main");
+    const animations=stage.getAnimations({subtree:true}).filter(a=>a.effect?.target?.matches(".accountMatch")&&a.effect.getKeyframes().some(f=>f.transform));
+    return {rows:animations.length,sameEpoch:animations.every(a=>a.startTime===animations[0]?.startTime),durations:animations.map(a=>a.effect.getTiming().duration),frames:animations[0]?.effect.getKeyframes().length};
+  })()`);
+  assert.ok(replay.rows>=5 && replay.sameEpoch && replay.frames>=33,JSON.stringify(replay));
+  assert.ok(new Set(replay.durations).size>1,"single-card durations must be different");
+  console.log("Timing editor saved, reset and real-row replay:",JSON.stringify(replay));
   console.log(
     "Game-switch: two wallpaper modes, five real card effects, keyboard menu, reverse, disabled and reduced-motion passed.",
   );
