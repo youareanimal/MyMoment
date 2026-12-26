@@ -60,6 +60,46 @@ function surface(shell: HTMLElement, retryUnavailable = false) {
   frame.append(photo);
   return frame;
 }
+// A fixed leading overlap, not a moving gradient stop: every visible
+// leading edge always starts at zero alpha. The extra 13% moves completely
+// offscreen, so the viewport becomes opaque without ever hardening the seam.
+// Mirror only the narrow leading strip of the same bitmap. Keep the main
+// photo at its normal viewport width/crop; one filter/zoom covers both.
+function extendReveal(frame: HTMLElement, photo: HTMLElement | null, dir: number) {
+  const lead = dir < 0 ? "left" : "right";
+  const opposite = lead === "left" ? "right" : "left";
+  const fraction = (feather / (100 + feather)) * 100;
+  frame.style[lead] = "-" + feather + "%";
+  frame.style[opposite] = "0";
+  const axis = dir < 0 ? "to right" : "to left";
+  frame.style.maskImage = "linear-gradient(" + axis + ",transparent 0%,black " + fraction + "%)";
+  if (!photo) return;
+  photo.style[lead] = fraction + "%";
+  photo.style[opposite] = "0";
+  const edge = box("mm-motion-edge");
+  Object.assign(edge.style, {
+    backgroundImage: photo.style.backgroundImage,
+    backgroundPosition: photo.style.backgroundPosition,
+    backgroundSize: photo.style.backgroundSize,
+    backgroundRepeat: photo.style.backgroundRepeat,
+    transform: "scaleX(-1)",
+    // Clip the mirrored layer before its transform to avoid painting a full
+    // second wallpaper. 30% leaves room for the 24px blur and 12% zoom.
+    clipPath: lead === "left" ? "inset(0 70% 0 0)" : "inset(0 0 0 70%)",
+  });
+  edge.style[lead] = "-100%";
+  edge.style[opposite] = "100%";
+  photo.append(edge);
+}
+function resetReveal(frame: HTMLElement, photo: HTMLElement | null) {
+  frame.style.left = frame.style.right = "";
+  frame.style.maskImage = "";
+  if (photo) {
+    photo.style.left = photo.style.right = "";
+    photo.querySelector(".mm-motion-edge")?.remove();
+  }
+}
+
 function ready(frame: HTMLElement) {
   const css =
     frame.firstElementChild instanceof HTMLElement
@@ -217,7 +257,6 @@ export function prepareWallpaper(
       }
       started = true;
       clearTimeout(timer);
-      target.style.opacity = "1";
       const dir = next === "lol" ? -1 : 1;
       function tween(
         el: HTMLElement,
@@ -236,10 +275,21 @@ export function prepareWallpaper(
         return anim;
       }
       const exit = old.querySelector<HTMLElement>(":scope > .mm-motion-photo");
+      const photo = target.querySelector<HTMLElement>(".mm-motion-photo");
+      const base = photo?.style.filter || "none";
       const filtered = (value: string, px: number) =>
         (value && value !== "none" ? value + " " : "") + "blur(" + px + "px)";
+      // Prime the incoming bitmap *before* exposing its frame. Relying only
+      // on a delayed WAAPI fill can briefly show the underlying sharp image
+      // when WebView2 promotes the filter/transform to a compositor layer.
+      if (photo) {
+        photo.style.transformOrigin = next === "lol" ? "25% 50%" : "75% 50%";
+        photo.style.transform = "scale(1.12)";
+        photo.style.filter = filtered(base, 24);
+      }
       if (exit) {
         const from = exit.style.filter;
+        exit.style.filter = filtered(from, 24);
         tween(
           exit,
           [{ filter: from || "none" }, { filter: filtered(from, 24) }],
@@ -247,9 +297,11 @@ export function prepareWallpaper(
           "ease-out",
         );
       } else if (older) {
+        const from = old.style.filter || "none";
+        old.style.filter = filtered(from, 10);
         tween(
           old,
-          [{ filter: "blur(0px)" }, { filter: "blur(10px)" }],
+          [{ filter: from }, { filter: filtered(from, 10) }],
           155,
           "ease-out",
         );
@@ -264,6 +316,8 @@ export function prepareWallpaper(
         slideEase,
       );
       if (mode === "parallax") {
+        target.style.transform = "translateX(" + -dir * 7 + "%) scale(1.17)";
+        // Keep opacity at zero until the animation actually starts.
         tween(
           target,
           [
@@ -277,13 +331,11 @@ export function prepareWallpaper(
           slideEase,
         );
       } else {
-        const axis = dir < 0 ? "to right" : "to left";
-        target.style.maskImage =
-          "linear-gradient(" +
-          axis +
-          ",transparent var(--mm-feather-edge),black calc(var(--mm-feather-edge) + " +
-          feather +
-          "%))";
+        extendReveal(target, photo, dir);
+        // 100% is the *extended* frame width. It enters wholly offscreen
+        // and leaves the fixed transparent band completely offscreen.
+        target.style.transform = "translateX(" + -dir * 100 + "%)";
+        target.style.opacity = "1";
         tween(
           target,
           [
@@ -293,22 +345,9 @@ export function prepareWallpaper(
           slideMs,
           slideEase,
         );
-        tween(
-          target,
-          [
-            { "--mm-feather-edge": "0%" },
-            { "--mm-feather-edge": "0%", offset: 0.6 },
-            { "--mm-feather-edge": "-" + feather + "%" },
-          ],
-          slideMs,
-          slideEase,
-        );
       }
-      const photo = target.querySelector<HTMLElement>(".mm-motion-photo");
       let end = departure;
       if (photo) {
-        const base = photo.style.filter;
-        photo.style.transformOrigin = next === "lol" ? "25% 50%" : "75% 50%";
         end = tween(
           photo,
           [
@@ -319,6 +358,12 @@ export function prepareWallpaper(
           settleEase,
           slideMs,
         );
+      }
+      // All layers share one document-timeline origin instead of separately
+      // resolving pending animation starts across compositor frames.
+      const epoch = document.timeline.currentTime;
+      if (typeof epoch === "number") {
+        for (const a of animations) a.startTime = epoch;
       }
       // Resume the new list against the same clock as the actual wallpaper,
       // including a slow decode or fallback. Do not reveal cards in the gap.
@@ -340,7 +385,13 @@ export function prepareWallpaper(
           }
           const resume = queued;
           target.remove();
-          target.style.maskImage = "";
+          resetReveal(target, photo);
+          target.style.opacity = "1";
+          target.style.transform = "none";
+          if (photo) {
+            photo.style.filter = base;
+            photo.style.transform = "none";
+          }
           finish();
           prepareWallpaper(shell, resume.game, resume.mode, target).start(
             resume.resumeCards,
@@ -385,9 +436,10 @@ export function animateCards(
   const isRow = (n: Node) =>
     n instanceof Element &&
     (n.matches(".accountMatch") || !!n.querySelector(".accountMatch"));
+  let scanFrame=0;
   const observer = new MutationObserver((changes) => {
-    if (changes.some((change) => Array.from(change.addedNodes).some(isRow)))
-      scan();
+    if (!scanFrame && changes.some((change) => Array.from(change.addedNodes).some(isRow)))
+      scanFrame=requestAnimationFrame(()=>{scanFrame=0;scan();});
   });
   let timer = 0;
   const detach = new MutationObserver(() => {
@@ -401,12 +453,12 @@ export function animateCards(
     observer.disconnect();
     detach.disconnect();
     clearTimeout(timer);
+    cancelAnimationFrame(scanFrame);
     window.removeEventListener("pagehide", cleanup);
     reduce.removeEventListener("change", cleanup);
     document.removeEventListener("visibilitychange", visibility);
     for (const a of live) a.cancel();
     if (rowsActive.get(shell) === cleanup) {
-      delete shell.dataset.mmCardFrost;
       rowsActive.delete(shell);
     }
   }
@@ -431,6 +483,7 @@ export function animateCards(
       () => retire(a),
     );
   }
+  const frost = getComputedStyle(shell).getPropertyValue("--mm-panel-frost").trim();
   function scan() {
     if (!view || !shell.isConnected) return;
     const bounds = view.getBoundingClientRect();
@@ -446,13 +499,22 @@ export function animateCards(
       if (list[m].getBoundingClientRect().bottom <= bounds.top) lo = m + 1;
       else hi = m;
     }
-    const rows: HTMLElement[] = [];
+    const rows: { row: HTMLElement; gap: number }[] = [];
     for (let i = lo; i < list.length; i++) {
       const r = list[i].getBoundingClientRect();
       if (r.top >= bounds.bottom) break;
-      if (r.height > 0) rows.push(list[i]);
+      if (r.height > 0) rows.push({row:list[i],gap:Math.max(8,Math.ceil(r.left-bounds.left)+8)});
     }
-    rows.forEach((row, i) => {
+    // Collect all geometry before creating any animation, avoiding interleaved
+    // layout reads and compositor writes.
+    // Favor the first screen's real artwork over the overscan rows. The
+    // browser decodes asynchronously; the wallpaper clock is never blocked by
+    // individual hero assets or new provider requests.
+    for (const {row} of rows.slice(0,6)) {
+      const poster=row.querySelector<HTMLImageElement>(".matchHeroArt > img");
+      if(poster){poster.loading="eager";poster.decoding="async";}
+    }
+    rows.forEach(({row,gap}, i) => {
       if (seen.has(row)) return;
       seen.add(row);
       const delay = Math.max(
@@ -462,10 +524,7 @@ export function animateCards(
           bannerDelay(i, rows.length) -
           (start === undefined ? 0 : performance.now() - start),
       );
-      const gap = Math.max(
-        8,
-        Math.ceil(row.getBoundingClientRect().left - bounds.left) + 8,
-      );
+
       const frames =
         style === "blinds"
           ? [
@@ -499,24 +558,18 @@ export function animateCards(
           fill: "both",
         }),
       );
+      // Animate only the painted row's own blur surface rather than an
+      // inherited variable on the entire shell (which invalidates every row).
+      if (/^blur\([\d.]+px\)$/.test(frost)) {
+        const elapsed=start===undefined?0:performance.now()-start;
+        if(elapsed<slideMs+1150){
+          const a=row.animate([{backdropFilter:"blur(0px)"},{backdropFilter:frost}],
+            {delay:slideMs,duration:1150,easing:"ease-in-out",fill:"both"});
+          if(start!==undefined)a.currentTime=elapsed;
+          track(a);
+        }
+      }
     });
-  }
-  const frost = getComputedStyle(shell)
-    .getPropertyValue("--mm-panel-frost")
-    .trim();
-  if (/^blur\([\d.]+px\)$/.test(frost)) {
-    shell.dataset.mmCardFrost = "on";
-    const a = shell.animate(
-      [{ "--mm-card-frost": "0px" }, { "--mm-card-frost": frost.slice(5, -1) }],
-      { delay: slideMs, duration: 1150, easing: "ease-in-out", fill: "both" },
-    );
-    void a.finished.then(
-      () => {
-        if (rowsActive.get(shell) === cleanup) delete shell.dataset.mmCardFrost;
-      },
-      () => {},
-    );
-    track(a);
   }
   scan();
   observer.observe(view, { subtree: true, childList: true });

@@ -1917,3 +1917,8 @@ main {
 .updateTransfer progress { -webkit-appearance: none; appearance:none; border:0; }
 .updateTransfer progress::-webkit-progress-bar { background:rgb(135 150 166 / .22); }
 .updateTransfer progress::-webkit-progress-value { background:var(--accent,#deb463); }
+
+/* The scroll surface retains its full measured height, without mounting the
+   unbounded offscreen match tree. Flow-root includes each row's margins. */
+.virtualMatchList { position:relative; overflow-anchor:none; }
+.virtualMatchRow { position:absolute; display:flow-root; inset-inline:0; }
