@@ -184,6 +184,97 @@ export async function checkGameSwitch({ evaluate, send }) {
       0,
     );
   }
+  // Pixel regression on the real reveal layer, in both directions. A
+  // high-contrast black/white fixture exposes even a one-pixel hard seam.
+  // Freeze the actual WAAPI timeline at selected timestamps and sample the
+  // browser's composited pixels, not a separately reimplemented gradient.
+  for (const game of ["lol", "val"]) {
+    if (await active() === game) {
+      await click(await next());
+      await evaluate(`(async()=>{
+        const deadline=performance.now()+7000;
+        while(document.querySelector(".mm-motion-wallpapers")&&performance.now()<deadline)
+          await new Promise(r=>setTimeout(r,20));
+        if(document.querySelector(".mm-motion-wallpapers"))throw Error("Reveal did not settle");
+      })()`);
+    }
+    await click(game);
+    const setup=await evaluate(`(async()=>{
+      const deadline=performance.now()+7000;
+      let layer,frame,photo,animations;
+      while(performance.now()<deadline){
+        layer=document.querySelector(".mm-motion-wallpapers");
+        frame=layer?.querySelector(":scope > [data-mm-motion-role=incoming]");
+        photo=frame?.querySelector(".mm-motion-photo");
+        animations=layer?.getAnimations({subtree:true});
+        if(frame&&photo&&animations?.some(a=>a.effect.target===frame))break;
+        await new Promise(r=>setTimeout(r,10));
+      }
+      if(!photo||!frame||!animations?.length)throw Error("No live reveal to sample");
+      const shell=document.querySelector(".shell");
+      const cleanup=[];
+      function change(el,prop,value){const before=el.style[prop];el.style[prop]=value;cleanup.push(()=>el.style[prop]=before);}
+      for(const child of shell.children)if(child!==layer)change(child,"visibility","hidden");
+      for(const old of layer.querySelectorAll(".mm-motion-frame"))change(old,"backgroundColor",old===frame?"white":"black");
+      for(const pic of layer.querySelectorAll(".mm-motion-photo"))change(pic,"visibility","hidden");
+      for(const a of animations){a.pause();a.currentTime=0;}
+      window.__mmRevealProbe={layer,frame,photo,animations,cleanup};
+      const shellRect=shell.getBoundingClientRect(),edge=photo.querySelector(".mm-motion-edge");
+      return {width:shellRect.width,x:shellRect.x,y:shellRect.y+Math.floor(shellRect.height/2),
+        frameWidth:frame.offsetWidth,photoWidth:photo.offsetWidth,edge:!!edge,
+        sameImage:edge?.style.backgroundImage===photo.style.backgroundImage,
+        mask:frame.style.maskImage};
+    })()`);
+    assert.ok(Math.abs(setup.frameWidth/setup.width-1.13)<.003,JSON.stringify(setup));
+    assert.ok(Math.abs(setup.photoWidth-setup.width)<2,"the wallpaper crop must stay viewport-sized");
+    assert.ok(setup.edge&&setup.sameImage,"overlap must use the real incoming image");
+    assert.match(setup.mask,/transparent 0%/);
+    assert.ok(!setup.mask.includes("--mm-feather-edge"),"mask must not harden near the end");
+    try {
+      for(const time of [40,200,300,360,396]){
+        const geometry=await evaluate(`(async()=>{
+          const p=window.__mmRevealProbe;
+          for(const a of p.animations)a.currentTime=${time};
+          await new Promise(requestAnimationFrame);
+          const frame=p.frame.getBoundingClientRect(),shell=document.querySelector(".shell").getBoundingClientRect();
+          return {front:${JSON.stringify(game)}==="lol"?frame.left-shell.left:frame.right-shell.left,
+            mask:getComputedStyle(p.frame).maskImage};
+        })()`);
+        assert.equal(geometry.mask.includes("0%"),true);
+        const shot=await send("Page.captureScreenshot",{format:"png",captureBeyondViewport:false,clip:{
+          x:setup.x,y:setup.y,width:Math.floor(setup.width),height:1,scale:1
+        }});
+        const pixels=await evaluate(`(async()=>{
+          const img=new Image();img.src="data:image/png;base64,${shot.data}";await img.decode();
+          const canvas=document.createElement("canvas");canvas.width=img.width;canvas.height=1;
+          const ctx=canvas.getContext("2d");ctx.drawImage(img,0,0);
+          const data=ctx.getImageData(0,0,canvas.width,1).data;
+          return Array.from({length:canvas.width},(_,i)=>data[i*4]);
+        })()`);
+        assert.equal(pixels.length,Math.floor(setup.width));
+        let maxError=0;
+        for(let x=2;x<pixels.length-2;x+=3){
+          const distance=game==="lol"?x+.5-geometry.front:geometry.front-(x+.5);
+          const expected=255*Math.max(0,Math.min(1,distance/(setup.width*.13)));
+          maxError=Math.max(maxError,Math.abs(pixels[x]-expected));
+        }
+        // Allow pixel rounding/edge anti-aliasing only; a hard boundary
+        // in the final 40% produces errors well above this tolerance.
+        assert.ok(maxError<12,game+" at "+time+"ms: composited seam deviation "+maxError);
+        console.log(game,"fixed overlap",time+"ms","pixel max error",maxError.toFixed(2));
+      }
+    }finally{
+      await evaluate(`(async()=>{
+        const p=window.__mmRevealProbe;delete window.__mmRevealProbe;
+        p.cleanup.reverse().forEach(fn=>fn());
+        for(const a of p.animations)a.play();
+        const deadline=performance.now()+7000;
+        while(document.querySelector(".mm-motion-wallpapers")&&performance.now()<deadline)
+          await new Promise(r=>setTimeout(r,20));
+        if(document.querySelector(".mm-motion-wallpapers"))throw Error("Reveal probe leaked its overlay");
+      })()`);
+    }
+  }
   for (const [card, label] of Object.entries({
     blinds: "百叶窗",
     rise: "逐条上浮",

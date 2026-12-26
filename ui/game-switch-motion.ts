@@ -60,6 +60,46 @@ function surface(shell: HTMLElement, retryUnavailable = false) {
   frame.append(photo);
   return frame;
 }
+// A fixed leading overlap, not a moving gradient stop: every visible
+// leading edge always starts at zero alpha. The extra 13% moves completely
+// offscreen, so the viewport becomes opaque without ever hardening the seam.
+// Mirror only the narrow leading strip of the same bitmap. Keep the main
+// photo at its normal viewport width/crop; one filter/zoom covers both.
+function extendReveal(frame: HTMLElement, photo: HTMLElement | null, dir: number) {
+  const lead = dir < 0 ? "left" : "right";
+  const opposite = lead === "left" ? "right" : "left";
+  const fraction = (feather / (100 + feather)) * 100;
+  frame.style[lead] = "-" + feather + "%";
+  frame.style[opposite] = "0";
+  const axis = dir < 0 ? "to right" : "to left";
+  frame.style.maskImage = "linear-gradient(" + axis + ",transparent 0%,black " + fraction + "%)";
+  if (!photo) return;
+  photo.style[lead] = fraction + "%";
+  photo.style[opposite] = "0";
+  const edge = box("mm-motion-edge");
+  Object.assign(edge.style, {
+    backgroundImage: photo.style.backgroundImage,
+    backgroundPosition: photo.style.backgroundPosition,
+    backgroundSize: photo.style.backgroundSize,
+    backgroundRepeat: photo.style.backgroundRepeat,
+    transform: "scaleX(-1)",
+    // Clip the mirrored layer before its transform to avoid painting a full
+    // second wallpaper. 30% leaves room for the 24px blur and 12% zoom.
+    clipPath: lead === "left" ? "inset(0 70% 0 0)" : "inset(0 0 0 70%)",
+  });
+  edge.style[lead] = "-100%";
+  edge.style[opposite] = "100%";
+  photo.append(edge);
+}
+function resetReveal(frame: HTMLElement, photo: HTMLElement | null) {
+  frame.style.left = frame.style.right = "";
+  frame.style.maskImage = "";
+  if (photo) {
+    photo.style.left = photo.style.right = "";
+    photo.querySelector(".mm-motion-edge")?.remove();
+  }
+}
+
 function ready(frame: HTMLElement) {
   const css =
     frame.firstElementChild instanceof HTMLElement
@@ -291,31 +331,16 @@ export function prepareWallpaper(
           slideEase,
         );
       } else {
-        const axis = dir < 0 ? "to right" : "to left";
+        extendReveal(target, photo, dir);
+        // 100% is the *extended* frame width. It enters wholly offscreen
+        // and leaves the fixed transparent band completely offscreen.
         target.style.transform = "translateX(" + -dir * 100 + "%)";
-        target.style.setProperty("--mm-feather-edge", "0%");
-        target.style.maskImage =
-          "linear-gradient(" +
-          axis +
-          ",transparent var(--mm-feather-edge),black calc(var(--mm-feather-edge) + " +
-          feather +
-          "%))";
         target.style.opacity = "1";
         tween(
           target,
           [
             { transform: "translateX(" + -dir * 100 + "%)" },
             { transform: "none" },
-          ],
-          slideMs,
-          slideEase,
-        );
-        tween(
-          target,
-          [
-            { "--mm-feather-edge": "0%" },
-            { "--mm-feather-edge": "0%", offset: 0.6 },
-            { "--mm-feather-edge": "-" + feather + "%" },
           ],
           slideMs,
           slideEase,
@@ -360,8 +385,7 @@ export function prepareWallpaper(
           }
           const resume = queued;
           target.remove();
-          target.style.maskImage = "";
-          target.style.removeProperty("--mm-feather-edge");
+          resetReveal(target, photo);
           target.style.opacity = "1";
           target.style.transform = "none";
           if (photo) {
