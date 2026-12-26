@@ -4,10 +4,10 @@
 .mmTimingChoices button[aria-pressed=true]{color:var(--mm-text-accent,var(--accent));border-color:var(--line);background:rgb(var(--rgb)/.09)}
 .mmTimingChoices button:focus-visible{outline:1px solid var(--focus)}
 .mmTimingPlot{padding:10px 12px;background:rgb(var(--rgb)/.04);border:1px solid var(--line)}
-.mmTimingPlot svg{display:block;width:100%;max-width:580px;color:var(--sub);font-size:10px}
+.mmBannerTiming .mmTimingPlot svg{display:block;width:100%;max-width:580px;height:auto;aspect-ratio:320 / 132;color:var(--sub);font-size:10px}
 .mmTimingPlot svg text{fill:currentColor}
-.mmTimingField{display:grid;grid-template-columns:1fr auto;align-items:center;gap:3px 12px}
+.mmTimingField.mm-appearance-range{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:3px 12px}
 .mmTimingField input,.mmTimingField small{grid-column:1/-1}
-.mmTimingField output{font-variant-numeric:tabular-nums;color:var(--mm-text-accent,var(--accent))}
+.mmTimingField output{font-variant-numeric:tabular-nums;color:var(--soft);white-space:nowrap}
 .mmTimingField small{color:var(--sub)}
 .mmBannerTiming textarea{width:100%;box-sizing:border-box;color:var(--ink);background:transparent;border:1px solid var(--line);resize:vertical;padding:7px;font:12px monospace}

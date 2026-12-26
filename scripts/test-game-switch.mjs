@@ -492,9 +492,20 @@ export async function checkGameSwitch({ evaluate, send }) {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(sliders[0],"30");
     sliders[0].dispatchEvent(new Event("input",{bubbles:true}));
     await new Promise(requestAnimationFrame);
-    return {sliders:sliders.length,plot:!!panel.querySelector("svg path"),value:JSON.parse(localStorage.getItem("mymoment.game-switch-motion.v1")).timing.stretch};
+    const probe=document.createElement("span");probe.style.color="var(--accent)";panel.append(probe);
+    const themed=getComputedStyle(sliders[0]).accentColor===getComputedStyle(probe).color;probe.remove();
+    const textarea=panel.querySelector("textarea");
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(textarea,'{"v":28,"params":null}');
+    textarea.dispatchEvent(new Event("input",{bubbles:true}));
+    await new Promise(requestAnimationFrame);
+    [...panel.querySelectorAll("button")].find(b=>b.textContent.trim()==="应用参数").click();
+    await new Promise(requestAnimationFrame);
+    const chart=panel.querySelector(".mmTimingPlot svg").getBoundingClientRect();
+    return {sliders:sliders.length,plot:!!panel.querySelector("svg path"),chartSized:chart.width>200&&chart.height>80,themed,
+      rejected:panel.querySelector('[role="status"]').textContent.includes("请输入"),
+      value:JSON.parse(localStorage.getItem("mymoment.game-switch-motion.v1")).timing.stretch};
   })()`);
-  assert.deepEqual(editor,{sliders:6,plot:true,value:.3});
+  assert.deepEqual(editor,{sliders:6,plot:true,chartSized:true,themed:true,rejected:true,value:.3});
   const replay=await evaluate(`(async()=>{
     const panel=document.querySelector(".mmBannerTiming");
     [...panel.querySelectorAll("button")].find(b=>b.textContent.trim()==="恢复默认").click();

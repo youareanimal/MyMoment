@@ -157,7 +157,7 @@ test("cleanup and repair task dialogs reuse existing game-specific mask, geometr
 
 test("game-switch defaults, independent choices and invalid stored values",async()=>{
   const {parseOptions,cards,papers}=await import("../ui/game-switch-options.ts");
-  const {timingDefaults,bannerTimeline,slotTiming,spatialControls,bannerFrames,warpTime}=await import("../ui/banner-timeline.ts");
+  const {timingDefaults,bannerTimeline,slotTiming,spatialControls,bannerFrames,warpTime,validTiming}=await import("../ui/banner-timeline.ts");
   const initial={enabled:true,paper:"parallax",card:"blinds",timing:{...timingDefaults}};
   for(const raw of [null,"garbage","null",'{"paper":"toString","card":"moved"}'])assert.deepEqual(parseOptions(raw),initial);
   for(const paper in papers)for(const card in cards){
@@ -165,6 +165,8 @@ test("game-switch defaults, independent choices and invalid stored values",async
   }
   const parsed=parseOptions('{"timing":{"stretch":99,"step":1,"duration":"bad","tail":-1}}');
   assert.equal(parsed.timing.stretch,.8);assert.equal(parsed.timing.step,45);assert.equal(parsed.timing.duration,540);assert.equal(parsed.timing.tail,0);
+  for(const invalid of [null,[],{}, {stretch:.2}, {...timingDefaults,accel:9}, {...timingDefaults,step:"95"}])assert.equal(validTiming(invalid),false);
+  assert.equal(validTiming({...timingDefaults}),true);
   const plan=bannerTimeline(6);
   assert.equal(plan.realTotal,1218);
   assert.deepEqual(Array.from({length:6},(_,i)=>Math.round(slotTiming(i,plan).duration)),[583,592,624,671,706,719]);

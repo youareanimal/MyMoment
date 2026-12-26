@@ -6,6 +6,15 @@ export const timingDefaults:Readonly<BannerTiming> = Object.freeze({stretch:.20,
 export const timingLimits = Object.freeze({stretch:[0,.8,.01],step:[45,175,1],duration:[280,950,5],accel:[0,.65,.01],tail:[0,.7,.01],variation:[0,1.15,.01]} satisfies Record<keyof BannerTiming,number[]>);
 export const timingKeys=Object.keys(timingDefaults) as (keyof BannerTiming)[];
 export const maxBannerSlots=24;
+// Import is deliberately stricter than migration of an old preference:
+// malformed or partial files must not silently overwrite the current curve.
+export function validTiming(input:unknown):input is BannerTiming{
+  if(!input||typeof input!=="object"||Array.isArray(input))return false;
+  return timingKeys.every(k=>{
+    const v=(input as Partial<BannerTiming>)[k],[lo,hi]=timingLimits[k];
+    return typeof v==="number"&&Number.isFinite(v)&&v>=lo&&v<=hi;
+  });
+}
 export function parseTiming(input:unknown):BannerTiming {
   const next={...timingDefaults};
   for(const k of timingKeys){
