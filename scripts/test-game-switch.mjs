@@ -106,9 +106,28 @@ export async function checkGameSwitch({ evaluate, send }) {
           paper:document.querySelector(".mm-wallpaper")?.style.backgroundImage?.slice(0,100),
         }));
         const frames=effect.getKeyframes(),photo=effect.target.querySelector(".mm-motion-photo"),
-              settle=photo?.getAnimations().find(a=>a.effect.getKeyframes().some(f=>f.filter))?.effect;
+              settling=photo?.getAnimations().find(a=>a.effect.getKeyframes().some(f=>f.filter)),
+              settle=settling?.effect;
+        // The underlying inline photo must already be blurred even if the
+        // compositor has not activated the delayed effect. Verify both modes
+        // at explicit timeline positions, including the slide/settle boundary.
+        const inlineBlur=photo?.style.filter, inlineScale=photo?.style.transform;
+        const clockOrigins=[...document.querySelector(".mm-motion-wallpapers").getAnimations({subtree:true})].map(a=>a.startTime);
+        const synchronized=clockOrigins.every(t=>t===clockOrigins[0]&&t!==null);
+        const blurSamples=[];
+        if(settling){
+          const previous=settling.currentTime;
+          settling.pause();
+          for(const t of [0,100,399,400,450,600,850,1100,1249]){
+            settling.currentTime=t;
+            const filter=getComputedStyle(photo).filter;
+            blurSamples.push(Number(filter.match(/blur\\(([\\d.]+)px\\)/)?.[1]??0));
+          }
+          settling.currentTime=previous;
+          settling.play();
+        }
         return {from:frames[0].transform,mask:effect.target.style.maskImage,duration:effect.getTiming().duration,
-          blur:settle?.getKeyframes()[0].filter,origin:photo?.style.transformOrigin,
+          blur:settle?.getKeyframes()[0].filter,origin:photo?.style.transformOrigin,inlineBlur,inlineScale,synchronized,blurSamples,
           settleDuration:settle?.getTiming().duration,settleDelay:settle?.getTiming().delay,
           rows:rows().length,waitingVerified, resumed:rows().every(a=>a.playState!=="paused")};
       } finally {
@@ -132,6 +151,13 @@ export async function checkGameSwitch({ evaluate, send }) {
     );
     assert.equal(!!detail.mask, mode === "reveal");
     assert.match(detail.blur, /blur\(24px\)/);
+    assert.match(detail.inlineBlur, /blur\(24px\)/, "incoming image must be blurred before WAAPI activation");
+    assert.equal(detail.inlineScale, "scale(1.12)");
+    assert.equal(detail.synchronized, true, "wallpaper layers have a shared timeline");
+    assert.deepEqual(detail.blurSamples.slice(0,4),[24,24,24,24]);
+    assert.ok(detail.blurSamples.slice(4).every((v,i)=>v<=detail.blurSamples[i+3]&&v>=0));
+    assert.ok(detail.blurSamples.at(-1)<0.1);
+    console.log(mode,"wallpaper blur trajectory",JSON.stringify(detail.blurSamples));
     assert.equal(detail.origin, dest === "lol" ? "25% 50%" : "75% 50%");
     assert.ok(detail.rows > 0);
     // Reverse before completion; never expose the resting sharp wallpaper.

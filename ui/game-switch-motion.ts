@@ -217,7 +217,6 @@ export function prepareWallpaper(
       }
       started = true;
       clearTimeout(timer);
-      target.style.opacity = "1";
       const dir = next === "lol" ? -1 : 1;
       function tween(
         el: HTMLElement,
@@ -236,10 +235,21 @@ export function prepareWallpaper(
         return anim;
       }
       const exit = old.querySelector<HTMLElement>(":scope > .mm-motion-photo");
+      const photo = target.querySelector<HTMLElement>(".mm-motion-photo");
+      const base = photo?.style.filter || "none";
       const filtered = (value: string, px: number) =>
         (value && value !== "none" ? value + " " : "") + "blur(" + px + "px)";
+      // Prime the incoming bitmap *before* exposing its frame. Relying only
+      // on a delayed WAAPI fill can briefly show the underlying sharp image
+      // when WebView2 promotes the filter/transform to a compositor layer.
+      if (photo) {
+        photo.style.transformOrigin = next === "lol" ? "25% 50%" : "75% 50%";
+        photo.style.transform = "scale(1.12)";
+        photo.style.filter = filtered(base, 24);
+      }
       if (exit) {
         const from = exit.style.filter;
+        exit.style.filter = filtered(from, 24);
         tween(
           exit,
           [{ filter: from || "none" }, { filter: filtered(from, 24) }],
@@ -247,9 +257,11 @@ export function prepareWallpaper(
           "ease-out",
         );
       } else if (older) {
+        const from = old.style.filter || "none";
+        old.style.filter = filtered(from, 10);
         tween(
           old,
-          [{ filter: "blur(0px)" }, { filter: "blur(10px)" }],
+          [{ filter: from }, { filter: filtered(from, 10) }],
           155,
           "ease-out",
         );
@@ -264,6 +276,8 @@ export function prepareWallpaper(
         slideEase,
       );
       if (mode === "parallax") {
+        target.style.transform = "translateX(" + -dir * 7 + "%) scale(1.17)";
+        // Keep opacity at zero until the animation actually starts.
         tween(
           target,
           [
@@ -278,12 +292,15 @@ export function prepareWallpaper(
         );
       } else {
         const axis = dir < 0 ? "to right" : "to left";
+        target.style.transform = "translateX(" + -dir * 100 + "%)";
+        target.style.setProperty("--mm-feather-edge", "0%");
         target.style.maskImage =
           "linear-gradient(" +
           axis +
           ",transparent var(--mm-feather-edge),black calc(var(--mm-feather-edge) + " +
           feather +
           "%))";
+        target.style.opacity = "1";
         tween(
           target,
           [
@@ -304,11 +321,8 @@ export function prepareWallpaper(
           slideEase,
         );
       }
-      const photo = target.querySelector<HTMLElement>(".mm-motion-photo");
       let end = departure;
       if (photo) {
-        const base = photo.style.filter;
-        photo.style.transformOrigin = next === "lol" ? "25% 50%" : "75% 50%";
         end = tween(
           photo,
           [
@@ -319,6 +333,12 @@ export function prepareWallpaper(
           settleEase,
           slideMs,
         );
+      }
+      // All layers share one document-timeline origin instead of separately
+      // resolving pending animation starts across compositor frames.
+      const epoch = document.timeline.currentTime;
+      if (typeof epoch === "number") {
+        for (const a of animations) a.startTime = epoch;
       }
       // Resume the new list against the same clock as the actual wallpaper,
       // including a slow decode or fallback. Do not reveal cards in the gap.
@@ -341,6 +361,13 @@ export function prepareWallpaper(
           const resume = queued;
           target.remove();
           target.style.maskImage = "";
+          target.style.removeProperty("--mm-feather-edge");
+          target.style.opacity = "1";
+          target.style.transform = "none";
+          if (photo) {
+            photo.style.filter = base;
+            photo.style.transform = "none";
+          }
           finish();
           prepareWallpaper(shell, resume.game, resume.mode, target).start(
             resume.resumeCards,
