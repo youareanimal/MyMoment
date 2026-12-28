@@ -411,3 +411,85 @@ fn zip_download_system_route_is_used_and_recomputed_on_validated_redirect() {
     assert_eq!(calls.into_inner().unwrap(), vec![first, redirected.to_owned()]);
     assert!(!target.exists());
 }
+
+#[test]
+fn cloudbase_index_selects_channel_history_and_avoids_github_when_healthy() {
+    let mut draft = owned_notes("v999.0.0.99", false, "draft");
+    draft["draft"] = true.into();
+    let mut list = serde_json::json!([draft, owned_notes("v999.0.0.49", true, "preview"),
+        owned_notes("v999.0.0.48", false, "stable"), owned_notes("v999.0.0.35", false, "older")]);
+    list[1]["published_at"]=chrono::Utc::now().to_rfc3339().into();
+    for (preview, expected) in [(false,"999.0.0.48"), (true,"999.0.0.49")] {
+        let host=TestServer::new(); let base=host.base.clone();
+        let job=host.serve(vec![ok_json("/index",&list)]);
+        let result=cloudbase::check_sources(|| cloudbase::discover(&format!("{base}/index"),preview),
+            || panic!("healthy primary must not contact backup")).unwrap();
+        job.join().unwrap(); assert_eq!(result.latest,expected); assert_eq!(result.source,"CloudBase");
+        assert!(result.notes.contains("older") && !result.notes.contains("draft"));
+        assert_eq!(result.notes.contains("preview"),preview);
+    }
+}
+
+#[test]
+fn invalid_mirror_index_uses_github_instead_of_unsafe_metadata() {
+    let mut foreign=fixture_release("v999.0.0.49",false,b"zip");
+    foreign["assets"][0]["browser_download_url"]="https://invalid.example/a.zip".into();
+    let mut missing=foreign.clone(); missing["assets"][0]["digest"]=serde_json::Value::Null;
+    for (status,raw) in [("200 OK",serde_json::to_vec(&vec![foreign]).unwrap()),
+            ("200 OK",serde_json::to_vec(&vec![missing]).unwrap()),("200 OK",b"{".to_vec()),("404 Not Found",vec![])] {
+        let host=TestServer::new();let base=host.base.clone();
+        let latest=owned_notes(&format!("v{BUILD_VERSION}"),false,"verified");
+        let n=raw.len();let job=host.serve(vec![("/index",status,raw,n),ok_json("/latest",&latest)]);
+        let result=cloudbase::check_sources(|| cloudbase::discover(&format!("{base}/index"),false),
+            || fixture_discover(&base,false)).unwrap(); job.join().unwrap();assert_eq!(result.source,"GitHub Releases");
+    }
+}
+
+#[test]
+fn cloudbase_zip_fallback_requires_verified_bytes_and_cleans_each_attempt() {
+    let payload=b"fixture data";
+    for (primary,backup,expect_success) in [
+        (&payload[..],None,true), (&b"bad"[..],Some(&payload[..]),true), (&b"BAD DATA!!!!"[..],Some(&b"bad"[..]),false)
+    ] {
+        let host=TestServer::new();let base=host.base.clone();
+        let mut replies=vec![("/mirror","200 OK",primary.to_vec(),primary.len())];
+        if let Some(backup)=backup { replies.push(("/backup","200 OK",backup.to_vec(),backup.len())); }
+        let job=host.serve(replies);
+        let mut info=candidate(serde_json::from_value(fixture_release("v999.0.0.49",true,payload)).unwrap()).unwrap();
+        info.download_url=format!("{base}/backup");
+        let dir=tempfile::tempdir().unwrap();let path=dir.path().join("verified.zip");
+        let result=download_from_sources(|_|Ok(client()),&info,&format!("{base}/mirror"),&path,&|_| {});
+        job.join().unwrap();assert_eq!(result.is_ok(),expect_success);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(),usize::from(expect_success));
+        if expect_success { assert_eq!(std::fs::read(path).unwrap(),payload); }
+        else { let details=result.unwrap_err().to_string(); assert!(details.contains("CloudBase") && details.contains("GitHub Releases")); }
+    }
+}
+
+#[test]
+fn mirror_rejects_redirects_without_contacting_other_hosts_and_disallows_arbitrary_paths() {
+    for unsafe_tag in ["../bad", "1.2.3/asset", "v1.2.3", "1.2.3?x", "1.2.3%2fpath"] {
+        assert!(cloudbase::package_url(unsafe_tag).is_err());
+    }
+    let u=cloudbase::package_url("0.2.9.48").unwrap();
+    assert!(u.ends_with("/mymoment-updates/v0.2.9.48/MyMoment-0.2.9.48-win64-portable.zip"));
+    let host=TestServer::new();let base=host.base.clone();let payload=b"zip";
+    let job=host.serve_headers(vec![("/mirror","302 Found",vec![],0,"Location: https://invalid.example/\r\n".into()),
+        ("/backup","200 OK",payload.to_vec(),payload.len(),String::new())]);
+    let mut info=candidate(serde_json::from_value(fixture_release("v999.0.0.49",false,payload)).unwrap()).unwrap();
+    info.download_url=format!("{base}/backup"); let root=tempfile::tempdir().unwrap();
+    let issued=Mutex::new(vec![]);
+    download_from_sources(|u|{issued.lock().unwrap().push(u.to_string());Ok(client())}, &info,
+        &format!("{base}/mirror"), &root.path().join("ok.zip"),&|_|{}).unwrap();
+    job.join().unwrap(); assert_eq!(*issued.lock().unwrap(),vec![format!("{base}/mirror"),format!("{base}/backup")]);
+}
+
+#[test]
+fn old_but_readable_index_recovers_newer_release_without_requiring_github() {
+    let release = |v| candidate(serde_json::from_value(fixture_release(v, false,b"zip")).unwrap()).unwrap();
+    for backup in [None,Some("v999.1.1.1"),Some("v999.1.1.3")] {
+        let result=cloudbase::check_sources(||Ok((release("v999.1.1.2"),true)),
+            ||backup.map(release).context("offline")).unwrap();
+        assert_eq!(result.latest, if backup==Some("v999.1.1.3") {"999.1.1.3"} else {"999.1.1.2"});
+    }
+}

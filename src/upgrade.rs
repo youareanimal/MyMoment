@@ -7,7 +7,6 @@ use std::{cmp::Ordering, time::Duration};
 use {
     sha2::{Digest, Sha256},
     std::{
-        fs::OpenOptions,
         io::{Read, Write},
         path::Path,
     },
@@ -16,6 +15,7 @@ use {
 
 #[cfg(any(windows, test))]
 mod system_proxy;
+mod cloudbase;
 mod history;
 mod rate_limit;
 
@@ -124,6 +124,7 @@ pub struct UpdateInfo {
     pub latest: String,
     pub available: bool,
     pub prerelease: bool,
+    pub source: &'static str,
     pub install_error: Option<String>,
     pub notes: String,
     pub size: u64,
@@ -169,6 +170,7 @@ fn candidate(r: Release) -> Option<UpdateInfo> {
         available: is_newer(&latest, BUILD_VERSION),
         latest,
         prerelease: r.prerelease,
+        source: "GitHub Releases",
         install_error,
         notes: history::body(r.body.as_deref().unwrap_or_default()),
         size: a.size,
@@ -352,7 +354,10 @@ fn discover(latest_url: &str, release_list_url: &str, include_preview: bool) -> 
     Ok(target)
 }
 pub fn check(include_preview: bool) -> Result<UpdateInfo> {
-    let mut update = discover(LATEST, RELEASES, include_preview)?;
+    let mut update = cloudbase::check_sources(
+        || cloudbase::discover(cloudbase::INDEX, include_preview),
+        || discover(LATEST, RELEASES, include_preview),
+    )?;
     if update.available && update.install_error.is_none() {
         update.install_error = crate::portable_update::support_error();
     }
@@ -380,24 +385,38 @@ fn release_redirect(url: &str) -> Option<Url> {
 
 #[cfg(any(windows, test))]
 pub(crate) fn download_verified(info: &UpdateInfo, zip: &Path, progress: &dyn Fn(Progress)) -> Result<()> {
-    download_with_client(|url| agent(Duration::from_secs(600), url), info, zip, progress)
+    let mirror = cloudbase::package_url(&info.latest)?;
+    download_from_sources(|url| agent(Duration::from_secs(600), url), info, &mirror, zip, progress)
 }
+
 #[cfg(any(windows, test))]
+fn download_from_sources(client: impl Fn(&str) -> Result<ureq::Agent>, info: &UpdateInfo, mirror: &str, zip: &Path, progress: &dyn Fn(Progress)) -> Result<()> {
+    cloudbase::with_fallback(
+        || download_one(&client, info, mirror, false, zip, progress),
+        || download_one(&client, info, &info.download_url, true, zip, progress),
+    )
+}
+#[cfg(test)]
 fn download_with_client(client_for_url: impl Fn(&str) -> Result<ureq::Agent>, info: &UpdateInfo, zip: &Path, progress: &dyn Fn(Progress)) -> Result<()> {
+    download_one(&client_for_url, info, &info.download_url, true, zip, progress)
+}
+
+#[cfg(any(windows, test))]
+fn download_one(client_for_url: &impl Fn(&str) -> Result<ureq::Agent>, info: &UpdateInfo, source: &str, github: bool, zip: &Path, progress: &dyn Fn(Progress)) -> Result<()> {
     ensure!(
         info.available && info.install_error.is_none(),
         "当前发布不可安装"
     );
     let expected = info.digest.as_deref().context("缺少 GitHub 官方 SHA-256")?;
     progress(Progress::new("connecting", 0, info.size));
-    let mut url = info.download_url.clone();
+    let mut url = source.to_owned();
     for _ in 0..4 {
         // Re-evaluate the system proxy and bypass rules for each validated redirect.
         let client = client_for_url(&url)?;
         let r = match client.get(&url).set("Accept-Encoding", "identity").call() {
             Ok(response) => response,
             Err(ureq::Error::Status(code, _)) => bail!("便携包下载失败（HTTP {code}）"),
-            Err(_) => bail!("无法连接 GitHub 的便携包下载地址"),
+            Err(ureq::Error::Transport(e)) => bail!("{}", transport_reason(&e)),
         };
         match r.status() {
             200 => {
@@ -406,10 +425,9 @@ fn download_with_client(client_for_url: impl Fn(&str) -> Result<ureq::Agent>, in
                         .is_none_or(|v| v.eq_ignore_ascii_case("identity")),
                     "便携包传输格式不符"
                 );
-                let mut file = OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(zip)
+                // Separate staging per attempt: a truncated mirror response must
+                // neither occupy the final path nor overwrite another file.
+                let mut file = tempfile::NamedTempFile::new_in(zip.parent().context("无效的临时目录")?)
                     .context("无法创建更新临时文件")?;
                 let mut hasher = Sha256::new();
                 let mut reader = r.into_reader().take(info.size + 1);
@@ -434,17 +452,18 @@ fn download_with_client(client_for_url: impl Fn(&str) -> Result<ureq::Agent>, in
                     hex::encode(hasher.finalize()) == expected,
                     "便携包 SHA-256 校验失败，未修改程序"
                 );
-                file.sync_all().context("无法保存已校验的更新包")?;
+                file.as_file().sync_all().context("无法保存已校验的更新包")?;
+                file.persist_noclobber(zip).context("无法保存已校验的更新包")?;
                 return Ok(());
             }
-            301 | 302 | 303 | 307 | 308 => {
+            301 | 302 | 303 | 307 | 308 if github => {
                 url = r
                     .header("Location")
                     .and_then(release_redirect)
                     .context("便携包跳转到了非 GitHub 发行下载地址")?
                     .to_string();
             }
-            _ => bail!("GitHub 未返回可下载的发布包"),
+            _ => bail!("更新源未返回可下载的发布包"),
         }
     }
     bail!("GitHub 下载跳转次数过多")
