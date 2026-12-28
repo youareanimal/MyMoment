@@ -1,6 +1,11 @@
 name: Mirror public releases to CloudBase
 on:
-  workflow_call:
+  # Run as a separate top-level workflow so the environment secrets are
+  # loaded in the same context as the verified manual dispatch.
+  workflow_run:
+    workflows: ["Build and Release"]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -9,13 +14,24 @@ concurrency:
   cancel-in-progress: false
 jobs:
   sync:
-    if: github.repository == 'youareanimal/MyMoment' && github.ref == 'refs/heads/main'
+    if: >-
+      github.repository == 'youareanimal/MyMoment' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+        (github.event_name == 'workflow_run' &&
+         github.event.workflow_run.conclusion == 'success' &&
+         github.event.workflow_run.head_repository.full_name == github.repository &&
+         github.event.workflow_run.head_branch == 'main' &&
+         (github.event.workflow_run.event == 'push' ||
+          github.event.workflow_run.event == 'workflow_dispatch')))
     runs-on: ubuntu-latest
     environment: cloudbase-updates
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
+          # Never fetch an untrusted triggering workflow's code or artifacts.
+          ref: refs/heads/main
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
