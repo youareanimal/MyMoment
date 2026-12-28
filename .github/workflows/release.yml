@@ -142,9 +142,3 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_VERSION: ${{ steps.version.outputs.release_version }}
         run: node scripts/publish-stable.mjs
-
-  mirror:
-    needs: release
-    permissions:
-      contents: read
-    uses: ./.github/workflows/cloudbase-mirror.yml
