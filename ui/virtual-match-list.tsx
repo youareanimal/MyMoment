@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -218,7 +219,8 @@ export function VirtualMatchList({
         setRevision((r) => r + 1);
       }
     });
-    for (const child of el.children) observer.observe(child);
+    for (const child of el.children)
+      if ((child as HTMLElement).dataset.windowKey !== undefined) observer.observe(child);
     return () => observer.disconnect();
   }, [offsets, range, focused, cacheKeys, rows]);
 
@@ -234,7 +236,6 @@ export function VirtualMatchList({
       ref={list}
       className="virtualMatchList"
       data-window-total={rows.length}
-      style={{ height: offsets[offsets.length - 1] }}
       onFocusCapture={(e) =>
         setFocused(
           (e.target as HTMLElement).closest<HTMLElement>("[data-window-key]")
@@ -245,17 +246,31 @@ export function VirtualMatchList({
         if (!e.currentTarget.contains(e.relatedTarget)) setFocused(undefined);
       }}
     >
-      {indices.map((i) => (
-        <div
-          className="virtualMatchRow"
-          key={rows[i].key}
-          data-window-index={i}
-          data-window-key={rows[i].key}
-          style={{ top: offsets[i] }}
-        >
-          {render(i)}
-        </div>
-      ))}
+      {/* Mounted rows participate in real layout. A height animation must push
+          its neighbors in the same frame, not wait for ResizeObserver and a
+          React render to update every absolute top coordinate. Only the
+          unmounted intervals use estimated spacer heights. The keyed row
+          fragments also preserve the focused row when it leaves/rejoins the
+          main window. */}
+      {indices.map((i, n) => {
+        const previous = n ? indices[n - 1] + 1 : 0;
+        const gap = offsets[i] - offsets[previous];
+        return (
+          <Fragment key={rows[i].key}>
+            {gap > 0 && <div aria-hidden="true" className="virtualMatchSpacer" style={{ height: gap }} />}
+            <div
+              className="virtualMatchRow"
+              data-window-index={i}
+              data-window-key={rows[i].key}
+            >
+              {render(i)}
+            </div>
+          </Fragment>
+        );
+      })}
+      <div aria-hidden="true" className="virtualMatchSpacer" style={{
+        height: offsets[offsets.length - 1] - offsets[indices.length ? indices[indices.length - 1] + 1 : 0],
+      }} />
     </div>
   );
 }
