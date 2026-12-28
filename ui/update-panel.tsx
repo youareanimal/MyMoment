@@ -8,6 +8,7 @@ type UpdateInfo = {
   latest: string;
   available: boolean;
   prerelease: boolean;
+  source?: string;
   installError: string | null;
   notes: string;
   size: number;
@@ -15,7 +16,7 @@ type UpdateInfo = {
 
 type Progress = {phase: "idle" | "connecting" | "downloading" | "verifying" | "waiting" | "preparing" | "restart"; received: number; total: number};
 const initialProgress: Progress = {phase:"connecting", received:0, total:0};
-const phaseLabel: Record<Progress["phase"], string> = {idle:"正在连接 GitHub Releases…", connecting:"正在连接 GitHub Releases…", downloading:"正在下载便携包", verifying:"正在核对 SHA-256", waiting:"等待当前录像库操作结束…", preparing:"正在准备更新，备份原程序", restart:"已准备好，正在重启"};
+const phaseLabel: Record<Progress["phase"], string> = {idle:"正在连接更新源…", connecting:"正在连接更新源…", downloading:"正在下载便携包", verifying:"正在核对 SHA-256", waiting:"等待当前录像库操作结束…", preparing:"正在准备更新，备份原程序", restart:"已准备好，正在重启"};
 const previewPref = "mymoment.portable-include-preview";
 type LastResult = { success: boolean; message: string };
 type UpdateStatus = { current: string; lastResult: LastResult | null };
@@ -143,7 +144,8 @@ export function UpdatePanel({ updates }: { updates: ReturnType<typeof useUpdates
     <section className="updatePanel" aria-labelledby="online-update">
       <h2 id="online-update">软件更新</h2>
       <p>
-        更新来源：GitHub Releases（youareanimal/MyMoment）。
+        更新来源：优先 CloudBase，失败时回退到 GitHub Releases。
+        {info?.source && `本次版本信息来自 ${info.source}。`}
         {native ? "更新时会校验安装包，只替换程序文件，不删除录像或配置。" : "在线安装仅支持 Windows x64 便携版。"}
       </p>
       {native && <>
@@ -166,7 +168,7 @@ export function UpdatePanel({ updates }: { updates: ReturnType<typeof useUpdates
             {busy === "check" ? "正在检查…" : "检查更新"}
           </Button>
         </div>
-        {busy === "check" && <p role="status">正在向 GitHub 查询{includePreview ? "正式版与预览版" : "最新正式版"}…</p>}
+        {busy === "check" && <p role="status">正在查询{includePreview ? "正式版与预览版" : "最新正式版"}…</p>}
         {busy === "install" && <div className="updateTransfer" role="status" aria-live="polite">
           <strong>{phaseLabel[progress.phase]}</strong>
           {progress.phase === "downloading" && <>
