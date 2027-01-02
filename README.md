@@ -14,7 +14,7 @@
 [![Tauri 2](https://img.shields.io/badge/Tauri-2-24C8DB?style=flat-square&logo=tauri&logoColor=white)](https://tauri.app/)
 [![React 19](https://img.shields.io/badge/React-19-149ECA?style=flat-square&logo=react&logoColor=white)](https://react.dev/)
 [![Rust](https://img.shields.io/badge/Rust-stable-000000?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
-[![GitHub Release](https://img.shields.io/github/v/release/youareanimal/MyMoment?style=flat-square)](https://github.com/youareanimal/MyMoment/releases/latest)
+[![GitHub Releases](./docs/badges/releases.svg)](https://github.com/youareanimal/MyMoment/releases)
 
 [下载正式版](https://github.com/youareanimal/MyMoment/releases/latest) · [全部版本（含预览版）](https://github.com/youareanimal/MyMoment/releases) · [问题反馈](https://github.com/youareanimal/MyMoment/issues)
 
@@ -22,7 +22,7 @@
 
 ---
 
-- [👋🏻 项目简介](#intro) · [✨ 特性一览](#features) · [📥 下载与升级](#download) · [🔐 隐私与安全](#security) · [🚀 从源码构建](#build) · [📚 文档与声明](#docs)
+- [👋🏻 项目简介](#intro) · [✨ 特性一览](#features) · [🖼️ 界面演示](#screenshots) · [📥 下载与升级](#download) · [🔐 隐私与安全](#security) · [🚀 从源码构建](#build) · [📚 文档与声明](#docs)
 
 <a id="intro"></a>
 
@@ -59,6 +59,28 @@ MyMoment Vault 面向使用国服英雄联盟「英雄时刻」与无畏契约�
 ### 📦 游戏素材与缓存
 
 优先使用腾讯国服 CDN，按素材实际情况使用 CommunityDragon 与 Riot 官方等公开来源。两款游戏各有 512 MiB 素材缓存，支持仅使用本地素材与缓存。网络异常不影响已保存本地视频的播放。
+
+<a id="screenshots"></a>
+
+## 🖼️ 界面演示
+
+> 以下截图来自当前主线实际 Web 前端，采用模拟账号、战绩、文件路径和演示录像，不包含用户实机录像。
+
+### 英雄联盟录像库
+
+![英雄联盟录像库](./docs/screenshots/01-lol-library.webp)
+
+### 无畏契约录像库
+
+![无畏契约录像库](./docs/screenshots/02-valorant-library.webp)
+
+### 录像预览
+
+![录像预览与对局信息](./docs/screenshots/03-recording-preview.webp)
+
+### 异常录像修复
+
+![异常文件列表与录像修复入口](./docs/screenshots/04-repair-library.webp)
 
 <a id="download"></a>
 
